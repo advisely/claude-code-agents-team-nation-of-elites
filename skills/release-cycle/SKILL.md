@@ -1,0 +1,119 @@
+---
+name: release-cycle
+description: Use when the owner starts a release session on any project, asks to work through the roadmap, ship the next release, or continue the previous release cycle.
+argument-hint: "[roadmap items or priorities for this cycle]"
+disable-model-invocation: true
+allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" *) PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" *)
+hooks:
+  PreToolUse:
+    - matcher: "Edit|Write|NotebookEdit|Bash|PowerShell"
+      hooks:
+        - type: command
+          command: >-
+            node -e "const fs=require('fs'),os=require('os'),p=require('path');const roots=[process.env.CLAUDE_CONFIG_DIR||p.join(os.homedir(),'.claude'),process.env.CLAUDE_PLUGIN_ROOT||'.'];const f=roots.map(r=>p.join(r,'skills/release-cycle/scripts/scope.mjs')).find(x=>fs.existsSync(x));process.argv.splice(1,0,f);import(require('url').pathToFileURL(f).href)" hook
+  UserPromptSubmit:
+    - hooks:
+        - type: command
+          command: >-
+            node -e "const fs=require('fs'),os=require('os'),p=require('path');const roots=[process.env.CLAUDE_CONFIG_DIR||p.join(os.homedir(),'.claude'),process.env.CLAUDE_PLUGIN_ROOT||'.'];const f=roots.map(r=>p.join(r,'skills/release-cycle/scripts/scope.mjs')).find(x=>fs.existsSync(x));process.argv.splice(1,0,f);import(require('url').pathToFileURL(f).href)" hook
+---
+
+# Release cycle
+
+Run one release cycle for this project. The owner's priorities for this cycle: $ARGUMENTS
+
+**Goal:** ship the next open roadmap items so each target user can find and use them, with no regression on anything QA has already reported.
+
+The project's CLAUDE.md, release checklist and scripts win over this skill; tell the owner about any conflict. If a step does not apply, say so. If a needed script or check is missing, report the gap.
+
+## 1. Lock the scope before changing anything
+
+`SCOPE` below means `node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs"`, run inside the project repo. While this skill is active, a hook refuses file edits, commits, pushes, tags and deploys that fall outside the lock.
+
+1. Run `SCOPE status`. If a scope is active, resume it. Do not start a new one. If it prints `HOOK NOT RUNNING`, tell the owner first.
+2. Read the roadmap's open rows. Order: the owner's priorities above, then the project's own priority order. If it has none: unfinished work, QA defects, foundations and their fixes, then improvements. Close a milestone before opening another.
+3. Lock them in that order:
+   `SCOPE lock --roadmap <file> --item "ID=what ships" --shared "CHANGELOG.md,package.json"`
+   - It accepts only open rows from the committed roadmap, and refuses done, frozen and deferred ones.
+   - If the gate lacks an audit tool that applies (section 4), lock `AUDIT-TOOLS=which tools` as its own item. It needs no roadmap row.
+   - Passing over an earlier open row needs `--skip "ID=reason"`.
+   - `--shared` is for release files every item touches: changelog, version files, help and docs.
+4. Send the owner the lock output, the acceptance criteria per item, what is out of scope, and a rough ETA. Continue without waiting unless a decision is missing.
+
+If nothing is open, have the council propose three ranked items, then stop. A proposal is not a locked item.
+
+## 2. Work one item at a time
+
+- `SCOPE start <ID> --paths "src/x.ts,src/feature/**"`: names the files the item needs. The next item starts only when this one is done or blocked.
+- `SCOPE done <ID> --proof "..."` or `SCOPE block <ID> --why "..."`.
+- `SCOPE widen <ID> --paths "..." --why "..."`: only when the item cannot ship without that file. Each widening goes in the final report.
+- `done` means built, reviewed, tested and merged. The roadmap says shipped only after the production check, or after the merge if the project has nothing to deploy.
+- Put the locked item and its paths in every subagent brief, with this line: "Change nothing else. Report other problems instead of fixing them. Do not commit, push, tag or deploy." When it returns, run `SCOPE audit` and read its diff.
+
+**Anything else you notice goes under "Other work noticed" in the final report, and stays unfixed.** That includes a bug in a nearby file, a TODO, a stale dependency, a cosmetic flaw, and a reviewer's finding outside the diff. The one exception: a defect this cycle caused, or one that stops a locked item from working, belongs to that item.
+
+When the lock refuses something, the answer is to leave that work alone, not to find another route. Only the owner can change the scope, by sending `approve scope: <ID>` or `unlock scope`.
+
+After a compaction, a long gap, or finishing an item, run `SCOPE status` before choosing the next step.
+
+## 3. Models
+
+Always the latest version of each model. Pass the alias on the Agent call, never a version number.
+
+| Alias | Work |
+|---|---|
+| `haiku` | Mechanical work and surveys |
+| `sonnet` | Coding |
+| `opus` | Tactics, strategy, review, and bugs Sonnet failed to fix |
+| `fable` | Council of experts only, for complex requirements or blockers. This overrides the council skill's own model guidance |
+
+Before heavy work or a deploy, check for other sessions on this project or machine (`ListAgents`, running processes). Check subagent claims against the diff or output.
+
+## 4. Build and verify, in this order
+
+1. Implement with happy, non-happy and edge-case tests. Prove each regression test fails without the fix.
+2. Leave no new technical debt. Fix existing debt only in the lines the item changes; list the rest.
+3. Update project docs, help and support pages, and AI chat content.
+4. Run simplify, code review and security-guidance on the diff, using agents that did not write it. Fix, then re-review. Two rounds maximum. If agents are not allowed, review it yourself and report "no independent review".
+5. Run mutation tests on the changed logic, in a separate worktree.
+6. Test UI changes in a real browser as each affected role, on phone, tablet and desktop, in every supported language. Recheck earlier QA findings on every screen touched.
+7. Review PACKAGES.md, package.json and deployment scripts. Fix what this release made outdated.
+8. Commit, merge, run `SCOPE audit`, then run the full gate once on the merged code. Change nothing while it runs.
+9. Push, back up, record the rollback version, deploy, and check production by role with temporary accounts. Remove them, then tag and publish the release.
+
+By starting this skill, the owner authorises commit, merge, push, deploy and tag for the locked items, once the gate passes.
+
+**Audit tools.** The gate must run every tool that applies: knip, Stryker and fast-check (JS/TS), gitleaks (always), Trivy (dependencies and images), shellcheck (shell scripts), hadolint (Dockerfiles), squawk (PostgreSQL migrations), axe (web UI). Use equivalents for other languages. Stryker may run in step 5 instead. If one is missing, install, pin and add it to the gate once, under the `AUDIT-TOOLS` item. A missing or skipped tool is a FAILURE. Do not run the same audit twice.
+
+## 5. Clean up, locally and on the server
+
+- Remove this project's junk, dangling images and cache older than 24h, and its stray workers. Use the project's cleanup script if it has one.
+- Always keep the running image, the rollback image and the latest backup.
+- Never run a machine-wide prune, or stop another project's or session's processes.
+
+## 6. Stop and ask the owner if
+
+- the same check fails after three fix attempts
+- a destructive or irreversible data change is needed
+- production fails its check: roll back first, then report
+- the work needs the owner's decision or goes beyond the locked items
+
+Never weaken, skip or delete a test, baseline or gate to get a pass. Report any change to one.
+
+## 7. Status
+
+Update the board (or the roadmap row, if there is no board) before the first edit, at each stage change, and at the end. Tag every item: queued, in progress, blocked, pending or done. At the same moments, show two tables:
+
+1. item | action | status | progress bar with % | ETA
+2. model | subagent tokens | share of subagent tokens, plus the total
+
+Every row in table 1 is a locked item. Write "unknown" rather than estimate.
+
+## 8. Close
+
+1. Make the roadmap, specs, changelog, board and other artifacts agree on version and status. Move finished or outdated content to an archive and link to it.
+2. Record a lesson only if it is new and likely to recur. Prefer an automated check over a written rule.
+3. If CLAUDE.md is over 15 KB or outdated, use claude-md-management to trim it and move detail into linked files.
+4. Run `SCOPE finish`. It refuses while an item is open or a change is out of scope. After it, report and stop. Do not pick more work.
+
+**Final report, per item:** what changed, who can use it and where, the proof (test, browser, production), and anything NOT verified. Then: fixes, rows passed over, widenings with their reasons, open risks, and other work noticed.

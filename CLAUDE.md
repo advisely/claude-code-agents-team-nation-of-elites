@@ -59,11 +59,11 @@ Details, breaking changes, and re-test criteria: [sdk-compliance.md](docs/rules/
 
 ## Skills & Plugins
 
-**34 custom skills** + 9 official Anthropic skills with 3-level progressive disclosure; specialists preload skills via `skills:` frontmatter. `council-of-experts` is the standard way to convene a panel of experts; `pipeline-quality` is the single pre-merge gate; `pipeline-full-build-cloud` / `-desktop` are standalone release chains. See [SKILLS.md](SKILLS.md) and [skills-integration.md](docs/rules/skills-integration.md); official plugin integrations are in [orchestration.md](docs/rules/orchestration.md).
+**35 custom skills** + 9 official Anthropic skills with 3-level progressive disclosure; specialists preload skills via `skills:` frontmatter. `council-of-experts` is the standard way to convene a panel of experts; `release-cycle` runs one release from the roadmap with a scope lock against drift; `pipeline-quality` is the single pre-merge gate; `pipeline-full-build-cloud` / `-desktop` are standalone release chains. See [SKILLS.md](SKILLS.md) and [skills-integration.md](docs/rules/skills-integration.md); official plugin integrations are in [orchestration.md](docs/rules/orchestration.md).
 
 ## Surfaces
 
-Runs in Claude Code (CLI / Desktop / IDE) and Claude Cowork. Skills (34) and slash commands also work in plain chat; agents and hooks need Claude Code or Cowork. See [orchestration.md](docs/rules/orchestration.md) → *Claude Cowork*.
+Runs in Claude Code (CLI / Desktop / IDE) and Claude Cowork. Skills (35) and slash commands also work in plain chat; agents and hooks need Claude Code or Cowork. See [orchestration.md](docs/rules/orchestration.md) → *Claude Cowork*.
 
 ## Setup & Release
 

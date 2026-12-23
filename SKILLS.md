@@ -312,7 +312,7 @@ See [templates/](templates/) for project scaffolding.
   - Environment-diversity test case templates
   - CLAUDE.md template for project-level enforcement
 
-#### Workflow Automation (4 skills) - NEW in v3.2.0 (`council-of-experts` added in v4.3.0)
+#### Workflow Automation (5 skills) - NEW in v3.2.0 (`council-of-experts` added in v4.3.0, `release-cycle` in v4.4.0)
 - **feature-workflow** - Complete 7-phase development workflow
   - Plan → Implement → Test → Validate Edge Cases → Simplify → Review → Document
   - User confirmation at quality gates
@@ -340,6 +340,16 @@ See [templates/](templates/) for project scaffolding.
   - Optional per-invocation `model: haiku` (Haiku 5.5) fact-gathering pre-read for large artifacts; panel seats keep their own models
   - Replaces ad-hoc "council of experts" prompting; triggers on "council of experts", "panel of experts", "deliberate"
   - Invoke with `/council-of-experts [artifact or question]`
+
+- **release-cycle** - Run one release from the roadmap to production without scope drift (NEW in v4.4.0)
+  - Locks the release to open rows of the committed roadmap; done, frozen, deferred, and unlisted items are refused
+  - A skill-scoped hook denies file edits outside the active item, and commits, pushes, tags, and deploys that contain out-of-scope files
+  - Items run one at a time in priority order and close only with proof; other problems are reported, not fixed
+  - Only the user can change the scope, by sending `approve scope: <ID>` or `unlock scope`
+  - Covers model routing by alias, build and verify order, audit tools, cleanup, status tables, and stop conditions
+  - Starting it authorizes commit, merge, push, deploy, and tag for the locked items once the gate passes; edit section 4 to change that
+  - Works in Bash, Git Bash, and PowerShell; needs Node 18+ and git. Tests: `node --test skills/release-cycle/scripts/scope.test.mjs`
+  - Invoke with `/release-cycle [roadmap items or priorities]`
 
 #### Core Language Patterns (7 skills) - NEW in v3.2.0
 - **nodejs-patterns** - Node.js server-side JavaScript
@@ -757,6 +767,10 @@ Before installing a skill:
 ### ✅ v4.3 (Released)
 - Council of experts skill: standard way to convene a 3-5 agent review panel (independent review, cross-critique, verdict)
 - 1 new skill bringing total to 34 custom skills
+
+### ✅ v4.4 (Released)
+- Release cycle skill: one release from roadmap to production, with a scope lock that refuses off-roadmap work
+- 1 new skill bringing total to 35 custom skills
 
 ### Next
 - Agent Teams integration in skill workflows (experimental: `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`)
