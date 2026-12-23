@@ -1,0 +1,356 @@
+#!/usr/bin/env node
+// Scope lock for the release-cycle skill. It keeps a release on the roadmap items picked at the start.
+// It is a guard against drift, not a security boundary: file writes made through Bash are only caught at the next
+// commit, push, tag or deploy.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const WINDOWS = process.platform === 'win32';
+const real = (p) => realpathSync.native(p);
+/** Path of `file` below `dir` with forward slashes, or null when it is outside. */
+function below(dir, file) {
+  const rel = relative(dir, file).replaceAll('\\', '/');
+  return rel.startsWith('../') || rel === '..' || isAbsolute(rel) ? null : rel;
+}
+/** Turns a path typed in a shell into one Node understands: ~, and Git Bash's /c/dir on Windows. */
+const shellPath = (p) => (WINDOWS ? p.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : p).replace(/^~(?=[\\/]|$)|^\$HOME\b|^\$env:USERPROFILE\b/i, () => homedir());
+const SELF_DIR = dirname(real(fileURLToPath(import.meta.url)));
+const STATE = 'release-scope.json';
+const HEARTBEAT = 'release-scope-hook.json';
+const MAX_WIDEN = 3;
+/** Always allowed without a roadmap row: the owner's standing order to add missing audit tools to the gate. */
+const STANDING = ['AUDIT-TOOLS'];
+const CLOSED_HEADING = /\b(frozen|gated|deferred|archived?|delivered|done|shipped|completed|parked|rejected|unfixed)\b/i;
+const CLOSED_STATUS = /^\W*(done|shipped|delivered|completed|closed|frozen|gated|deferred|parked|stopped|rejected|cancell?ed)\b/i;
+
+class Refusal extends Error {}
+const refuse = (message) => { throw new Refusal(message); };
+
+const git = (cwd, ...args) =>
+  execFileSync('git', ['-c', 'core.quotepath=off', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 28, env: { ...process.env, LC_ALL: 'C' } }).replace(/\n$/, '');
+const lines = (text) => text.split('\n').filter(Boolean);
+
+function repoAt(dir) {
+  let at = resolve(dir);
+  while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
+  try {
+    const root = git(at, 'rev-parse', '--show-toplevel');
+    return { root: real(root), common: real(resolve(at, git(at, 'rev-parse', '--git-common-dir'))) };
+  } catch (e) {
+    if (/not a git repository|must be run in a work tree/i.test(e.stderr ?? '')) return null;
+    throw e; // for example "dubious ownership": unknown is not the same as "no repo"
+  }
+}
+const statePath = (repo) => join(repo.common, STATE);
+const NONE = { phase: 'none', approved: [] };
+/** "unlock scope" lasts only for the session it was typed in, so it cannot switch off a later cycle. */
+function load(repo, session) {
+  if (!existsSync(statePath(repo))) return { ...NONE };
+  const state = JSON.parse(readFileSync(statePath(repo), 'utf8'));
+  return state.phase === 'unlocked' && state.session !== session ? { ...NONE } : state;
+}
+function save(repo, state) {
+  writeFileSync(`${statePath(repo)}.tmp`, JSON.stringify(state, null, 2));
+  renameSync(`${statePath(repo)}.tmp`, statePath(repo));
+}
+
+// ---- is the hook really on? ----
+const heartbeat = (repo) => { try { return JSON.parse(readFileSync(join(repo.common, HEARTBEAT), 'utf8')); } catch { return {}; } };
+/** The hook sees every scope.mjs call just before it runs, so a stale mark means the hook is off. */
+function beat(repo, fromSubagent) {
+  writeFileSync(join(repo.common, HEARTBEAT), JSON.stringify({ ...heartbeat(repo), [fromSubagent ? 'subagent' : 'main']: Date.now() }));
+}
+function hookState(repo, state) {
+  const { main = 0, subagent = 0 } = heartbeat(repo);
+  if (Date.now() - Math.max(main, subagent) > 60_000) return 'HOOK NOT RUNNING: out-of-scope edits will not be blocked. Tell the owner to start the skill by typing /release-cycle. Only "audit" protects the scope now.';
+  return `Hook running. Subagent edits: ${subagent > Date.parse(state.lockedAt ?? 0) ? 'checked too' : 'not seen by the hook yet, so check their diff with "audit"'}.`;
+}
+
+// ---- paths ----
+function globToRegExp(glob) {
+  let out = '';
+  for (let i = 0; i < glob.length; i++) {
+    if (glob.startsWith('**/', i)) { out += '(?:.*/)?'; i += 2; }
+    else if (glob.startsWith('**', i)) { out += '.*'; i += 1; }
+    else if (glob[i] === '*') out += '[^/]*';
+    else if (glob[i] === '?') out += '[^/]';
+    else out += glob[i].replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${out}$`);
+}
+const matches = (file, globs) => globs.some((g) => globToRegExp(g).test(file));
+const allowedGlobs = (state) => [...(state.roadmaps ?? []), ...(state.shared ?? []), ...(state.items ?? []).flatMap((i) => i.paths ?? [])];
+
+function checkGlobs(repo, raw) {
+  const globs = raw.flatMap((v) => v.split(',')).map((v) => v.trim().replaceAll('\\', '/').replace(/^\.\//, '')).filter(Boolean)
+    .map((v) => (v.endsWith('/') ? `${v}**` : v));
+  if (!globs.length) refuse('Name the files with --paths "dir/file.ts,dir/sub/**".');
+  const tracked = lines(git(repo.root, 'ls-files'));
+  for (const g of globs) {
+    if (/^[*?]/.test(g) || /^([a-z]:)?\//i.test(g) || g.startsWith('..')) refuse(`"${g}" is too broad or outside the repo. Start with a real folder or file name.`);
+    const hit = tracked.filter((f) => globToRegExp(g).test(f)).length;
+    if (tracked.length >= 50 && hit > tracked.length * 0.25) refuse(`"${g}" covers ${hit} of ${tracked.length} files. Name only what this item needs.`);
+  }
+  return globs;
+}
+
+// ---- roadmap ----
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const statusCell = (line) => (line.trim().startsWith('|') ? line.split('|').slice(1, -1).map((c) => c.trim()).find((c) => !/\*\*/.test(c)) ?? '' : '');
+const looksClosed = (line) => CLOSED_STATUS.test(statusCell(line)) || /^\s*[-*]\s*\[x\]/i.test(line) || /^\s*[-*]\s*~~/.test(line);
+
+function readRoadmap(repo, path) {
+  let text;
+  try { text = git(repo.root, 'show', `HEAD:${path}`); } catch { refuse(`${path} is not committed at HEAD. The lock reads the committed roadmap, so new rows cannot be added and picked in one go.`); }
+  const headings = [];
+  return text.split(/\r?\n/).map((line, n) => {
+    const h = /^(#{1,6})\s+(.*)/.exec(line);
+    if (h) { headings.length = h[1].length - 1; headings[h[1].length - 1] = h[2]; }
+    const section = headings.filter(Boolean);
+    return { n: n + 1, path, line, section, isEntry: Boolean(h) || /^\s*(\||[-*]\s|\d+[.)]\s)/.test(line), closed: section.some((s) => CLOSED_HEADING.test(s)) || looksClosed(line) };
+  });
+}
+function findItem(entries, id) {
+  const idLike = /[A-Z]/.test(id) && /[-\d]/.test(id) && !/\s/.test(id);
+  if (!idLike && id.length < 12) refuse(`"${id}" is too vague. Use the roadmap ID, or at least 12 characters copied from its row.`);
+  const re = new RegExp(`(?<![\\w-])${escapeRe(id)}(?![\\w-])`);
+  const hits = entries.filter((e) => e.isEntry && re.test(e.line));
+  return { open: hits.find((e) => !e.closed), closed: hits[0] };
+}
+/** Open rows whose bold ID sits above the lowest picked row: picking past one needs a stated reason. */
+function rowsPassedOver(entries, picked, ids) {
+  const last = Math.max(...picked.map((p) => entries.indexOf(p)));
+  const seen = new Set();
+  return entries.slice(0, last).flatMap((e) => {
+    const id = !e.closed && /^\s*(\||[-*]\s|\d+[.)]\s)/.test(e.line) && /\*\*([A-Z][A-Za-z0-9]*(?:[-_.][A-Za-z0-9]+)+)\*\*/.exec(e.line)?.[1];
+    if (!id || ids.includes(id) || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id, where: `${e.path}:${e.n}` }];
+  });
+}
+
+// ---- audit ----
+function audit(repo, state) {
+  const globs = allowedGlobs(state);
+  const outside = (files) => [...new Set(files)].filter((f) => !matches(f, globs));
+  const recorded = outside([...lines(git(repo.root, 'diff', '--name-only', '--no-renames', `${state.base}..HEAD`)), ...lines(git(repo.root, 'diff', '--name-only', '--no-renames', '--cached'))]);
+  const loose = outside([...lines(git(repo.root, 'diff', '--name-only', '--no-renames')), ...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))])
+    .filter((f) => !(state.dirtyAtLock ?? []).includes(f) && !recorded.includes(f));
+  return { recorded, loose };
+}
+const fixHint = 'Undo or unstage them, or, only if the item cannot ship without them, run: scope.mjs widen <ID> --paths "..." --why "...". Anything else goes in "Other work noticed" in the final report.';
+
+// ---- commands ----
+function options(argv) {
+  const out = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    if (!argv[i].startsWith('--')) out._.push(argv[i]);
+    else if (argv[i] === '--dry-run') out.dryRun = true;
+    else (out[argv[i].slice(2)] ??= []).push(argv[++i] ?? '');
+  }
+  return out;
+}
+const pair = (text) => { const at = text.indexOf('='); return at < 0 ? [text.trim(), ''] : [text.slice(0, at).trim(), text.slice(at + 1).trim()]; };
+const needActive = (state) => { if (state.phase !== 'active') refuse('No scope is locked. Run: scope.mjs lock --roadmap <file> --item "ID=what ships"'); };
+function itemOf(state, id) {
+  needActive(state);
+  return state.items.find((i) => i.id === id) ?? refuse(`${id} is not in the locked scope (${state.items.map((i) => i.id).join(', ')}). Do not start it. List it under "Other work noticed".`);
+}
+function describe(state) {
+  if (state.phase === 'none') return 'No scope is locked.';
+  const rows = state.items.map((i) => [
+    `${i.id} | ${i.status} | ${i.title || '-'} | ${i.source}`,
+    i.paths ? `  files: ${i.paths.join(', ')}` : '', ...(i.widened ?? []).map((w) => `  WIDENED: ${w.paths.join(', ')} because ${w.why}`),
+    i.proof ? `  proof: ${i.proof}` : '', i.reason ? `  blocked: ${i.reason}` : '',
+  ].filter(Boolean).join('\n'));
+  return [`Scope ${state.phase} since ${state.lockedAt}, base ${state.base.slice(0, 9)}`, ...rows,
+    state.shared?.length ? `shared files: ${state.shared.join(', ')}` : '', ...(state.skipped ?? []).map((s) => `passed over: ${s.id} (${s.where}) because ${s.reason}`)].filter(Boolean).join('\n');
+}
+
+const commands = {
+  lock(repo, state, o) {
+    if (state.phase === 'active') refuse(`A scope is already locked. Finish it first.\n${describe(state)}`);
+    if (state.phase === 'finished') refuse('This cycle is finished. Report and stop; a new one starts with the owner\'s next message.');
+    if (!o.item?.length) refuse('Name each item: --item "ID=what ships".');
+    const picked = o.item.map(pair);
+    const ids = picked.map(([id]) => id);
+    if (new Set(ids).size !== ids.length) refuse('The same item is listed twice.');
+    const roadmaps = (o.roadmap ?? []).map((p) => below(repo.root, resolve(real(process.cwd()), p)) ?? refuse(`${p} is outside this repo.`));
+    const entries = roadmaps.flatMap((p) => readRoadmap(repo, p));
+    const rows = [];
+    const items = picked.map(([id, title]) => {
+      const { open, closed } = findItem(entries, id);
+      if (open) { rows.push(open); return { id, title, status: 'queued', source: `${open.path}:${open.n}` }; }
+      if (STANDING.includes(id)) return { id, title, status: 'queued', source: 'standing item' };
+      if (state.approved.includes(id.toLowerCase())) return { id, title, status: 'queued', source: 'approved by the owner in chat' };
+      refuse(`${id} is ${closed ? `closed, frozen or deferred (${closed.path}:${closed.n})` : 'not on the roadmap'}. Drop it, or ask the owner to send: approve scope: ${id}`);
+    });
+    const reasons = new Map((o.skip ?? []).map(pair));
+    const skipped = (rows.length ? rowsPassedOver(entries, rows, ids) : []).map((r) => ({ ...r, reason: reasons.get(r.id) }));
+    const silent = skipped.filter((s) => !s.reason);
+    if (silent.length) refuse(`These open rows come first:\n${silent.map((s) => `  ${s.id} (${s.where})`).join('\n')}\nPick them, or give a reason for each: --skip "ID=reason"`);
+    const next = { ...state, phase: 'active', lockedAt: new Date().toISOString(), base: git(repo.root, 'rev-parse', 'HEAD'), roadmaps, items, skipped,
+      shared: o.shared ? checkGlobs(repo, o.shared) : [],
+      dirtyAtLock: [...lines(git(repo.root, 'diff', '--name-only', 'HEAD')), ...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))] };
+    if (!o.dryRun) save(repo, next);
+    return `${o.dryRun ? 'DRY RUN, nothing saved\n' : ''}${describe(next)}\n${hookState(repo, next)}`;
+  },
+  start(repo, state, o) {
+    const item = itemOf(state, o._[0]);
+    if (item.status !== 'queued') refuse(`${item.id} is already ${item.status}.`);
+    const before = state.items.slice(0, state.items.indexOf(item)).filter((i) => !['done', 'blocked'].includes(i.status));
+    if (before.length) refuse(`Finish ${before[0].id} first (${before[0].status}). Items run in priority order.`);
+    item.paths = checkGlobs(repo, o.paths ?? []);
+    item.status = 'active';
+    save(repo, state);
+    return describe(state);
+  },
+  widen(repo, state, o) {
+    const item = itemOf(state, o._[0]);
+    if (!item.paths) refuse(`Start ${item.id} first.`);
+    const why = o.why?.[0]?.trim();
+    if (!why || why.length < 15) refuse(`Say why ${item.id} cannot ship without these files: --why "..."`);
+    const used = (item.widened ?? []).length;
+    if (used >= MAX_WIDEN && !state.approved.includes(item.id.toLowerCase())) refuse(`${item.id} was already widened ${used} times. Ask the owner to send: approve scope: ${item.id}`);
+    const paths = checkGlobs(repo, o.paths ?? []);
+    (item.widened ??= []).push({ paths, why });
+    item.paths.push(...paths);
+    save(repo, state);
+    return describe(state);
+  },
+  done(repo, state, o) {
+    const item = itemOf(state, o._[0]);
+    if (item.status !== 'active') refuse(`${item.id} is ${item.status}, not active.`);
+    if (!o.proof?.[0]?.trim()) refuse('Give the evidence: --proof "test, browser or production check that passed"');
+    Object.assign(item, { status: 'done', proof: o.proof[0].trim() });
+    save(repo, state);
+    return describe(state);
+  },
+  block(repo, state, o) {
+    const item = itemOf(state, o._[0]);
+    if (!o.why?.[0]?.trim()) refuse('Say what blocks it: --why "..."');
+    Object.assign(item, { status: 'blocked', reason: o.why[0].trim() });
+    save(repo, state);
+    return describe(state);
+  },
+  status: (repo, state) => `${describe(state)}\n${hookState(repo, state)}`,
+  audit(repo, state) {
+    needActive(state);
+    const { recorded, loose } = audit(repo, state);
+    if (recorded.length) refuse(`Out of scope, staged or committed since the lock:\n  ${recorded.join('\n  ')}\n${fixHint}`);
+    return `In scope: every staged or committed file belongs to a locked item.${loose.length ? `\nWARNING, uncommitted and out of scope (yours to undo, or another session's):\n  ${loose.join('\n  ')}` : ''}`;
+  },
+  finish(repo, state) {
+    needActive(state);
+    const open = state.items.filter((i) => !['done', 'blocked'].includes(i.status));
+    if (open.length) refuse(`Still open: ${open.map((i) => `${i.id} (${i.status})`).join(', ')}. Mark each one done or blocked.`);
+    const summary = commands.audit(repo, state);
+    save(repo, { ...state, phase: 'finished', approved: [] });
+    return `${summary}\n${describe({ ...state, phase: 'finished' })}\nCycle finished. Report and stop. Do not pick more work.`;
+  },
+};
+
+// ---- hook ----
+const deny = (reason) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `Scope lock: ${reason}` } });
+const notReady = (state) => state.phase === 'finished'
+  ? 'this cycle is finished. Report and stop.'
+  : 'no scope is locked for this repo. Pick the items and run scope.mjs lock before changing anything.';
+
+function onPrompt(repo, prompt, session) {
+  if (/^\s*(<|Another Claude session)/.test(prompt)) return null; // notifications are not the owner speaking
+  const state = load(repo, session);
+  if (/^\s*unlock scope\b/i.test(prompt)) { save(repo, { phase: 'unlocked', approved: [], session }); return null; }
+  if (state.phase === 'finished') { rmSync(statePath(repo), { force: true }); return null; }
+  const asked = /^\s*approve scope:?\s+([^\n]+)/i.exec(prompt)?.[1];
+  if (asked) save(repo, { ...state, approved: [...new Set([...state.approved, ...asked.split(',').map((s) => s.trim().replace(/[.\s]+$/, '').toLowerCase()).filter(Boolean)])] });
+  return null;
+}
+function onEdit(file, session) {
+  if ([STATE, HEARTBEAT].includes(basename(file)) || below(SELF_DIR, file) !== null) return deny('the lock and its script cannot be edited during a cycle.');
+  const repo = repoAt(dirname(file));
+  if (!repo) return null;
+  let parent = dirname(file);
+  while (!existsSync(parent)) parent = dirname(parent);
+  const rel = below(repo.root, join(real(parent), relative(parent, file)));
+  if (rel === null) return null;
+  try { git(repo.root, 'check-ignore', '-q', rel); return null; } catch { /* not ignored */ }
+  const state = load(repo, session);
+  if (state.phase === 'unlocked') return null;
+  if (state.phase !== 'active') return deny(notReady(state));
+  if (matches(rel, allowedGlobs(state))) return null;
+  const now = state.items.find((i) => i.status === 'active');
+  return deny(now ? `${rel} is not part of ${now.id}. ${fixHint}` : `${rel} is outside the scope and no item is started. Run: scope.mjs start <ID> --paths "..."`);
+}
+const DEPLOY_SCRIPT = /(^|[\\/])[\w.-]*deploy[\w.-]*\.(sh|mjs|js|ts|py|ps1|cmd|bat)$/i;
+/** Repo directories in which a command commits, pushes, tags or deploys. */
+function guardedRepos(command, cwd) {
+  let dir = cwd;
+  const found = [];
+  for (const raw of command.split(/&&|\|\||[;|&\n()]/)) {
+    const words = (raw.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((w) => w.replace(/["']/g, ''));
+    while (/^[A-Za-z_]\w*=/.test(words[0] ?? '')) words.shift();
+    const wrapped = /^(sudo|exec|nohup|time|timeout|env|bash|sh|command|powershell|pwsh|cmd|wsl)(\.exe)?$/i.test(words[0] ?? '');
+    if (wrapped) words.splice(0, Math.max(1, words.findIndex((w) => /^(git|pnpm|npm|yarn|bun)(\.exe|\.cmd)?$/i.test(w) || DEPLOY_SCRIPT.test(w))));
+    const tool = (words[0] ?? '').replace(/\.(exe|cmd)$/i, '').toLowerCase();
+    if (/^(cd|chdir|pushd|sl|set-location|push-location)$/.test(tool)) {
+      const target = words.slice(1).find((w) => !w.startsWith('-') && !/^\/d$/i.test(w));
+      const next = target && resolve(dir, shellPath(target));
+      if (next && existsSync(next)) dir = next; // an unreadable target keeps the current repo guarded
+      continue;
+    }
+    let at = dir;
+    if (tool === 'git') {
+      let i = 1;
+      while (words[i]?.startsWith('-')) {
+        if (words[i] === '-C') { const next = resolve(at, shellPath(words[i + 1] ?? '')); if (existsSync(next)) at = next; }
+        i += /^-[Cc]$/.test(words[i]) ? 2 : 1;
+      }
+      const rest = words.slice(i + 1);
+      const makesTag = words[i] === 'tag' && rest.some((w) => !w.startsWith('-')) && !rest.some((w) => /^(-l|--list|-n\d*|--contains|--points-at|--merged|-v|--verify)/.test(w));
+      if (['commit', 'push'].includes(words[i]) || makesTag) found.push(at);
+    } else if (DEPLOY_SCRIPT.test(words[0] ?? '') || (/^(pnpm|npm|yarn|bun)$/.test(tool) && words.slice(1).some((w) => /^(deploy|release)([:\w-]*)$/.test(w)))) {
+      found.push(at);
+    }
+  }
+  return found;
+}
+function onBash(command, cwd, session, fromSubagent) {
+  if (command.includes(STATE) || command.includes(HEARTBEAT)) return deny('do not touch the lock files. Use the scope.mjs commands.');
+  const here = repoAt(cwd);
+  if (here && (fromSubagent || command.includes('scope.mjs'))) beat(here, fromSubagent);
+  for (const dir of guardedRepos(command, cwd)) {
+    const repo = repoAt(dir);
+    const state = repo && load(repo, session);
+    if (!repo || state.phase === 'unlocked') continue;
+    if (state.phase !== 'active') return deny(notReady(state));
+    const { recorded } = audit(repo, state);
+    if (recorded.length) return deny(`out of scope, staged or committed since the lock: ${recorded.join(', ')}. ${fixHint}`);
+  }
+  return null;
+}
+function hook(input) {
+  if (input.hook_event_name === 'UserPromptSubmit') { const repo = repoAt(input.cwd); return repo && onPrompt(repo, input.prompt ?? '', input.session_id); }
+  const t = input.tool_input ?? {};
+  if (['Bash', 'PowerShell', 'Monitor'].includes(input.tool_name)) return onBash(t.command ?? '', input.cwd, input.session_id, Boolean(input.agent_id));
+  const file = t.file_path ?? t.notebook_path;
+  return file ? onEdit(resolve(input.cwd, file), input.session_id) : null;
+}
+
+const [name, ...argv] = process.argv.slice(2);
+if (name === 'hook') {
+  let out;
+  try { out = hook(JSON.parse(readFileSync(0, 'utf8'))); } catch (e) { out = deny(`the check itself failed (${e.message}). Tell the owner; "unlock scope" turns it off.`); }
+  if (out) console.log(JSON.stringify(out));
+} else {
+  try {
+    const repo = repoAt(process.cwd()) ?? refuse('Run this inside the project repository.');
+    if (!Object.hasOwn(commands, name ?? '')) refuse(`Commands: ${Object.keys(commands).join(', ')}`);
+    console.log(commands[name](repo, load(repo), options(argv)));
+  } catch (e) {
+    console.error(e instanceof Refusal ? `REFUSED: ${e.message}` : e.stack);
+    process.exit(1);
+  }
+}

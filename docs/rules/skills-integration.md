@@ -51,7 +51,7 @@
 
 ## Workflow Skills
 
-34 custom skills ship in `skills/`. The workflow skills run in the main session and orchestrate agents rather than adding knowledge:
+35 custom skills ship in `skills/`. The workflow skills run in the main session and orchestrate agents rather than adding knowledge:
 
 | Skill | Use |
 |-------|-----|
@@ -59,6 +59,7 @@
 | `quick-fix` | 4-step diagnose, fix, test, output |
 | `pr-ready` | Quality checks, commit, push, PR, optional release |
 | `council-of-experts` | Standard way to convene a panel of experts: 3-5 roster agents chosen by artifact type, independent review, one cross-critique round, ranked verdict. Runs in the main session so the user can steer; an optional Haiku 5.5 pre-read gathers facts only, never a panel seat |
+| `release-cycle` | One release from roadmap to production. A hook refuses edits, commits, pushes, tags, and deploys outside the roadmap items locked at the start. Started only by the user; needs Node 18+ and git |
 
 ## Cross-Surface Availability
 

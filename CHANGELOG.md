@@ -5,6 +5,42 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-22] - Release Cycle Skill with a Scope Lock (v4.4.0)
+
+Long release sessions drift: work starts on items nobody prioritized, or that are
+not on the roadmap at all. This release adds a skill that runs one release and
+enforces its scope with a hook, not only with instructions.
+
+### Added
+- **`release-cycle` skill** (`skills/release-cycle/`: `SKILL.md`,
+  `scripts/scope.mjs`, `scripts/scope.test.mjs`). Started by the user with
+  `/release-cycle [priorities]`; Claude cannot start it on its own. Skill count
+  34 → **35**.
+  - **Lock:** accepts only open rows of the roadmap as committed at `HEAD`. Refuses
+    done, frozen, deferred, and unlisted items. Passing over an earlier open row
+    needs a stated reason.
+  - **Hook:** denies edits outside the active item's files, and commits, pushes,
+    tags, and deploys that contain out-of-scope files. Covers Bash and PowerShell.
+  - **User control:** only a user message (`approve scope: <ID>`, `unlock scope`)
+    changes the scope. After `finish`, work stops until the user writes again.
+  - **Self-report:** `status` says whether the hook is really running.
+
+### Notes
+- Needs Node 18+ and git. The scope tests pass on Linux and on native Windows.
+- The lock guards against drift; it is not a security boundary. File writes made
+  through a shell command are caught at the next commit, push, tag, or deploy.
+- Claude Code's docs do not say whether skill hooks also run inside subagents, so
+  the skill has the lead audit each subagent's diff.
+- Starting the skill authorizes deploying the locked items once the gate passes.
+  Edit section 4 of `SKILL.md` to approve each deploy yourself.
+- The skill gives council seats the `fable` alias, which overrides the per-seat
+  models in `council-of-experts` for that cycle only.
+
+### Changed
+- Skill counts and version in `README.md`, `CLAUDE.md`, `SKILLS.md`,
+  `docs/rules/skills-integration.md`, `docs/rules/orchestration.md`,
+  `.claude-plugin/plugin.json`, and `.claude-plugin/marketplace.json`.
+
 ## [2026-10-07] - Claude Haiku 5.5 Alignment & Council of Experts (v4.3.0)
 
 Claude Haiku 5.5 (`claude-haiku-5-5`) was released today, the successor to Haiku
