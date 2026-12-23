@@ -317,8 +317,6 @@ function guardedSteps(command, cwd, seen = { staged: false, changed: false }) {
   const found = [];
   for (const raw of command.split(/&&|\|\||[;|&\n()`]/)) {
     let words = (raw.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((w) => w.replace(/["']/g, ''));
-    const redirected = words.some((w) => /^(--git-dir|--work-tree)(=|$)|^(GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE)=/.test(w)) || /\$env:GIT_(DIR|WORK_TREE|INDEX_FILE)\b/i.test(raw) || seen.redirected;
-    if (/^(export|set)?\s*(GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE)=|\$env:GIT_/i.test(raw.trim())) seen.redirected = redirected || true;
     while (/^([A-Za-z_]\w*=.*|[{!]|if|then|else|elif|do|while|until)$/.test(words[0] ?? '')) words.shift();
     if (WRAPPER.test(toolName(words[0]))) {
       for (const inner of words.slice(1).filter((w) => /\s/.test(w))) found.push(...guardedSteps(inner, dir, seen));
@@ -341,25 +339,34 @@ function guardedSteps(command, cwd, seen = { staged: false, changed: false }) {
       const rest = words.slice(i + 1);
       const makesTag = words[i] === 'tag' && rest.some((w) => !w.startsWith('-')) && !rest.some((w) => /^(-l|--list|-n\d*|--contains|--points-at|--merged|-v|--verify)/.test(w));
       if (/^(add|stage)$/.test(words[i])) seen.staged = true;
-      if (CHANGES_CONTENT.test(words[i]) && !rest.some((w) => /^(-b|-c|--create)$/.test(w))) seen.changed = true;
-      if (['commit', 'push'].includes(words[i]) || makesTag) found.push({ at, redirected, changed: seen.changed, unseen: seen.staged || (words[i] === 'commit' && commitsUnstaged(rest)) });
+      if (CHANGES_CONTENT.test(words[i]) && !(rest.length === 2 && /^(-b|-c|--create)$/.test(rest[0]))) seen.changed = true;
+      if (['commit', 'push'].includes(words[i]) || makesTag) found.push({ at, changed: seen.changed, unseen: seen.staged || (words[i] === 'commit' && commitsUnstaged(rest)) });
     } else if (DEPLOY_SCRIPT.test(words[0] ?? '') || (/^(pnpm|npm|yarn|bun)$/.test(tool) && words.slice(1).some((w) => /^(deploy|release)([:\w-]*)$/.test(w)))) {
-      found.push({ at, redirected, changed: seen.changed, unseen: seen.staged });
+      found.push({ at, changed: seen.changed, unseen: seen.staged });
     }
   }
   return found;
 }
+/** Anything that can aim git at another repo, folder, index or configuration. */
+const REDIRECTS_GIT = /\bGIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|NAMESPACE|CONFIG\w*)\b|--(git-dir|work-tree|namespace)\b|core\.(worktree|bare)\b/i;
+/** True unless every mention of the lock script, with shell quoting removed, is a known subcommand. */
+function callsScriptOddly(command) {
+  const plain = command.replace(/["'`^\\]/g, '');
+  const known = new RegExp(`^\\s+(${Object.keys(commands).join('|')})(?=\\s|$)`);
+  return /UserPromptSubmit|hook_event_name/i.test(plain) || plain.split(/scope\.mjs/i).slice(1).some((after) => !known.test(after));
+}
 function onBash(command, cwd, session, fromSubagent) {
-  if (/scope\.mjs["']?\s+(?:["']?hook\b|\S*[$`*?[{<\\'"])/.test(command) || (command.includes('scope.mjs') && command.includes('UserPromptSubmit'))) return deny('only Claude Code itself may call the hook. Scope changes come from the owner\'s own message.');
+  if (callsScriptOddly(command)) return deny(`a command that names scope.mjs must run it with one of: ${Object.keys(commands).join(', ')}. Only Claude Code itself may call the hook; scope changes come from the owner's own message.`);
   if (command.includes(STATE) || command.includes(HEARTBEAT)) return deny('do not touch the lock files. Use the scope.mjs commands.');
   const here = repoAt(cwd);
   if (here && (fromSubagent || command.includes('scope.mjs'))) beat(here, fromSubagent);
-  for (const { at, unseen, changed, redirected } of guardedSteps(command, cwd)) {
+  for (const { at, unseen, changed } of guardedSteps(command, cwd)) {
     const repo = repoAt(at);
     const state = repo && load(repo, session);
-    if (!repo || state.phase === 'unlocked') continue;
+    if (state?.phase === 'unlocked') continue;
+    if (REDIRECTS_GIT.test(command)) return deny('git may be pointed at another folder, index or configuration, so the lock cannot check it. Run it inside the repo, or with git -C <folder>.');
+    if (!repo) continue;
     if (state.phase !== 'active') return deny(notReady(state));
-    if (redirected) return deny('git is pointed at another folder or index, so the lock cannot check it. Run it inside the repo, or with git -C <folder>.');
     const { recorded, loose } = audit(repo, state);
     if (changed) return deny('this command changes the content and then commits, pushes, tags or deploys it before the lock can check it. Run the steps as separate commands.');
     if (recorded.length) return deny(`out of scope, staged or committed since the lock: ${recorded.join(', ')}. ${fixHint}`);

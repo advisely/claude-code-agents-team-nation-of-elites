@@ -5,6 +5,21 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-22] - Scope Lock Allowlist (v4.4.3)
+
+### Fixed
+- `release-cycle`: a command that names the lock script must run one of its known
+  subcommands. Everything else is refused, however it is quoted or redirected.
+- A commit, push, tag, or deploy is refused when the command mentions anything
+  that can aim git at another repo, index, or configuration (`GIT_DIR`,
+  `--git-dir`, `core.worktree`), wherever it appears and from any folder.
+- Only `git switch -c <name>` and `git checkout -b <name>` with no start point may
+  share a command with a commit or push.
+
+### Changed
+- `skills/release-cycle/scripts/` (`scope.mjs`, `scope.test.mjs`); version in
+  `.claude-plugin/plugin.json` and `README.md`.
+
 ## [2026-12-22] - Scope Lock Hardening, Second Pass (v4.4.2)
 
 ### Fixed
