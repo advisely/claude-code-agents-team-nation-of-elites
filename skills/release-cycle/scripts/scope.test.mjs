@@ -1,10 +1,10 @@
-// Run: node --test scope.test.mjs
+// Run: node --test scope.test.mjs   (SCOPE_TEST_SHARD=0/4 runs every fourth test, so four processes can share the work)
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
-import test, { after } from 'node:test';
+import nodeTest, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'scope.mjs');
@@ -23,6 +23,9 @@ const ROADMAP = `# Roadmap
 | --- | --- |
 | FROZEN | **MULTI-CUR**: currency |
 `;
+const [shard, shards] = (process.env.SCOPE_TEST_SHARD ?? '0/1').split('/').map(Number);
+let count = 0;
+const test = (...args) => (count++ % shards === shard ? nodeTest(...args) : undefined);
 const made = [];
 after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true, maxRetries: 3 })));
 function fixture() {
@@ -113,19 +116,28 @@ test('an unreadable repo is refused, not ignored', () => {
 });
 test('the hook cannot be called by hand to fake an approval', () => {
   const f = fixture();
-  for (const c of [`echo '{}' | node "${SCRIPT}" hook`, 'node scope.mjs "hook" < x.json', 'node x.mjs # scope.mjs UserPromptSubmit']) assert.match(f.bash(c) ?? '', /only Claude Code itself/, c);
+  for (const c of [`echo '{}' | node "${SCRIPT}" hook`, 'node scope.mjs "hook" < x.json', 'h=hook; node scope.mjs $h', "node scope.mjs ho'ok'", 'node scope.mjs h[o]ok', 'node x.mjs # scope.mjs UserPromptSubmit']) assert.match(f.bash(c) ?? '', /only Claude Code itself/, c);
   assert.equal(f.bash('node scope.mjs done CART-SHIP --proof "hook tests pass"'), null);
 });
 test('unstaged drift cannot ride along in a combined command', () => {
   const f = started(); f.put('src/cart.js', '2'); f.put('src/format.js', '2');
-  for (const c of ['git add -A && git commit -m x', 'git add . && git commit -m x && git push', 'git commit -am x', 'git commit -m x src/format.js', 'git commit --all -m x']) assert.match(f.bash(c) ?? '', /stages and commits in one go/, c);
+  for (const c of ['git add -A && git commit -m x', 'git add . && git commit -m x && git push', 'git commit -am x', 'git commit -m x src/format.js', 'git commit --all -m x', 'git commit --pathspec-from-file=list -m x', 'git commit -m x --some-new-option', 'bash -c "git add -A" && git commit -m x', 'git add -A && bash -c "git commit -m x"']) assert.match(f.bash(c) ?? '', /stages and commits in one go/, c);
   f.git('add', 'src/cart.js');
-  for (const c of ['git commit -m "one two"', 'git commit --amend --no-edit', 'git commit -F msg.txt']) assert.equal(f.bash(c), null, c);
+  for (const c of ['git commit -m "one two"', 'git commit --amend --no-edit', 'git commit -F msg.txt', 'git commit -qm "one two"', 'git commit --message="one two" -s', 'git commit -mshort']) assert.equal(f.bash(c), null, c);
 });
 test('wrapped and indirect commands are still guarded', () => {
   const f = started();
   f.put('src/format.js', '2'); f.git('add', '-A'); f.git('commit', '-qm', 'drift');
-  for (const c of ['/usr/bin/git push', 'bash -c "git push origin main"', 'eval "git push"', 'if true; then git push; fi', '{ git push; }', 'git --git-dir .git --work-tree . push', 'echo main | xargs git push origin', 'pwsh -Command "git push"', '$(git push)']) assert.match(f.bash(c) ?? '', /src\/format\.js/, c);
+  for (const c of ['/usr/bin/git push', 'bash -c "git push origin main"', 'eval "git push"', 'if true; then git push; fi', '{ git push; }', 'echo main | xargs git push origin', 'pwsh -Command "git push"', '$(git push)']) assert.match(f.bash(c) ?? '', /src\/format\.js/, c);
+});
+test('content changed and shipped in one command is refused', () => {
+  const f = started();
+  for (const c of ['git merge side && git push', 'git rm src/format.js && git commit -m x', 'git pull; ./deploy.sh', 'git cherry-pick abc && git push']) assert.match(f.bash(c) ?? '', /separate commands/, c);
+  for (const c of ['git merge side', 'git switch -c side && git commit -m x', 'git push']) assert.equal(f.bash(c), null, c);
+});
+test('git pointed at another repo or index is refused', () => {
+  const f = started();
+  for (const c of ['git --git-dir .git --work-tree . push', 'git --git-dir=/x/.git push', 'GIT_DIR=/x/.git git push', 'export GIT_DIR=/x/.git; git push', '$env:GIT_DIR="C:/x/.git"; git push', 'GIT_INDEX_FILE=/tmp/i git commit -m x']) assert.match(f.bash(c) ?? '', /another folder or index/, c);
 });
 test('git internals cannot be edited', () => {
   const f = started();
