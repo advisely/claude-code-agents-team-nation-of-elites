@@ -295,26 +295,33 @@ function onEdit(typed, session) {
 }
 const DEPLOY_SCRIPT = /(^|[\\/])[\w.-]*deploy[\w.-]*\.(sh|mjs|js|ts|py|ps1|cmd|bat)$/i;
 const WRAPPER = /^(sudo|exec|nohup|time|timeout|env|bash|sh|zsh|dash|command|eval|xargs|powershell|pwsh|cmd|wsl|iex|invoke-expression)$/;
-const VALUE_OPTION = /^(-m|-F|-C|-c|-t|--message|--file|--template|--author|--date|--cleanup|--reuse-message|--reedit-message|--fixup|--squash|--trailer)$/;
+const VALUE_OPTION = /^--(message|file|template|author|date|cleanup|reuse-message|reedit-message|fixup|squash|trailer)$/;
+const PLAIN_OPTION = /^--(amend|(no-)?edit|(no-)?signoff|(no-)?verify|quiet|verbose|(no-)?gpg-sign|allow-empty|allow-empty-message|reset-author|(no-)?status|dry-run|(message|file|template|author|date|cleanup|reuse-message|reedit-message|fixup|squash|trailer|gpg-sign)=.*)$/;
+/** Git commands that change what a later commit, push or deploy contains. */
+const CHANGES_CONTENT = /^(rm|mv|apply|am|cherry-pick|merge|pull|revert|rebase|update-index|checkout|switch|restore|reset|stash|read-tree|commit-tree|update-ref)$/;
 const toolName = (word = '') => word.split(/[\\/]/).pop().replace(/\.(exe|cmd)$/i, '').toLowerCase();
-/** True when `git commit` takes content that is not staged yet: -a, --only, --include or a path. */
+/** True unless every argument of `git commit` is known to add no unstaged content. */
 function commitsUnstaged(args) {
   for (let i = 0; i < args.length; i++) {
-    if (/^--(all|only|include|patch|interactive)$/.test(args[i]) || /^-[a-zA-Z]*[aiop]/.test(args[i]) || !args[i].startsWith('-')) return true;
-    if (VALUE_OPTION.test(args[i]) || /^-[a-zA-Z]*[mF]$/.test(args[i])) i++;
+    const short = /^-([esnqvS]*)([mFCct]?)(.*)$/.exec(args[i]);
+    if (VALUE_OPTION.test(args[i])) i++;
+    else if (PLAIN_OPTION.test(args[i])) continue;
+    else if (short && args[i].length > 1 && !args[i].startsWith('--') && (short[2] || !short[3])) { if (short[2] && !short[3]) i++; }
+    else return true;
   }
   return false;
 }
 /** Where a command commits, pushes, tags or deploys, and whether it also stages content the lock cannot see yet. */
-function guardedSteps(command, cwd) {
+function guardedSteps(command, cwd, seen = { staged: false, changed: false }) {
   let dir = cwd;
-  let staging = false;
   const found = [];
   for (const raw of command.split(/&&|\|\||[;|&\n()`]/)) {
     let words = (raw.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((w) => w.replace(/["']/g, ''));
+    const redirected = words.some((w) => /^(--git-dir|--work-tree)(=|$)|^(GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE)=/.test(w)) || /\$env:GIT_(DIR|WORK_TREE|INDEX_FILE)\b/i.test(raw) || seen.redirected;
+    if (/^(export|set)?\s*(GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE)=|\$env:GIT_/i.test(raw.trim())) seen.redirected = redirected || true;
     while (/^([A-Za-z_]\w*=.*|[{!]|if|then|else|elif|do|while|until)$/.test(words[0] ?? '')) words.shift();
     if (WRAPPER.test(toolName(words[0]))) {
-      for (const inner of words.slice(1).filter((w) => /\s/.test(w))) found.push(...guardedSteps(inner, dir));
+      for (const inner of words.slice(1).filter((w) => /\s/.test(w))) found.push(...guardedSteps(inner, dir, seen));
       words = words.slice(Math.max(1, words.findIndex((w, n) => n > 0 && (/^(git|pnpm|npm|yarn|bun)$/.test(toolName(w)) || DEPLOY_SCRIPT.test(w)))));
     }
     const tool = toolName(words[0]);
@@ -333,25 +340,28 @@ function guardedSteps(command, cwd) {
       }
       const rest = words.slice(i + 1);
       const makesTag = words[i] === 'tag' && rest.some((w) => !w.startsWith('-')) && !rest.some((w) => /^(-l|--list|-n\d*|--contains|--points-at|--merged|-v|--verify)/.test(w));
-      if (/^(add|stage|rm|mv|apply|am|cherry-pick)$/.test(words[i])) staging = true;
-      if (['commit', 'push'].includes(words[i]) || makesTag) found.push({ at, unseen: staging || (words[i] === 'commit' && commitsUnstaged(rest)) });
+      if (/^(add|stage)$/.test(words[i])) seen.staged = true;
+      if (CHANGES_CONTENT.test(words[i]) && !rest.some((w) => /^(-b|-c|--create)$/.test(w))) seen.changed = true;
+      if (['commit', 'push'].includes(words[i]) || makesTag) found.push({ at, redirected, changed: seen.changed, unseen: seen.staged || (words[i] === 'commit' && commitsUnstaged(rest)) });
     } else if (DEPLOY_SCRIPT.test(words[0] ?? '') || (/^(pnpm|npm|yarn|bun)$/.test(tool) && words.slice(1).some((w) => /^(deploy|release)([:\w-]*)$/.test(w)))) {
-      found.push({ at, unseen: staging });
+      found.push({ at, redirected, changed: seen.changed, unseen: seen.staged });
     }
   }
   return found;
 }
 function onBash(command, cwd, session, fromSubagent) {
-  if (/scope\.mjs["']?\s+["']?hook\b/.test(command) || (command.includes('scope.mjs') && command.includes('UserPromptSubmit'))) return deny('only Claude Code itself may call the hook. Scope changes come from the owner\'s own message.');
+  if (/scope\.mjs["']?\s+(?:["']?hook\b|\S*[$`*?[{<\\'"])/.test(command) || (command.includes('scope.mjs') && command.includes('UserPromptSubmit'))) return deny('only Claude Code itself may call the hook. Scope changes come from the owner\'s own message.');
   if (command.includes(STATE) || command.includes(HEARTBEAT)) return deny('do not touch the lock files. Use the scope.mjs commands.');
   const here = repoAt(cwd);
   if (here && (fromSubagent || command.includes('scope.mjs'))) beat(here, fromSubagent);
-  for (const { at, unseen } of guardedSteps(command, cwd)) {
+  for (const { at, unseen, changed, redirected } of guardedSteps(command, cwd)) {
     const repo = repoAt(at);
     const state = repo && load(repo, session);
     if (!repo || state.phase === 'unlocked') continue;
     if (state.phase !== 'active') return deny(notReady(state));
+    if (redirected) return deny('git is pointed at another folder or index, so the lock cannot check it. Run it inside the repo, or with git -C <folder>.');
     const { recorded, loose } = audit(repo, state);
+    if (changed) return deny('this command changes the content and then commits, pushes, tags or deploys it before the lock can check it. Run the steps as separate commands.');
     if (recorded.length) return deny(`out of scope, staged or committed since the lock: ${recorded.join(', ')}. ${fixHint}`);
     if (unseen && loose.length) return deny(`this command stages and commits in one go while files outside the scope are changed (${loose.join(', ')}). Stage only the item's files with "git add <files>", then commit in a separate command.`);
   }

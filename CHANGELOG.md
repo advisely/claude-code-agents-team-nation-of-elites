@@ -5,6 +5,23 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-22] - Scope Lock Hardening, Second Pass (v4.4.2)
+
+### Fixed
+- The `release-cycle` hook also refuses calls that hide the word `hook` behind a
+  variable, quotes, or a glob.
+- Staging inside `bash -c` counts for a commit outside it, and the reverse.
+- `git commit` options are checked against a list of safe ones, so
+  `--pathspec-from-file` and unknown options count as unstaged content.
+- Commands that change content and ship it in one go (`git merge x && git push`)
+  must be run as separate commands.
+- Commits and pushes with `--git-dir`, `--work-tree`, `GIT_DIR`, or
+  `GIT_INDEX_FILE` are refused; use `git -C <folder>`.
+
+### Changed
+- `skills/release-cycle/scripts/` (`scope.mjs`, `scope.test.mjs`) and `SKILL.md`;
+  version in `.claude-plugin/plugin.json` and `README.md`.
+
 ## [2026-12-22] - Scope Lock Hardening (v4.4.1)
 
 A review of v4.4.0 found ways around the `release-cycle` scope lock. If you

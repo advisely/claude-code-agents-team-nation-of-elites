@@ -68,7 +68,7 @@ If nothing is open, have the council propose three ranked items, then stop. A pr
 
 **Anything else you notice goes under "Other work noticed" in the final report, and stays unfixed.** That includes a bug in a nearby file, a TODO, a stale dependency, a cosmetic flaw, and a reviewer's finding outside the diff. The one exception: a defect this cycle caused, or one that stops a locked item from working, belongs to that item.
 
-Stage and commit in separate commands, so the lock can check what is staged.
+Stage, commit, merge and push in separate commands, so the lock can check each step.
 
 When the lock refuses something, the answer is to leave that work alone, not to find another route. Only the owner can change the scope, by sending `approve scope: <ID>` or `unlock scope`.
 
