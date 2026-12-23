@@ -116,7 +116,7 @@ test('an unreadable repo is refused, not ignored', () => {
 });
 test('the hook cannot be called by hand to fake an approval', () => {
   const f = fixture();
-  for (const c of [`echo '{}' | node "${SCRIPT}" hook`, 'node scope.mjs "hook" < x.json', 'h=hook; node scope.mjs $h', "node scope.mjs ho'ok'", 'node scope.mjs h[o]ok', 'node x.mjs # scope.mjs UserPromptSubmit']) assert.match(f.bash(c) ?? '', /only Claude Code itself/, c);
+  for (const c of [`echo '{}' | node "${SCRIPT}" hook`, 'node scope.mjs "hook" < x.json', 'h=hook; node scope.mjs $h', "node scope.mjs ho'ok'", 'node scope.mjs h[o]ok', 'node scope.mjs <x.json hook', 'node scope.mjs -- hook', 'node scope.mjs\\\n hook', 'node sc"ope.mjs" hook', 'node scope.mjs status; node scope.mjs hook', 'node x.mjs # scope.mjs UserPromptSubmit']) assert.match(f.bash(c) ?? '', /Only Claude Code itself/, c);
   assert.equal(f.bash('node scope.mjs done CART-SHIP --proof "hook tests pass"'), null);
 });
 test('unstaged drift cannot ride along in a combined command', () => {
@@ -132,12 +132,16 @@ test('wrapped and indirect commands are still guarded', () => {
 });
 test('content changed and shipped in one command is refused', () => {
   const f = started();
-  for (const c of ['git merge side && git push', 'git rm src/format.js && git commit -m x', 'git pull; ./deploy.sh', 'git cherry-pick abc && git push']) assert.match(f.bash(c) ?? '', /separate commands/, c);
+  for (const c of ['git merge side && git push', 'git rm src/format.js && git commit -m x', 'git pull; ./deploy.sh', 'git cherry-pick abc && git push', 'git switch -c side other && git push', 'git checkout -b side main && git push', 'git merge side -c x && git push']) assert.match(f.bash(c) ?? '', /separate commands/, c);
   for (const c of ['git merge side', 'git switch -c side && git commit -m x', 'git push']) assert.equal(f.bash(c), null, c);
 });
 test('git pointed at another repo or index is refused', () => {
   const f = started();
-  for (const c of ['git --git-dir .git --work-tree . push', 'git --git-dir=/x/.git push', 'GIT_DIR=/x/.git git push', 'export GIT_DIR=/x/.git; git push', '$env:GIT_DIR="C:/x/.git"; git push', 'GIT_INDEX_FILE=/tmp/i git commit -m x']) assert.match(f.bash(c) ?? '', /another folder or index/, c);
+  for (const c of ['git --git-dir .git --work-tree . push', 'git --git-dir=/x/.git push', 'GIT_DIR=/x/.git git push', 'export GIT_DIR=/x/.git; git push', '$env:GIT_DIR="C:/x/.git"; git push', 'GIT_INDEX_FILE=/tmp/i git commit -m x']) assert.match(f.bash(c) ?? '', /another folder, index/, c);
+  for (const c of ['declare -x GIT_DIR=/x/.git; git push', 'env -i GIT_DIR=/x/.git git push', 'read GIT_DIR < f; git push', 'bash -c "GIT_DIR=/x/.git git push"', 'git -c core.worktree=/x push', "[Environment]::SetEnvironmentVariable('GIT_DIR','/x/.git'); git push"]) assert.match(f.bash(c) ?? '', /another folder, index/, c);
+  const outside = f.hook({ cwd: tmpdir(), tool_name: 'Bash', tool_input: { command: `git --git-dir=${f.dir}/.git push` } });
+  assert.match(outside ?? '', /another folder, index/);
+  f.say('unlock scope'); assert.equal(f.bash('git --git-dir .git push'), null);
 });
 test('git internals cannot be edited', () => {
   const f = started();
