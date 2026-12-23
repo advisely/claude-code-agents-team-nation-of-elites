@@ -3,7 +3,23 @@ name: release-cycle
 description: Use when the owner starts a release session on any project, asks to work through the roadmap, ship the next release, or continue the previous release cycle.
 argument-hint: "[roadmap items or priorities for this cycle]"
 disable-model-invocation: true
-allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" *) PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" *)
+allowed-tools:
+  - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" lock *)
+  - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" start *)
+  - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" widen *)
+  - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" done *)
+  - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" block *)
+  - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" status)
+  - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" audit)
+  - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" finish)
+  - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" lock *)
+  - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" start *)
+  - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" widen *)
+  - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" done *)
+  - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" block *)
+  - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" status)
+  - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" audit)
+  - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" finish)
 hooks:
   PreToolUse:
     - matcher: "Edit|Write|NotebookEdit|Bash|PowerShell"
@@ -51,6 +67,8 @@ If nothing is open, have the council propose three ranked items, then stop. A pr
 - Put the locked item and its paths in every subagent brief, with this line: "Change nothing else. Report other problems instead of fixing them. Do not commit, push, tag or deploy." When it returns, run `SCOPE audit` and read its diff.
 
 **Anything else you notice goes under "Other work noticed" in the final report, and stays unfixed.** That includes a bug in a nearby file, a TODO, a stale dependency, a cosmetic flaw, and a reviewer's finding outside the diff. The one exception: a defect this cycle caused, or one that stops a locked item from working, belongs to that item.
+
+Stage and commit in separate commands, so the lock can check what is staged.
 
 When the lock refuses something, the answer is to leave that work alone, not to find another route. Only the owner can change the scope, by sending `approve scope: <ID>` or `unlock scope`.
 

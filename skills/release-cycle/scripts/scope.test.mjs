@@ -1,7 +1,7 @@
 // Run: node --test scope.test.mjs
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import test, { after } from 'node:test';
@@ -110,6 +110,35 @@ test('an unreadable repo is refused, not ignored', () => {
   const f = started();
   writeFileSync(join(f.dir, '.git/config'), '[broken');
   assert.match(f.edit('src/format.js'), /check itself failed/);
+});
+test('the hook cannot be called by hand to fake an approval', () => {
+  const f = fixture();
+  for (const c of [`echo '{}' | node "${SCRIPT}" hook`, 'node scope.mjs "hook" < x.json', 'node x.mjs # scope.mjs UserPromptSubmit']) assert.match(f.bash(c) ?? '', /only Claude Code itself/, c);
+  assert.equal(f.bash('node scope.mjs done CART-SHIP --proof "hook tests pass"'), null);
+});
+test('unstaged drift cannot ride along in a combined command', () => {
+  const f = started(); f.put('src/cart.js', '2'); f.put('src/format.js', '2');
+  for (const c of ['git add -A && git commit -m x', 'git add . && git commit -m x && git push', 'git commit -am x', 'git commit -m x src/format.js', 'git commit --all -m x']) assert.match(f.bash(c) ?? '', /stages and commits in one go/, c);
+  f.git('add', 'src/cart.js');
+  for (const c of ['git commit -m "one two"', 'git commit --amend --no-edit', 'git commit -F msg.txt']) assert.equal(f.bash(c), null, c);
+});
+test('wrapped and indirect commands are still guarded', () => {
+  const f = started();
+  f.put('src/format.js', '2'); f.git('add', '-A'); f.git('commit', '-qm', 'drift');
+  for (const c of ['/usr/bin/git push', 'bash -c "git push origin main"', 'eval "git push"', 'if true; then git push; fi', '{ git push; }', 'git --git-dir .git --work-tree . push', 'echo main | xargs git push origin', 'pwsh -Command "git push"', '$(git push)']) assert.match(f.bash(c) ?? '', /src\/format\.js/, c);
+});
+test('git internals cannot be edited', () => {
+  const f = started();
+  for (const p of ['.git/config', '.git/hooks/pre-commit']) assert.match(f.edit(p) ?? '', /inside \.git/, p);
+});
+test('a symlink does not hide the real target', { skip: process.platform === 'win32' }, () => {
+  const f = started(); mkdirSync(join(f.dir, 'test'));
+  symlinkSync(join(f.dir, 'src/format.js'), join(f.dir, 'test/link.js'));
+  symlinkSync(SCRIPT, join(f.dir, 'test/lock.js'));
+  symlinkSync(join(f.dir, 'src/none.js'), join(f.dir, 'test/dangling.js'));
+  assert.match(f.edit('test/link.js') ?? '', /src\/format\.js is not part/);
+  assert.match(f.edit('test/lock.js') ?? '', /cannot be edited/);
+  assert.match(f.edit('test/dangling.js') ?? '', /does not exist/);
 });
 test('files that were already dirty at the lock are not blamed on the cycle', () => {
   const f = fixture(); f.put('src/format.js', 'old work'); f.lock('CART-SHIP=fee');
