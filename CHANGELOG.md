@@ -5,6 +5,31 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-22] - Scope Lock Hardening (v4.4.1)
+
+A review of v4.4.0 found ways around the `release-cycle` scope lock. If you
+installed v4.4.0, update.
+
+### Fixed
+- The hook could be run by hand to fake a user approval. Such calls are denied,
+  and the skill pre-approves only the named subcommands instead of any argument.
+- One command could stage and commit out-of-scope files before the lock saw them
+  (`git add -A && git commit`, `git commit -a`). It is denied while files outside
+  the scope are changed.
+- Commits, pushes, and deploys inside `bash -c`, `eval`, `xargs`, `if`, `$(...)`,
+  a full path to git, or after `--git-dir` were not recognized.
+- Edits through a symlink are checked against the real file.
+- Edits inside `.git` are denied.
+
+### Notes
+- The lock still guards against drift, not against a determined attempt to get
+  around it: a script written during the cycle can still run git itself.
+
+### Changed
+- `skills/release-cycle/` (`SKILL.md`, `scripts/scope.mjs`,
+  `scripts/scope.test.mjs`); version in `.claude-plugin/plugin.json` and
+  `README.md`.
+
 ## [2026-12-22] - Release Cycle Skill with a Scope Lock (v4.4.0)
 
 Long release sessions drift: work starts on items nobody prioritized, or that are

@@ -3,7 +3,7 @@
 // It is a guard against drift, not a security boundary: file writes made through Bash are only caught at the next
 // commit, push, tag or deploy.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -268,13 +268,22 @@ function onPrompt(repo, prompt, session) {
   if (asked) save(repo, { ...state, approved: [...new Set([...state.approved, ...asked.split(',').map((s) => s.trim().replace(/[.\s]+$/, '').toLowerCase()).filter(Boolean)])] });
   return null;
 }
-function onEdit(file, session) {
-  if ([STATE, HEARTBEAT].includes(basename(file)) || below(SELF_DIR, file) !== null) return deny('the lock and its script cannot be edited during a cycle.');
-  const repo = repoAt(dirname(file));
-  if (!repo) return null;
+/** The real target of an edit: symlinks followed, missing folders kept as typed. Null for a dangling symlink. */
+function canonical(file) {
+  if (existsSync(file)) return real(file);
+  try { lstatSync(file); return null; } catch { /* a new file */ }
   let parent = dirname(file);
   while (!existsSync(parent)) parent = dirname(parent);
-  const rel = below(repo.root, join(real(parent), relative(parent, file)));
+  return join(real(parent), relative(parent, file));
+}
+function onEdit(typed, session) {
+  const file = canonical(typed);
+  if (!file) return deny(`${typed} is a symlink to a file that does not exist. Edit the real path.`);
+  if ([STATE, HEARTBEAT].includes(basename(file)) || below(SELF_DIR, file) !== null) return deny('the lock and its script cannot be edited during a cycle.');
+  if (file.split(/[\\/]/).includes('.git')) return deny('files inside .git cannot be edited during a cycle.');
+  const repo = repoAt(dirname(file));
+  if (!repo) return null;
+  const rel = below(repo.root, file);
   if (rel === null) return null;
   try { git(repo.root, 'check-ignore', '-q', rel); return null; } catch { /* not ignored */ }
   const state = load(repo, session);
@@ -285,16 +294,30 @@ function onEdit(file, session) {
   return deny(now ? `${rel} is not part of ${now.id}. ${fixHint}` : `${rel} is outside the scope and no item is started. Run: scope.mjs start <ID> --paths "..."`);
 }
 const DEPLOY_SCRIPT = /(^|[\\/])[\w.-]*deploy[\w.-]*\.(sh|mjs|js|ts|py|ps1|cmd|bat)$/i;
-/** Repo directories in which a command commits, pushes, tags or deploys. */
-function guardedRepos(command, cwd) {
+const WRAPPER = /^(sudo|exec|nohup|time|timeout|env|bash|sh|zsh|dash|command|eval|xargs|powershell|pwsh|cmd|wsl|iex|invoke-expression)$/;
+const VALUE_OPTION = /^(-m|-F|-C|-c|-t|--message|--file|--template|--author|--date|--cleanup|--reuse-message|--reedit-message|--fixup|--squash|--trailer)$/;
+const toolName = (word = '') => word.split(/[\\/]/).pop().replace(/\.(exe|cmd)$/i, '').toLowerCase();
+/** True when `git commit` takes content that is not staged yet: -a, --only, --include or a path. */
+function commitsUnstaged(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (/^--(all|only|include|patch|interactive)$/.test(args[i]) || /^-[a-zA-Z]*[aiop]/.test(args[i]) || !args[i].startsWith('-')) return true;
+    if (VALUE_OPTION.test(args[i]) || /^-[a-zA-Z]*[mF]$/.test(args[i])) i++;
+  }
+  return false;
+}
+/** Where a command commits, pushes, tags or deploys, and whether it also stages content the lock cannot see yet. */
+function guardedSteps(command, cwd) {
   let dir = cwd;
+  let staging = false;
   const found = [];
-  for (const raw of command.split(/&&|\|\||[;|&\n()]/)) {
-    const words = (raw.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((w) => w.replace(/["']/g, ''));
-    while (/^[A-Za-z_]\w*=/.test(words[0] ?? '')) words.shift();
-    const wrapped = /^(sudo|exec|nohup|time|timeout|env|bash|sh|command|powershell|pwsh|cmd|wsl)(\.exe)?$/i.test(words[0] ?? '');
-    if (wrapped) words.splice(0, Math.max(1, words.findIndex((w) => /^(git|pnpm|npm|yarn|bun)(\.exe|\.cmd)?$/i.test(w) || DEPLOY_SCRIPT.test(w))));
-    const tool = (words[0] ?? '').replace(/\.(exe|cmd)$/i, '').toLowerCase();
+  for (const raw of command.split(/&&|\|\||[;|&\n()`]/)) {
+    let words = (raw.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((w) => w.replace(/["']/g, ''));
+    while (/^([A-Za-z_]\w*=.*|[{!]|if|then|else|elif|do|while|until)$/.test(words[0] ?? '')) words.shift();
+    if (WRAPPER.test(toolName(words[0]))) {
+      for (const inner of words.slice(1).filter((w) => /\s/.test(w))) found.push(...guardedSteps(inner, dir));
+      words = words.slice(Math.max(1, words.findIndex((w, n) => n > 0 && (/^(git|pnpm|npm|yarn|bun)$/.test(toolName(w)) || DEPLOY_SCRIPT.test(w)))));
+    }
+    const tool = toolName(words[0]);
     if (/^(cd|chdir|pushd|sl|set-location|push-location)$/.test(tool)) {
       const target = words.slice(1).find((w) => !w.startsWith('-') && !/^\/d$/i.test(w));
       const next = target && resolve(dir, shellPath(target));
@@ -306,28 +329,31 @@ function guardedRepos(command, cwd) {
       let i = 1;
       while (words[i]?.startsWith('-')) {
         if (words[i] === '-C') { const next = resolve(at, shellPath(words[i + 1] ?? '')); if (existsSync(next)) at = next; }
-        i += /^-[Cc]$/.test(words[i]) ? 2 : 1;
+        i += /^(-[Cc]|--git-dir|--work-tree|--namespace|--super-prefix|--config-env)$/.test(words[i]) ? 2 : 1;
       }
       const rest = words.slice(i + 1);
       const makesTag = words[i] === 'tag' && rest.some((w) => !w.startsWith('-')) && !rest.some((w) => /^(-l|--list|-n\d*|--contains|--points-at|--merged|-v|--verify)/.test(w));
-      if (['commit', 'push'].includes(words[i]) || makesTag) found.push(at);
+      if (/^(add|stage|rm|mv|apply|am|cherry-pick)$/.test(words[i])) staging = true;
+      if (['commit', 'push'].includes(words[i]) || makesTag) found.push({ at, unseen: staging || (words[i] === 'commit' && commitsUnstaged(rest)) });
     } else if (DEPLOY_SCRIPT.test(words[0] ?? '') || (/^(pnpm|npm|yarn|bun)$/.test(tool) && words.slice(1).some((w) => /^(deploy|release)([:\w-]*)$/.test(w)))) {
-      found.push(at);
+      found.push({ at, unseen: staging });
     }
   }
   return found;
 }
 function onBash(command, cwd, session, fromSubagent) {
+  if (/scope\.mjs["']?\s+["']?hook\b/.test(command) || (command.includes('scope.mjs') && command.includes('UserPromptSubmit'))) return deny('only Claude Code itself may call the hook. Scope changes come from the owner\'s own message.');
   if (command.includes(STATE) || command.includes(HEARTBEAT)) return deny('do not touch the lock files. Use the scope.mjs commands.');
   const here = repoAt(cwd);
   if (here && (fromSubagent || command.includes('scope.mjs'))) beat(here, fromSubagent);
-  for (const dir of guardedRepos(command, cwd)) {
-    const repo = repoAt(dir);
+  for (const { at, unseen } of guardedSteps(command, cwd)) {
+    const repo = repoAt(at);
     const state = repo && load(repo, session);
     if (!repo || state.phase === 'unlocked') continue;
     if (state.phase !== 'active') return deny(notReady(state));
-    const { recorded } = audit(repo, state);
+    const { recorded, loose } = audit(repo, state);
     if (recorded.length) return deny(`out of scope, staged or committed since the lock: ${recorded.join(', ')}. ${fixHint}`);
+    if (unseen && loose.length) return deny(`this command stages and commits in one go while files outside the scope are changed (${loose.join(', ')}). Stage only the item's files with "git add <files>", then commit in a separate command.`);
   }
   return null;
 }
