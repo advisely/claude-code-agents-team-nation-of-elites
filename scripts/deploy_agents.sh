@@ -626,29 +626,35 @@ validate_install() {
   local missing=0
   banner "🧪 Taste Test — Freshness & Sanity Checks"
 
-  # 1) Canonical orchestrator present
-  if [[ -f "$AGENTS_DST/07_Orchestrators/Chief_Operations_Orchestrator.md" ]]; then
-    success "Chef's special present: Chief Operations Orchestrator (canonical)"
+  # 1) Both gate agents present. v5.0.0 retired the role roster; these two are
+  #    the only agents the repo ships, flat under agents/.
+  local _gate
+  for _gate in code-reviewer cyber-sentinel; do
+    if [[ -f "$AGENTS_DST/$_gate.md" ]]; then
+      success "Gate agent present: $_gate"
+    else
+      echo "Missing gate agent at $AGENTS_DST/$_gate.md" >&2
+      missing=1
+    fi
+  done
+
+  # 2) Retired roster left behind. The purge is manifest-scoped, so role files
+  #    from an install that predates manifests, or copied in by hand, are not
+  #    ours to delete. Warn only: someone may have kept a role on purpose.
+  if [[ -d "$AGENTS_DST/07_Orchestrators" || -d "$AGENTS_DST/03_Engineering_Division" ]]; then
+    warn "Found pre-v5 role directories under $AGENTS_DST. This deploy did not install them, so it left them alone."
+    warn "Remove them by hand unless you kept them on purpose (see MIGRATION_GUIDE.md)."
   else
-    echo "Missing canonical Orchestrator at $AGENTS_DST/07_Orchestrators/Chief_Operations_Orchestrator.md" >&2
-    missing=1
+    success "No stale leftovers: retired role roster not found"
   fi
 
-  # 2) No deprecated orchestrator
-  if [[ -f "$AGENTS_DST/07_Orchestrators/Tech_Lead_Orchestrator.md" ]]; then
-    warn "Found old Tech_Lead_Orchestrator.md — the canonical file is now Chief_Operations_Orchestrator.md"
-    missing=1
-  else
-    success "No stale leftovers: deprecated orchestrator not found"
-  fi
-
-  # 3) Basic count sanity (at least 25 agents)
+  # 3) Count sanity. The repo ships 2; anything above that is yours.
   local count
   count=$(grep -R "^name:\s" "$AGENTS_DST" | wc -l | tr -d ' ')
-  if [[ "$count" -ge 25 ]]; then
-    success "Healthy spread detected: $count agent recipes"
+  if [[ "$count" -ge 2 ]]; then
+    success "Agent definitions installed: $count (2 shipped by Nation of Elites)"
   else
-    warn "Sparse menu detected: $count (verify deployment)"
+    warn "Fewer than 2 agent definitions found: $count (verify deployment)"
   fi
 
   # 4) Check skills installation

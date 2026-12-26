@@ -8,7 +8,7 @@ Thank you for your interest in contributing to the Nation of Elites! This docume
 - [How Can I Contribute?](#how-can-i-contribute)
 - [Getting Started](#getting-started)
 - [Development Workflow](#development-workflow)
-- [Agent Development Guidelines](#agent-development-guidelines)
+- [Adding an Agent (Rare)](#adding-an-agent-rare)
 - [Skills Development Guidelines](#skills-development-guidelines)
 - [Testing Your Changes](#testing-your-changes)
 - [Submitting Changes](#submitting-changes)
@@ -43,19 +43,18 @@ Enhancement suggestions are welcome! Please include:
 - **Clear use case** - Why is this enhancement needed?
 - **Detailed description** - What should it do?
 - **Examples** - How would it work?
-- **Agent fit** - Which division/agent would this belong to?
+- **Fit** - Is this a skill, a lens line, or (rarely) an agent?
 
 ### Contributing Code
 
 Types of code contributions:
 
-1. **New Agents** - Add specialized agents for new domains
-2. **New Skills** - Create procedural knowledge packages
-3. **Agent Improvements** - Enhance existing agent capabilities
-4. **Skill Improvements** - Enhance existing skills with new patterns
-5. **Bug Fixes** - Fix issues in agent/skill logic or documentation
-6. **Documentation** - Improve guides, examples, or clarity
-7. **Testing** - Add validation scripts or test scenarios
+1. **New Skills** - Create procedural knowledge packages
+2. **Skill Improvements** - Enhance existing skills with new patterns
+3. **Gate Agent Improvements** - Refine the two review agents
+4. **Bug Fixes** - Fix issues in agent/skill logic or documentation
+5. **Documentation** - Improve guides, examples, or clarity
+6. **Testing** - Add validation scripts or test scenarios
 
 ## Getting Started
 
@@ -104,8 +103,8 @@ git push origin main
 git checkout -b feature/your-feature-name
 
 # Examples:
-# git checkout -b feature/add-rust-expert
-# git checkout -b fix/orchestrator-delegation
+# git checkout -b feature/add-rust-patterns-skill
+# git checkout -b fix/scope-lock-path-handling
 # git checkout -b docs/update-installation-guide
 ```
 
@@ -122,8 +121,8 @@ Use clear, descriptive commit messages:
 
 ```bash
 # Good commit messages
-git commit -m "feat: add Rust programming language expert agent"
-git commit -m "fix: correct delegation pattern in chief-operations-orchestrator"
+git commit -m "feat: add Rust patterns skill"
+git commit -m "fix: correct the severity scale in code-reviewer"
 git commit -m "docs: update installation guide for Windows users"
 
 # Use conventional commits format
@@ -135,136 +134,17 @@ git commit -m "docs: update installation guide for Windows users"
 # chore: maintenance tasks
 ```
 
-## Agent Development Guidelines
+## Adding an Agent (Rare)
 
-### Agent Structure
+An agent file is justified only when the work needs something a brief cannot set: a tool restriction, `memory`, `permissionMode`, `hooks`, or scoped `mcpServers`.
 
-All agents must follow this structure:
-
-```markdown
----
-name: agent-name
-description: |
-  Clear description of agent's purpose and capabilities
-tools: LS, Read, Grep, Glob, Bash, Write, Edit, MultiEdit
----
-
-# Agent Title
-
-## Mission
-Clear statement of the agent's core responsibility
-
-## Responsibilities
-- Specific responsibility 1
-- Specific responsibility 2
-- ...
-
-## Workflow
-1. Step 1
-2. Step 2
-3. ...
-
-## Output Format
-```
-Expected output structure
-```
-
-## Heuristics
-- When to use this agent
-- What triggers its involvement
-- Key decision points
-
-## Delegations
-| Trigger | Delegate | Goal |
-|---------|----------|------|
-| ...     | ...      | ...  |
-
-## Thinking Policy (if applicable)
-- Trigger conditions
-- Budget (token limit)
-- Output style
-- Guardrails
-```
-
-### Choosing the Right Division
-
-Place your agent in the appropriate division:
-
-- **00_Executive_Wing**: Business leadership and strategic oversight
-- **01_Strategy_and_Planning_Wing**: Planning, architecture, and strategy
-- **02_Project_Management_Office**: Project and process management
-- **03_Engineering_Division**: Development and implementation
-  - Core_Development_Team: API, backend, frontend
-  - Framework_Specialists: Technology-specific experts
-  - Code_Excellence_Guild: Code quality and optimization
-- **04_Quality_Assurance_Battalion**: Testing and quality validation
-- **05_SecOps_and_Infrastructure_Division**: Security, operations, infrastructure
-- **06_AI_and_Machine_Learning_Division**: AI, ML, and data engineering
-- **07_Orchestrators**: System coordination (rarely modified)
-
-### Naming Conventions
-
-- **Agent name**: `agent-name` (lowercase, hyphenated)
-- **File name**: `Agent_Name.md` (PascalCase with underscores)
-- **Display name**: Human-readable title in the header
-
-Example:
-```yaml
-name: react-typescript-expert
-File: React_TypeScript_Expert.md
-Title: # React TypeScript Expert
-```
-
-### Tool Selection
-
-Choose appropriate tools based on agent needs:
-
-- **LS**: Directory listing
-- **Read**: File reading
-- **Grep**: Code search
-- **Glob**: Pattern matching
-- **Bash**: Command execution
-- **Write**: File creation
-- **Edit**: File modification
-- **MultiEdit**: Multiple file edits
-
-Most agents use: `LS, Read, Grep, Glob, Bash, Write, Edit, MultiEdit`
-
-Orchestrators typically use: `LS, Read, Grep, Glob, Bash` (no write operations)
-
-### Thinking Budgets
-
-Assign appropriate thinking budgets:
-
-- **High (600-800 tokens)**: Architects (Solution, UX/UI, API, Cloud)
-- **Medium (400-600 tokens)**: Analysts, Planners, Strategists
-- **Medium-Low (200-300 tokens)**: Framework Specialists, Infrastructure
-- **Low (100-200 tokens)**: Developers, Engineers, QA
-- **Orchestration (≤300 tokens)**: Orchestrators, Coordinators
-
-### Delegation Patterns
-
-Every agent should clearly define:
-
-1. **When to delegate** - Triggers for involving other agents
-2. **Who to delegate to** - Specific agents for specific tasks
-3. **What context to pass** - Information needed by the delegated agent
-
-Example:
-```markdown
-## Delegations
-| Trigger | Delegate | Goal |
-|---------|----------|------|
-| Security concerns | `cyber-sentinel` | Security analysis and remediation |
-| Database design needed | `database-expert` | Schema design and optimization |
-| TypeScript React project | `react-typescript-expert` | Type-safe implementation |
-```
+Expertise alone does not qualify. Put it in a skill, or add a lens line to [panels.md](skills/council-of-experts/panels.md). See [delegation.md](docs/rules/delegation.md) for the model and [standards.md](docs/rules/standards.md) for the frontmatter and file format.
 
 ## Skills Development Guidelines
 
 ### What are Skills?
 
-Skills are procedural knowledge packages that extend agent capabilities through progressive disclosure. Unlike agents (who perform work), skills provide the knowledge and tools agents use to do their work better.
+Skills are procedural knowledge packages that extend Claude's capabilities through progressive disclosure. Unlike agents (who perform work), skills provide the knowledge and tools used to do that work better.
 
 ### When to Create a Skill vs Agent
 
@@ -275,15 +155,12 @@ Skills are procedural knowledge packages that extend agent capabilities through 
 - Creating reusable templates or workflows
 - Need context efficiency (progressive disclosure)
 
-**Create an Agent when:**
-- Defining a specialized role or responsibility
-- Need orchestration and delegation capabilities
-- Representing a team member in the organization
-- Coordinating multiple tasks or skills
+**Create an Agent only when:**
+- The work needs a tool restriction, `memory`, `permissionMode`, `hooks`, or scoped `mcpServers` (see [Adding an Agent](#adding-an-agent-rare))
 
 **Example:**
-- **Agent**: `django-expert` (who does Django development)
-- **Skill**: `django-patterns` (Django best practices the expert uses)
+- **Skill**: `django-patterns` (the Django knowledge)
+- **Lens**: "You work as a senior Django developer" (one line in the brief; no file)
 
 ### Skill Structure
 
@@ -412,17 +289,6 @@ Place skills in appropriate categories:
 - **Testing**: `pytest-patterns`
 - **Language Patterns**: `python-patterns`, `typescript-patterns`, `go-patterns`, `java-patterns`
 
-### Which Agents Should Use Which Skills?
-
-When creating a skill, document which agents will benefit:
-
-```markdown
-## Target Agents
-- `django-expert` - Primary user for Django patterns
-- `backend-developer` - General backend development guidance
-- `api-architect` - REST API design patterns
-```
-
 ### Testing Skills
 
 ```bash
@@ -430,9 +296,9 @@ When creating a skill, document which agents will benefit:
 mkdir -p ~/.claude/skills/your-skill-name
 cp -r skills/your-skill-name/* ~/.claude/skills/your-skill-name/
 
-# Test with relevant agent
+# Test with a matching task
 claude "Build a Django REST API with authentication"
-# Should trigger django-expert which uses your django-patterns skill
+# Should load the django-patterns skill
 
 # Verify skill loading in Claude's response
 # Look for references to your skill's patterns and guidance
@@ -447,10 +313,9 @@ Before submitting:
 - [ ] Progressive disclosure is properly structured (3 levels)
 - [ ] Executable code (if any) is in `scripts/` subdirectory
 - [ ] Documentation specifies when to use the skill
-- [ ] Target agents are identified
 - [ ] Additional resources are clearly referenced
 - [ ] No security vulnerabilities in bundled code
-- [ ] Tested locally with relevant agents
+- [ ] Tested locally on a matching task
 - [ ] README updated if adding new skill category
 
 ## Testing Your Changes
@@ -467,31 +332,27 @@ bash scripts/deploy_agents.sh
 
 ### Manual Testing
 
-Test your agent in real scenarios:
+Test your change in real scenarios:
 
 ```bash
-# Test agent invocation
-claude "Use the [your-agent-name] to [perform task]"
+# Test a skill by name
+claude "/skill-name [task]"
 
-# Test natural language invocation
-claude "[Describe task that should trigger your agent]"
+# Test automatic skill loading
+claude "[Describe a task that should load your skill]"
 
-# Test delegation patterns
-claude "[Task that should trigger delegation from your agent]"
+# Test a gate agent
+claude "Use agent-name to review this diff"
 ```
 
 ### Validation Checklist
 
 Before submitting:
 
-- [ ] Agent follows the standard structure
-- [ ] Agent is in the correct division
-- [ ] Tools are appropriate for the agent's tasks
-- [ ] Thinking budget is appropriate
-- [ ] Delegation patterns are clearly defined
+- [ ] A new agent meets the bar in [Adding an Agent](#adding-an-agent-rare)
+- [ ] Agent frontmatter and tools follow [standards.md](docs/rules/standards.md)
 - [ ] Documentation is clear and complete
-- [ ] Agent name follows conventions
-- [ ] File name follows conventions
+- [ ] Names follow conventions
 - [ ] No typos or grammatical errors
 - [ ] Tested locally and works as expected
 

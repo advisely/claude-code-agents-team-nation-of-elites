@@ -13,12 +13,6 @@ description: Tailwind CSS utility-first patterns, responsive design, custom conf
 - Optimizing Tailwind configurations
 - Following utility-first CSS best practices
 
-## Target Agents
-
-- `tailwind-css-expert` - Primary user
-- `frontend-developer` - UI styling
-- `react-expert`, `vue-expert` - Component styling
-
 ## Core Patterns
 
 ### 1. Component Patterns

@@ -13,12 +13,6 @@ description: Laravel PHP framework best practices, Eloquent ORM patterns, and RE
 - Building RESTful APIs with Laravel
 - Following Laravel best practices and conventions
 
-## Target Agents
-
-- `laravel-expert` - Primary user for Laravel development
-- `backend-developer` - General backend development with Laravel
-- `api-architect` - REST API design using Laravel
-
 ## Core Patterns
 
 ### 1. MVC Architecture

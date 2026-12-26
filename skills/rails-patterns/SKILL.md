@@ -13,12 +13,6 @@ description: Ruby on Rails patterns, ActiveRecord ORM, RESTful APIs, and modern 
 - Following Rails conventions and best practices
 - Building full-stack Ruby applications
 
-## Target Agents
-
-- `rails-expert` - Primary user for Rails development
-- `backend-developer` - General backend development with Rails  
-- `api-architect` - REST API design using Rails
-
 ## Core Patterns
 
 ### 1. Model Associations

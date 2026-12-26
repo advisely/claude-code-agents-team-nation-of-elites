@@ -13,12 +13,6 @@ description: Terraform Infrastructure as Code patterns, modules, state managemen
 - Multi-environment deployments
 - Following Terraform best practices
 
-## Target Agents
-
-- `devops-engineer` - Primary user
-- `cloud-architect` - Infrastructure design
-- `infrastructure-specialist` - Resource management
-
 ## Core Patterns
 
 ### 1. Module Structure

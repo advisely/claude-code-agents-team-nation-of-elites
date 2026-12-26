@@ -13,12 +13,6 @@ description: Pytest testing patterns, fixtures, mocking, parametrization, and co
 - Parametrized testing
 - Testing best practices
 
-## Target Agents
-
-- `backend-developer` - Testing Python code
-- `django-expert` - Django testing
-- `qa-engineer` - Test automation
-
 ## Core Patterns
 
 ### 1. Basic Test Structure

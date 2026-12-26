@@ -1,21 +1,21 @@
-# Agent Skills Documentation - Nation of Elites v3.10
+# Agent Skills Documentation - Nation of Elites
 
 ## What are Agent Skills?
 
-**Agent Skills** are procedural knowledge packages that extend agent capabilities through progressive disclosure, executable code, and modular expertise. Think of them as training manuals and toolkits that agents can access when needed.
+**Agent Skills** are procedural knowledge packages that extend Claude's capabilities through progressive disclosure, executable code, and modular expertise. Think of them as training manuals and toolkits that the main session and agents can access when needed.
 
 ### The Fundamental Distinction
 
 | Aspect | **Agents** | **Skills** |
 |--------|------------|------------|
-| **Role** | Team members (orchestrators & specialists) | Training manuals & toolkits |
+| **Role** | Report-only gates and built-in workers | Training manuals & toolkits |
 | **Location** | `~/.claude/agents/` | `~/.claude/skills/` |
 | **Purpose** | Who performs work | What knowledge they access |
-| **Loading** | Task-based spawning | Progressive disclosure (3 levels) |
+| **Loading** | Spawned for a task | Progressive disclosure (3 levels) |
 | **Format** | Markdown with YAML frontmatter | `SKILL.md` with bundled resources |
-| **Execution** | Coordinate & delegate | Provide procedures & executable code |
+| **Execution** | Do or review the work | Provide procedures & executable code |
 
-**Key Principle**: Agents USE skills. A Backend Developer (agent) might invoke the `django-patterns` skill (knowledge) or `xlsx` skill (tool) to enhance their work.
+**Key Principle**: Agents USE skills. A `general-purpose` worker briefed as a Django developer might invoke the `django-patterns` skill (knowledge) or `xlsx` skill (tool) to enhance their work.
 
 ---
 
@@ -302,7 +302,6 @@ See [templates/](templates/) for project scaffolding.
   - Filler/hedging: redundant phrases, excessive qualifiers, generic positive conclusions
   - Voice calibration: match a user's personal writing style from samples
   - Multi-pass auditing: draft rewrite, AI-ism detection audit, final revision
-  - Preloaded on: Content Wing (4 agents) and Business Development Wing (5 agents)
 
 #### Quality Assurance (1 skill)
 - **silent-failure-audit** - Detect silent failures in status/health/detection code
@@ -333,7 +332,7 @@ See [templates/](templates/) for project scaffolding.
   - Optional release creation with version bump
   - Invoke with `/pr-ready [--release minor]`
 
-- **council-of-experts** - Convene a panel of 3-5 roster specialists to audit, analyze and deliberate on one artifact (NEW in v4.3.0)
+- **council-of-experts** - Convene a panel of 3-5 lenses to audit, analyze and deliberate on one artifact (NEW in v4.3.0)
   - Panels by artifact type: feature spec, bug fix, architecture/ADR, security change, API contract, data/ML, mobile, UI/UX, BD proposal, content, release plan
   - Independent parallel first opinions → one targeted cross-critique round on disputed items → ranked verdict with recorded dissent
   - Runs in the main session (not an agent) with three user checkpoints, so the user can steer; review is read-only
@@ -456,63 +455,13 @@ the PDF content into context.
 
 ---
 
-## Which Agents Use Which Skills?
+## Who Loads a Skill
 
-### Engineering Division
+- **The main session and any worker** load a skill on demand, by name. Name it in the brief when one applies
+- **The gate agents** (`code-reviewer`, `cyber-sentinel`) load `semgrep-sast`, `silent-failure-audit` and `security-audit` on demand through the `Skill` tool; nothing is preloaded
+- **`council-of-experts`** seats lenses from [panels.md](skills/council-of-experts/panels.md), plus the gate agents when code or security is in scope
 
-**Backend Development:**
-- `backend-developer` → django-patterns, security-audit
-- `django-expert` → django-patterns (primary user)
-- `laravel-expert` → laravel-patterns (when available)
-- `api-architect` → RESTful API patterns from framework skills
-
-**Frontend Development:**
-- `frontend-developer` → react-patterns, artifacts-builder
-- `react-expert` → react-patterns (primary user)
-- `react-typescript-expert` → react-patterns + TypeScript patterns
-- `vue-expert` → vue-patterns (when available)
-- `nextjs-expert` → react-patterns + Next.js patterns
-
-**Code Excellence Guild:**
-- `documentation-specialist` → pdf, docx, pptx, xlsx
-- `code-reviewer` → semgrep-sast, silent-failure-audit, pipeline-quality
-- `performance-optimizer` → react-patterns (performance section)
-
-### Quality Assurance Battalion
-- `qa-engineer` → pytest-patterns, semgrep-sast, silent-failure-audit, pipeline-quality
-- `automated-test-scripter` → pytest-patterns, semgrep-sast, silent-failure-audit
-
-> These lists are the agents' `skills:` frontmatter — what actually preloads. `webapp-testing`
-> is an official Anthropic skill both agents pair well with, but it is **not** preloaded; install
-> it separately (see Official Anthropic Skills below) and invoke it by name.
-- `visual-regression-specialist` → canvas-design, artifacts-builder
-
-### SecOps & Infrastructure Division
-- `devops-engineer` → github-actions, kubernetes patterns, semgrep-sast, pipeline-quality, pipeline-full-build-cloud, pipeline-full-build-desktop
-- `cyber-sentinel` → security-audit, silent-failure-audit, semgrep-sast (primary users)
-- `cloud-architect` → cloud deployment patterns
-
-### Content & Localization Wing
-- `book-author` → humanizer (natural-sounding prose for manuscripts)
-- `book-editor` → humanizer (detect and remove AI patterns during editing)
-- `publishing-specialist` → humanizer (book descriptions, marketing copy)
-- `translation-localization-specialist` → humanizer (natural-sounding translations)
-
-### Business Development Wing
-- `proposal-architect` → humanizer (authentic-sounding RFP responses)
-- `social-media-strategist` → humanizer + adspirer (authentic social content)
-- `lead-generation-specialist` → humanizer (human-sounding outreach sequences)
-- `client-success-manager` → humanizer (genuine client communications)
-- `business-development-manager` → humanizer (authentic deal communications)
-
-### Orchestrators
-- `integration-specialist` → mcp-builder (primary user)
-- `chief-operations-orchestrator` → skill-creator (for new capabilities), council-of-experts (convenes complex or multi-artifact panels)
-
-### Council Seats (council-of-experts)
-- `functional-analyst` → council-of-experts (scribe for spec, AC, and traceability questions)
-- `code-reviewer` → council-of-experts (gate seat when code is in scope)
-- `cyber-sentinel` → council-of-experts (gate seat when security is in scope)
+`webapp-testing` is an official Anthropic skill; install it separately (see Official Anthropic Skills above) and invoke it by name.
 
 ---
 
@@ -529,7 +478,7 @@ bash scripts/deploy_agents.sh
 ```
 
 **What Gets Installed:**
-- `~/.claude/agents/` - All 74 agents
+- `~/.claude/agents/` - The two gate agents
 - `~/.claude/skills/` - Official + custom skills
 
 ### Manual Installation
@@ -611,7 +560,7 @@ See [advanced.md](advanced.md) for advanced patterns.
 3. **Test locally:**
 ```bash
 cp -r skills/my-skill ~/.claude/skills/
-# Test with relevant agent tasks
+# Test with a task that matches the skill's description
 ```
 
 4. **Submit via Pull Request**
@@ -639,7 +588,7 @@ skills/
 
 1. **Trust Automatic Loading** - Don't explicitly mention skills; Claude loads them automatically
 2. **Describe Tasks Clearly** - Clear task descriptions help Claude identify relevant skills
-3. **Leverage Agents** - Delegate to agents; they'll use appropriate skills
+3. **Name Skills When Delegating** - A worker knows only what the brief says
 4. **Audit Third-Party Skills** - Only install skills from trusted sources
 
 ### For Developers
@@ -647,15 +596,17 @@ skills/
 1. **Progressive Disclosure** - Structure skills for 3-level loading
 2. **Keep Core Lean** - Main SKILL.md should be concise
 3. **Bundle Executable Code** - Use scripts for deterministic operations
-4. **Document Target Agents** - Specify which agents benefit from the skill
-5. **Test Thoroughly** - Verify skills work with intended agents
+4. **Write a Precise Description** - It decides when the skill loads
+5. **Test Thoroughly** - Verify the skill triggers and works on real tasks
 
-### For Orchestrators (Tech Lead)
+### For the coordinating session
 
-1. **Agents Own Skills** - Delegate to the agent who uses the skill
-2. **Don't Mention Explicitly** - Skills load automatically based on context
-3. **Use for Procedural Knowledge** - Skills for how-to, not who-does
-4. **Create New Skills** - Use `skill-creator` when identifying reusable patterns
+1. **Put skills in the brief** - Name the skills a worker should load
+2. **Add a lens line** - State the role and what to check or build; pass the model alias per call
+3. **Verify yourself** - Read the diff; do not take a worker's report on trust
+4. **Create new skills** - Use `skill-creator` when identifying reusable patterns
+
+See [delegation.md](docs/rules/delegation.md).
 
 ---
 

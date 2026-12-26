@@ -1,3 +1,5 @@
+> **Archived in v5.0.0.** This describes the v4 role roster, which was retired. It is kept for reference and is not a current rule. Current rules: [delegation.md](../rules/delegation.md). The role files themselves are at tag `v4.4.3`.
+
 # Organizational Structure
 
 The Nation of Elites consists of **74 specialized agents** organized across **12 divisions**:

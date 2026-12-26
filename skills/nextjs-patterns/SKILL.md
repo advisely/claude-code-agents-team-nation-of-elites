@@ -13,12 +13,6 @@ description: Next.js 14+ App Router patterns, Server Components, Server Actions,
 - SEO-optimized web applications
 - Following Next.js 14+ best practices
 
-## Target Agents
-
-- `nextjs-expert` - Primary user for Next.js development
-- `react-typescript-expert` - TypeScript React patterns
-- `frontend-developer` - Full-stack web development
-
 ## Core Patterns
 
 ### 1. App Router Structure

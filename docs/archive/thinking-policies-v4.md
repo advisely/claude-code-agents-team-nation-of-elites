@@ -1,3 +1,5 @@
+> **Archived in v5.0.0.** This describes the v4 role roster, which was retired. It is kept for reference and is not a current rule. Current rules: [delegation.md](../rules/delegation.md). The role files themselves are at tag `v4.4.3`.
+
 # Thinking Policies & Budgets
 
 The orchestrator enforces explicit, budgeted internal reasoning across roles. Agents use an internal scratchpad only when triggered and surface concise rationale summaries (no raw chain-of-thought) in outputs.

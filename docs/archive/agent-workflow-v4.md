@@ -1,3 +1,5 @@
+> **Archived in v5.0.0.** This describes the v4 role roster, which was retired. It is kept for reference and is not a current rule. Current rules: [delegation.md](../rules/delegation.md). The role files themselves are at tag `v4.4.3`.
+
 # Agent Workflow & Delegation Chain
 
 This document defines the proper workflow between agents to prevent overlaps, circular loops, and ensure efficient delegation.

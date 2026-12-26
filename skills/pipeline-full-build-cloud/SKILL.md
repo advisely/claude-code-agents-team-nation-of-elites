@@ -18,12 +18,7 @@ A complete, standalone release chain for web/API apps and background services de
 
 ## Target Agents
 
-- `devops-engineer` — Primary pipeline operator
-- `sre-specialist` — Deploy, rollback gate, post-deploy verification
-- `cloud-architect` — Infrastructure changes
 - `cyber-sentinel` — Image CVE gate and SBOM review
-- `qa-engineer` — Staging and production E2E validation
-- `documentation-specialist` — Project and Claude doc updates
 
 ## Configuration
 

@@ -18,9 +18,6 @@ description: Semgrep SAST scanning for static analysis, vulnerability detection,
 
 - `cyber-sentinel` - Primary user for security vulnerability scanning
 - `code-reviewer` - SAST pass during code reviews
-- `qa-engineer` - Quality gate enforcement with automated scanning
-- `automated-test-scripter` - Integrating SAST into test pipelines
-- `devops-engineer` - CI/CD pipeline SAST integration
 
 ## Prerequisites
 

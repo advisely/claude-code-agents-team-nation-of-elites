@@ -21,9 +21,6 @@ Universal pre-merge pipeline that auto-detects your stack, runs the deterministi
 
 - `code-reviewer` - Primary operator for Steps 10–11 (simplification + review); quality gate during reviews
 - `cyber-sentinel` - Security scanning pass
-- `qa-engineer` - Automated validation
-- `devops-engineer` - CI/CD pipeline integration
-- `chief-operations-orchestrator` - Quality enforcement
 
 ## Pipeline Steps
 
@@ -327,7 +324,7 @@ Find unused exports, variables, imports, and unreachable code:
 
 Steps 1–9 are deterministic shell gates. Steps 10–11 are the **judgment passes** an agent performs over the diff — the reasoning counterpart absorbed into this skill from the former standalone reasoning skill. They run only after Steps 1–9 pass, because there is no reason to spend a reasoning pass on a diff that does not lint, build, or pass its tests.
 
-**THE INVOKING AGENT APPLIES EDITS.** Steps 10–11 recommend and, where the invoking agent has write access, apply changes. The `code-reviewer` agent — the primary operator for this phase — declares `tools: Read, Grep, Glob, Bash` and has **no `Edit` or `Write` tool**. It cannot modify files itself. When `code-reviewer` runs Steps 10–11 standalone, its output is a report the invoking agent or a human applies; do not expect `code-reviewer` to have silently patched the diff. An orchestrator that wants edits applied automatically must delegate to an agent with `Edit`/`Write` (e.g. a framework specialist or `qa-engineer`) or apply the recommendations itself.
+**THE INVOKING AGENT APPLIES EDITS.** Steps 10–11 recommend and, where the invoking agent has write access, apply changes. The `code-reviewer` agent — the primary operator for this phase — is a **report-only gate**. Its `Write` and `Edit` tools exist only for its project memory, and its instructions forbid changing project files. When `code-reviewer` runs Steps 10–11 standalone, its output is a report the invoking agent or a human applies; do not expect `code-reviewer` to have patched the diff. A session that wants edits applied automatically applies the recommendations itself or briefs a `general-purpose` agent with the report and the files to change.
 
 ### Step 10: Parallel Analysis — One Message
 
@@ -364,7 +361,7 @@ Review the diff for:
 
 #### Lens 2: Review (severity-rated, six dimensions)
 
-The judgment pass. Delegate to the **`code-reviewer` agent** for a rigorous, security-aware review; it routes deep security/performance/refactor concerns to specialist sub-agents (`cyber-sentinel`, `performance-optimizer`). When running inline, evaluate each dimension below.
+The judgment pass. Delegate to the **`code-reviewer` agent** for a rigorous, security-aware review; it cannot spawn agents, so it names any deeper security or performance pass the change needs in its report; dispatch `cyber-sentinel` for the security one. When running inline, evaluate each dimension below.
 
 | Dimension | What to check |
 |-----------|---------------|
@@ -393,7 +390,7 @@ Apply the findings from both lenses. Two distinct buckets, both in scope:
 1. **Findings on the changed diff** — the direct output of Step 10.
 2. **Pre-existing issues surfaced incidentally** — a Critical or High finding in code the diff merely touches (not authored by this change) still blocks Step 12. The zero-debt gate does not grandfather debt just because this diff didn't create it; it does require the finding to be **named**, not silently absorbed into scope creep.
 
-**Constraint restated: the invoking agent applies edits.** `code-reviewer` (Read/Grep/Glob/Bash only) reports; it does not patch. Remediation happens either by the orchestrator applying the recommended diff, or by handing the report to an agent that holds `Edit`/`Write`.
+**Constraint restated: the invoking agent applies edits.** `code-reviewer` reports; it does not patch. Remediation happens either by the invoking session applying the recommended diff, or by handing the report to a `general-purpose` agent.
 
 **Output:** remediation applied (file:line → what changed), or the reason a finding was deferred (feeds Step 12's named-deferral rule).
 
@@ -618,5 +615,5 @@ A partial copy of Steps 0–14 is a second, lossy definition of the gate: it sil
 This skill is the **checks-only gate** that precedes release automation. It is called by `pipeline-full-build-cloud` and `pipeline-full-build-desktop` as their pre-build quality gate, and can be invoked standalone for a diff review or simplification pass.
 
 - **`pipeline-full-build-cloud`** and **`pipeline-full-build-desktop`** are the two callers: each runs this skill's Steps 0–14 before proceeding to its own Phase 3 build (native compilation, container/SBOM, signing, deploy). Neither variant re-implements lint, security, or test logic — they consume this skill's PASS/FAIL result.
-- **The invoking agent applies edits.** `code-reviewer`, the primary operator for Steps 10–11, declares `tools: Read, Grep, Glob, Bash` and has no `Edit` or `Write` tool — it cannot write the simplifications or remediations it recommends. An orchestrator or an agent with write access applies them; do not expect `code-reviewer` alone to leave the working tree changed.
+- **The invoking agent applies edits.** `code-reviewer`, the primary operator for Steps 10–11, is a report-only gate: its `Write`/`Edit` tools are for project memory only, so it does not write the simplifications or remediations it recommends. The invoking session or a `general-purpose` agent applies them; do not expect `code-reviewer` alone to leave the working tree changed.
 - This skill stops at Step 14. Commit, merge, tag, release, and deploy are entirely out of scope here and belong to the variant skills.

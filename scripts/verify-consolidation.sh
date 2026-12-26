@@ -37,6 +37,9 @@ refs=$(grep -rln 'pipeline-review\|pipeline-full-build\($\|[^-]\)' \
 AGENTS=$(grep -rhoE '^name: [a-z0-9-]+' agents/ 2>/dev/null | sed 's/^name: //' | sort -u)
 # Template placeholder tokens used as generic examples in docs, not real names.
 PLACEHOLDERS='skill-name|agent-name|display-name|default-enabled'
+# Claude Code's built-in agent types. v5.0.0 delegates to these by name, so the
+# docs reference them even though no file in agents/ defines them.
+BUILTIN_AGENTS='general-purpose'
 missing=""
 for f in CONTRIBUTING.md docs/rules/skills-integration.md; do
   [ -f "$f" ] || continue
@@ -45,6 +48,7 @@ for f in CONTRIBUTING.md docs/rules/skills-integration.md; do
     grep -qx "$n" <<<"$AGENTS"          && continue
     grep -qE "^($EXTERNAL)$" <<<"$n"    && continue
     grep -qE "^($PLACEHOLDERS)$" <<<"$n" && continue
+    grep -qE "^($BUILTIN_AGENTS)$" <<<"$n" && continue
     missing="$missing $f:$n"
   done
 done

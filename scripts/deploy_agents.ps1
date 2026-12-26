@@ -605,31 +605,37 @@ Write-Banner "Validating Installation"
 
 $failed = $false
 
-# Canonical orchestrator
-$orchestrator = Join-Path (Join-Path $AgentsDst "07_Orchestrators") "Chief_Operations_Orchestrator.md"
-if (Test-Path $orchestrator) {
-    Write-Ok "Chief Operations Orchestrator present (canonical)"
-} else {
-    Write-Warn "Missing: Chief Operations Orchestrator at $orchestrator"
-    $failed = $true
+# Both gate agents present. v5.0.0 retired the role roster; these two are the
+# only agents the repo ships, flat under agents\.
+foreach ($gate in @("code-reviewer", "cyber-sentinel")) {
+    $gatePath = Join-Path $AgentsDst "$gate.md"
+    if (Test-Path $gatePath) {
+        Write-Ok "Gate agent present: $gate"
+    } else {
+        Write-Warn "Missing gate agent at $gatePath"
+        $failed = $true
+    }
 }
 
-# No deprecated orchestrator
-$deprecated = Get-ChildItem -Path $AgentsDst -Recurse -Filter "*.md" | Select-String -Pattern "chief-operations-orchestrator-deprecated" -ErrorAction SilentlyContinue
-if ($deprecated) {
-    Write-Warn "Found deprecated orchestrator entries"
-    $failed = $true
+# Retired roster left behind. The purge is manifest-scoped, so role files from
+# an install that predates manifests, or copied in by hand, are not ours to
+# delete. Warn only: someone may have kept a role on purpose.
+$staleRoster = @("07_Orchestrators", "03_Engineering_Division") |
+    Where-Object { Test-Path (Join-Path $AgentsDst $_) }
+if ($staleRoster) {
+    Write-Warn "Found pre-v5 role directories under $AgentsDst. This deploy did not install them, so it left them alone."
+    Write-Warn "Remove them by hand unless you kept them on purpose (see MIGRATION_GUIDE.md)."
 } else {
-    Write-Ok "No deprecated orchestrator references found"
+    Write-Ok "No stale leftovers: retired role roster not found"
 }
 
-# Agent count
+# Agent count. The repo ships 2; anything above that is yours.
 $agentFiles = Get-ChildItem -Path $AgentsDst -Recurse -Filter "*.md" | Measure-Object
 $count = $agentFiles.Count
-if ($count -ge 25) {
-    Write-Ok "Agent count: $count files deployed"
+if ($count -ge 2) {
+    Write-Ok "Agent definitions installed: $count (2 shipped by Nation of Elites)"
 } else {
-    Write-Warn "Low agent count: $count (verify deployment)"
+    Write-Warn "Fewer than 2 agent definitions found: $count (verify deployment)"
 }
 
 # Skills count
