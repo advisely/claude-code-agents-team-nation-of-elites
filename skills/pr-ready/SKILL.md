@@ -154,6 +154,10 @@ Only if the user requests a release. Do not hand-roll the version bump and tag h
 ✅ **PR created successfully!**
 ```
 
+## Record What Stays Open
+
+Before the commit, so the file is part of the pull request. Give every item this run noticed and did not fix a row in the project's `KNOWN_ISSUES.md` (create it if missing: ID, area, severity, issue, found in), and delete the rows it fixed. That covers review findings left open, checks that did not run, accepted risks and blocked work. The project's CLAUDE.md links to the file. Leave out secrets, and in a public repo machine paths, account names and other projects. Never write an unfixed vulnerability in exploitable detail: the row says "details given to the owner privately", and the owner gets the details in the report. If nothing stays open, say so in the report.
+
 ## User Prompts
 
 The skill will ask for confirmation at key points:

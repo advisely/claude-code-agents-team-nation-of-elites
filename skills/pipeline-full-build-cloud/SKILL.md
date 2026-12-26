@@ -615,7 +615,8 @@ Written while the release context is fresh, and before anything is cleaned up.
 | `docs/**/*.md` | Behavior that changed this release; delete instructions for removed features |
 | `API.md` / `openapi.yaml` | New, changed, or deprecated endpoints and fields |
 | `MIGRATION.md` | Required steps for breaking changes |
-| `PLAN.md` | Tick off shipped items; carry the 🟡/🟢 review follow-ups forward |
+| `PLAN.md` | Tick off shipped items |
+| `KNOWN_ISSUES.md` | A row for every 🟡/🟢 review follow-up, check that did not run, accepted risk and held-back target (create the file if missing: ID, area, severity, issue, found in; CLAUDE.md links to it). Delete the rows this release fixed. No secrets, nothing private in a public repo, and never an unfixed vulnerability in exploitable detail (the row says "details given to the owner privately") |
 
 ```bash
 # Re-derived: separate shell. By this step v$new is already tagged (Step 7e),

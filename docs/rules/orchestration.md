@@ -68,15 +68,13 @@ Subagents are **temporary, task-specific spawns** that exist only for the durati
 - **Discard**: Verbose explanations, duplicate information, resolved issues
 - **API Feature (Beta)**: Anthropic offers server-side context compaction that can supplement manual compaction
 
-## Adaptive Thinking (Claude Opus 5.5)
+## Adaptive Thinking (Opus 5.5 and later, Sonnet 5.5 and later)
 
-Opus 5.5 dynamically decides when and how much reasoning is required, and **thinking is always on**. `thinking: disabled` and `budget_tokens` both return HTTP 400 at every effort level. In Claude Code, the thinking toggle, `alwaysThinkingEnabled`, and `MAX_THINKING_TOKENS=0` do nothing on Opus 5.5.
+**Thinking can't be turned off** on these models or on Haiku 5.5 (Anthropic, model-config page). `MAX_THINKING_TOKENS=0` still produced a thinking block on Opus 5.6 and Sonnet 5.6 (measured 2026-12-26, n=1 each).
 
-- **Effort is the only control**: `low` → `medium` → `high` → `xhigh` → `max`. The **default is `medium`**, one level below Opus 5's `high`. Claude Code does not carry an Opus 5 effort setting over, and starts Opus 5.5 at `medium` until it gets its own `modelSettings` entry
-- **Level names don't map 1:1.** Opus 5.5 at `medium` matches or beats Opus 5 at `high` on coding and knowledge work, and `low` comes close on several coding evals. Start at `medium` and move only on measured evidence
-- **At a given level it thinks more per turn than Opus 5**, most of all at `xhigh`/`max`. Reserve those for measured gains, and give `max_tokens` room (64K+) for long agentic turns
-- **To cut thinking, lower effort first.** It is more reliable than "think less" instructions
-- An agent file can set its own level with the `effort:` frontmatter field. Neither shipped agent sets one, which is deliberate: `medium` is the right baseline
+- **Effort sets the depth**: `low` → `medium` → `high` → `xhigh` → `max`. The **default is `medium`** (Anthropic, model-config page). A saved effort level for the 5.5 models does not carry over to 5.6 (changelog 2.1.354)
+- Toolkit rule: to cut thinking, lower effort first. Raise it only on measured evidence
+- An agent file can set `effort:` in frontmatter. Neither shipped agent does, on purpose
 
 ## Task Budgets (Beta)
 
@@ -104,7 +102,7 @@ For long-running agentic loops where cost must be bounded, set a task budget via
 - The coordinator can hand a monitoring brief to `/loop` (e.g. *"every 15m, check SLO burn and tell me if error budget < 20%"*) instead of holding an agent open.
 - Keep loop prompts **idempotent and bounded** — each tick should do one check + one conditional action, not open-ended work, so cost stays predictable across the 7-day window.
 - Pair with **Task Budgets** when a loop drives heavy agentic work per tick.
-- **Don't mistake a report for completion.** On Opus 5.5, some progress updates end the turn with text. A tick that ends with open checklist items and no stated blocker should be re-prompted with those items by name, capped at 2–3 continuations, so a stuck tick surfaces instead of looping.
+- **Don't mistake a report for completion.** A tick that ends with open checklist items and no stated blocker is re-prompted with those items by name, at most 2–3 times, so a stuck tick surfaces instead of looping.
 
 **Example recurring jobs:**
 
@@ -120,26 +118,23 @@ For long-running agentic loops where cost must be bounded, set a task budget via
 | Monitor competitor moves / market news |
 | Run content-calendar cadence; check campaign metrics |
 
-## Opus 5.5 Steering Notes
+## Opus 5.6 Steering Notes
 
-> The aliases now resolve to Opus 5.6 and Sonnet 5.6. These notes were written for the 5.5 models and carry over; what differs is in [sdk-compliance.md](sdk-compliance.md) → *Claude Opus 5.6 and Sonnet 5.6*.
+Anthropic's source is the [Opus 5.6 prompting page](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6). It says Claude Code builds its own prompts, so its snippets don't need adding to Claude Code itself.
 
-Existing Opus 5 prompts perform well on Opus 5.5, so the Opus 5 steering below stays the starting point. Anthropic's guidance is to **re-test each Opus 5-specific instruction** (verbosity, verification, scope) on your own tasks rather than carry it forward untested. New Opus 5.5 items are marked 🆕.
+- **Unfinished work** — it sometimes "leaves work unfinished out of caution" (Anthropic, 5.6 page). Toolkit rule: keep a checklist, treat a final message as a *report*, re-prompt open items by name (at most 2–3 times), and wait for background work. Keep confirmation for destructive actions
+- **Reasoning** — a prompt asking it to write its reasoning in the response can be refused, `reasoning_extraction` (Anthropic, 5.6 page; refusal measured 2026-12-26, n=1). Never ask an agent for it
 
-- **Delegation caps (from Opus 5)** — Opus 4.8 under-reached; Opus 5 needed a **cap, not a nudge**. Keep the caps in *Delegation Discipline* below. Opus 5.5 also sustains multi-hour audits and migrations with parallel subagents, so test before tightening further
-- **Self-verification (from Opus 5)** — instructions like "add a final verification step" or "double-check your answer" caused over-verification. Keep them out, and re-test before re-adding any
-- **Conciseness, deliverable length, scope** — still worth stating explicitly. Opus 5.5's reports are notably clearer (what it did, found, needs), so re-test how much length steering is still required
-- 🆕 **Unattended early stops** — some progress updates end the turn with text (`end_turn`). Harnesses (`/loop`, Agent Teams, pipeline skills) should treat a text-only end of turn as a *report*: keep the task in a checklist, re-prompt with the open items by name, cap at 2–3 auto-continuations, and wait for background commands/subagents to return. For fully unattended agents, a system-prompt addition that names the unwanted stops (next step announced but not taken, offers to continue, non-blocking decision lists, "good place to report") reduces them. Add it from the first request only, and keep confirmation for destructive actions
-- 🆕 **Time signals for agent teams** — give the lead a time budget and append `elapsed 340s / 1200s` to each message back to it. Teams finish sooner at comparable quality. Set the budget above your target, since it is advisory. With no sensible budget, show elapsed time plus: *"Time matters here: do not spend time that can be avoided, and the earlier a correct result is obtained, the better."*
-- 🆕 **Explore before acting in multi-app work** — Opus 5.5 gets to work quickly. Workers working across email, docs, sheets, and CRM should open every source that could bear on the task first, including unnamed ones. Say so in the brief
-- 🆕 **Progress updates live in `thinking` blocks** — SDK clients need `display: "updates"` to see them. Ask in the system prompt for the cadence you want: a one-line intent up front and a short recap at the end
-- 🆕 **Frontend defaults** — name the specific styles to avoid instead of "no generic look".
-- 🆕 **Refusal categories widened** — biology joins cyber, plus `reasoning_extraction`. Never ask an agent to print its internal reasoning. Route benign declines via automatic fallbacks rather than retrying blind
-- **More literal instruction following** — state requirements explicitly, and don't rely on implicit generalization from one example to another
+Toolkit rules for briefs (ours, not claims about the model):
+
+- Keep the caps in *Delegation Discipline* below
+- State scope, length and requirements explicitly
+- Don't add "double-check" or extra verification stages without a measured need
+- Across email, docs, sheets and CRM, open every source that could bear on the task first, including unnamed ones
 
 ### Delegation Discipline
 
-Each subagent re-establishes context, re-explores, reports back, and the coordinator re-reads the report. That overhead compounds because Opus 5 and 5.5 delegate freely. Bound it:
+Each subagent re-establishes context, re-explores, reports back, and the coordinator re-reads the report. That overhead compounds. Bound it (toolkit rule):
 
 - **Delegate** genuinely independent, sizeable tracks — wide multi-file investigations, unrelated modules
 - **Don't delegate** work completable in a handful of tool calls, and **never delegate verification** — that belongs in the main agent loop
@@ -147,24 +142,30 @@ Each subagent re-establishes context, re-explores, reports back, and the coordin
 - Brief precisely the first time; commit to the delegation instead of re-deriving its findings
 - Launch parallel agents in a **single message with multiple tool uses** so they actually run concurrently
 
-## Sonnet 5.5 Steering Notes
+## Sonnet 5.6 Steering Notes
 
-From Claude Code **v2.1.284** the `sonnet` alias resolves to `claude-sonnet-5-5` (released 2026-09-28) on the Anthropic API, so `sonnet` agents and calls moved without a frontmatter sweep. Default effort in Claude Code is `medium` for both tiers; don't carry Sonnet 5 effort settings over. At $2/$10 vs Opus 5.5's $4/$20, Opus is exactly 2× Sonnet per token.
+From Claude Code **v2.1.354** `sonnet` resolves to `claude-sonnet-5-6` on the Anthropic API (Anthropic; measured 2026-12-26). Default effort is `medium`. Opus is exactly 2× Sonnet per token ($4/$20 vs $2/$10).
 
-- **Tier routing** — Sonnet 5.5 is strongest at well-scoped everyday work: bug fixes and polished documents, slides, and spreadsheets. It sits near Opus on agentic coding and computer use. Opus 5.5 keeps a clear lead on the hardest code and on open-ended work that needs careful judgment. Route well-scoped execution to `sonnet` and open-ended judgment to `opus`. `opusplan` (Opus 5.5 plans, Sonnet 5.5 executes) is a valid session mode
-- **Tier per call** — the model is chosen on each Agent call; see [delegation.md](delegation.md) → *Model Per Call*
-- **Check-ins at `low`/`medium`** — on long agentic tasks Sonnet 5.5 may stop to confirm a plan or ask whether to continue. For unattended work, add to the brief: *"Keep working until everything the user asked for is done, and only stop to ask when you can't go on without the user or before a risky step."* The 2–3 continuation cap above still applies
-- **Unrequested additions** — at every effort level it may add tests, docs, or small files nobody asked for. Add the scope line to the brief: *"When the work the user asked for is done and checked, stop and report. Don't add features, tests, files, docs or refactors that weren't asked for. If you think one would help, mention it at the end instead of doing it."*
-- **Reviewer sprawl at `xhigh`/`max`** — it may start its own review rounds and launch reviewer sub-agents. Unless a review was asked for, add: *"When the work the user asked for is done and its checks pass, stop and report. Don't start extra rounds of review or hardening on your own, and don't launch reviewer sub-agents unless the user asked for a review. If you think a deeper review is worth doing, say so at the end."* Quality gates stay with `code-reviewer`
-- **Verification at `low` effort** — it may report code done without a real check. Coding agents in Claude Code are covered by the harness, so don't add this to agent files. When a coding agent is delegated at `low` effort, put this line in the brief: *"When you change code that can be run, built, or type-checked, run a real check that exercises the change before reporting it done: the project's tests, type-checker, or build, or the changed command itself. A syntax-only check, or a check command that failed to start, does not count; if all that is missing is the project's declared dependencies, install them with its own package manager and lockfile (e.g. npm install, pip install -r requirements.txt), never via sudo or the system package manager, unless told not to. Only if no real check can run here, say which one you did not run and why instead of reporting the change as done."* This is the one exception to "no verification prompts"
-- **Search instead of recalling** — in knowledge work it sometimes answers from training data. Drop "minimize tool calls" / "only use tools when strictly necessary" from briefs. For research work, tell the worker to check current sources
-- **Mid-turn messages in Agent Teams** — user text placed inside a `tool_result`, or harness text after every tool result, can read as prompt injection. Deliver mid-turn input as a user text block after the last `tool_result`, keep harness notices in a separate system message, and skip per-step countdowns in interactive sessions
-- **Third-party providers** — the `sonnet` alias does **not** move there: Claude Platform on AWS stays on Sonnet 4.6, Bedrock / Vertex / Foundry on Sonnet 4.5. Pin with `ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5` (Vertex, Foundry, Claude Platform on AWS) or `anthropic.claude-sonnet-5-5` (Bedrock)
+- **Tier routing** (toolkit rule) — well-scoped execution goes to `sonnet`, open-ended judgment to `opus`. Choose per call: [delegation.md](delegation.md) → *Model Per Call*. `opusplan` is a valid session mode
+
+Behaviour, from the [Sonnet 5.6 prompting page](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6) (Anthropic, 5.6 page):
+
+- **Questions** — may stop to ask more often than wanted. For unattended work, add: *"Keep working until everything the user asked for is done, and only stop to ask when you can't go on without the user or before a risky step."*
+- **Unasked changes** — "also sometimes makes changes or sends messages that the user didn't ask for". Add: *"When the work the user asked for is done and checked, stop and report. Don't add features, tests, files, docs or refactors that weren't asked for. If you think one would help, mention it at the end instead of doing it."* The page says this line helped less on coding tasks
+- **Skipped small fixes** — add: *"Make the smallest change that fully does what the user asked"*, and test it
+- **Thin final reports** — they "sometimes leave out important details". Add: *"Report every change, and anything that failed, was assumed, or was not read or tested."*
+- **Long tasks** — it can fill the context window and stop without a final message. Keep briefs bounded
+- **Cost** — works more thoroughly than 5.5, around 10 percent more at default levels in Claude Code
+- **Low effort** — uses fewer tokens and checks its work less. For a `low` coding brief, add (not to agent files): *"When you change code that can be run, built, or type-checked, run a real check that exercises the change before reporting it done: the project's tests, type-checker, or build, or the changed command itself. A syntax-only check, or a check command that failed to start, does not count; if all that is missing is the project's declared dependencies, install them with its own package manager and lockfile (e.g. npm install, pip install -r requirements.txt), never via sudo or the system package manager, unless told not to. Only if no real check can run here, say which one you did not run and why instead of reporting the change as done."*
+
+On two small one-function tasks it did not stop to ask, created only the requested file, and said it had not run the code (measured 2026-12-26, n=2). Long tasks were not measured.
+
+- **Third-party providers** — the `sonnet` alias does **not** move there: Claude Platform on AWS stays on Sonnet 4.6, Bedrock / Vertex / Foundry on Sonnet 4.5. Pin with `ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-6` (Vertex, Foundry, Claude Platform on AWS) or `global.anthropic.claude-sonnet-5-6` (Bedrock)
 - **Haiku** — per-invocation only, never in frontmatter; see *Haiku 5.5 per-invocation* below
 
 ### Haiku 5.5 per-invocation
 
-`haiku` resolves to Claude Haiku 5.5 from v2.1.293 (Anthropic API). Pass `model: haiku` on the Agent call; it overrides frontmatter. Haiku 5.5 is 20x cheaper per token than Sonnet 5.5 (at ≤100K-token prompts) but scores 39.2 vs 70.6 on Terminal-Bench, so use it only for narrow, high-volume work:
+`haiku` resolves to Claude Haiku 5.5 from v2.1.293 (Anthropic API). Pass `model: haiku` on the Agent call; it overrides frontmatter. At its launch it was 20x cheaper per token than Sonnet 5.5 (at ≤100K-token prompts) but scored 39.2 vs 70.6 on Terminal-Bench, so use it only for narrow, high-volume work:
 
 1. **Read-only sweeps** (find files, map usages, inventory): the tool set must exclude Write/Edit (use `Explore`).
 2. **Digests** of logs, CI output, transcripts, and diffs, including compaction-style handoffs to a Sonnet/Opus lead.
@@ -175,7 +176,7 @@ From Claude Code **v2.1.284** the `sonnet` alias resolves to `claude-sonnet-5-5`
 
 No agent file sets `model: haiku`. To convene a panel of experts, use the `council-of-experts` skill (`skills/council-of-experts/SKILL.md`), the standard way to run one.
 
-## Claude Code Harness Changes (2.1.181 – 2.1.293)
+## Claude Code Harness Changes (2.1.181 – 2.1.354)
 
 The harness itself changed substantially alongside the model. These affect how delegation runs, independent of any agent file:
 
@@ -193,9 +194,10 @@ The harness itself changed substantially alongside the model. These affect how d
 | **Sandbox settings** | `sandbox.network.strictAllowlist`, `sandbox.filesystem.disabled`, `sandbox.credentials`, `sandbox.allowAppleEvents` — relevant to `cyber-sentinel` and deploy work |
 | **Permission mode rename** | "default" → **"Manual"** across CLI, VS Code, and JetBrains. The `permissionMode: default` frontmatter value is unchanged |
 | **Opus 5.5 is the default model (2.1.280)** | On every plan, Pro and Team Standard included. `opus` resolves to Opus 5.5 except on Microsoft Foundry (still Opus 4.6; set `ANTHROPIC_DEFAULT_OPUS_MODEL`). Effort starts at `medium` and is not carried over from Opus 5 |
-| **Thinking can't be turned off on Opus 5.5 or Sonnet 5.5** | The session toggle, `alwaysThinkingEnabled`, and `MAX_THINKING_TOKENS=0` have no effect. Control depth with the session effort level or `effort:` frontmatter instead |
+| **Thinking can't be turned off on Opus 5.5 and later, Sonnet 5.5 and later** (also Haiku 5.5 and Fable) | Set depth with the effort level or `effort:` frontmatter. `MAX_THINKING_TOKENS=0` did not turn it off on Opus 5.6 or Sonnet 5.6 (measured 2026-12-26, n=1 each) |
 | **Sonnet 5.5 behind `sonnet` (2.1.284)** | Anthropic API only; pin third-party providers with `ANTHROPIC_DEFAULT_SONNET_MODEL`. `CLAUDE_CODE_SUBAGENT_MODEL` covers agents without an explicit `model:`; frontmatter wins unless `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set |
 | **Haiku 5.5 behind `haiku` (2.1.293)** | Anthropic API only; the alias stays Haiku 4.5 on Bedrock, Vertex, Foundry, and Claude Platform on AWS unless `ANTHROPIC_DEFAULT_HAIKU_MODEL` is pinned. Used per invocation only (see above) |
+| **Opus 5.6 and Sonnet 5.6 behind `opus` / `sonnet` (2.1.354)** | Anthropic API. Enterprise has them off until an admin turns them on; the Claude apps gateway stays on 5.5. Saved 5.5 effort and auto-compact settings do not carry over |
 | **Skill frontmatter tolerance** | `display-name`, `default-enabled`, `fallback`, `metadata.*` accept kebab-case, snake_case, **and** camelCase; a malformed `SKILL.md` now loads with empty metadata instead of failing outright |
 
 ## Dynamic Workflows

@@ -159,7 +159,13 @@ function audit(repo, state) {
     .filter((f) => !(state.dirtyAtLock ?? []).includes(f) && !recorded.includes(f));
   return { recorded, loose };
 }
-const fixHint = 'Undo or unstage them, or, only if the item cannot ship without them, run: scope.mjs widen <ID> --paths "..." --why "...". Anything else goes in "Other work noticed" in the final report.';
+/** Files inside the scope with changes that no commit holds. Those already changed when the scope was locked are left out. */
+function uncommittedInScope(repo, state) {
+  const globs = allowedGlobs(state);
+  const changed = [...lines(git(repo.root, 'diff', '--name-only', '--no-renames', 'HEAD')), ...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))];
+  return [...new Set(changed)].filter((f) => matches(f, globs) && !(state.dirtyAtLock ?? []).includes(f));
+}
+const fixHint ='Undo or unstage them, or, only if the item cannot ship without them, run: scope.mjs widen <ID> --paths "..." --why "...". Anything else goes in "Other work noticed" in the final report.';
 
 // ---- commands ----
 function options(argv) {
@@ -168,6 +174,7 @@ function options(argv) {
     if (!argv[i].startsWith('--')) out._.push(argv[i]);
     else if (argv[i] === '--dry-run') out.dryRun = true;
     else if (argv[i] === '--nothing-open') out.nothingOpen = true;
+    else if (argv[i] === '--leave-uncommitted') out.leaveUncommitted = true;
     else (out[argv[i].slice(2)] ??= []).push(argv[++i] ?? '');
   }
   return out;
@@ -179,14 +186,15 @@ function itemOf(state, id) {
   return state.items.find((i) => i.id === id) ?? refuse(`${id} is not in the locked scope (${state.items.map((i) => i.id).join(', ')}). Do not start it. List it under "Other work noticed".`);
 }
 function describe(state) {
-  if (state.phase === 'none') return 'No scope is locked.';
+  const said = state.approved?.length ? `the owner's approvals in chat: ${state.approved.join(', ')}` : '';
+  if (state.phase === 'none') return ['No scope is locked.', said].filter(Boolean).join('\n');
   const rows = state.items.map((i) => [
     `${i.id} | ${i.status} | ${i.title || '-'} | ${i.source}`,
     i.paths ? `  files: ${i.paths.join(', ')}` : '', ...(i.widened ?? []).map((w) => `  WIDENED: ${w.paths.join(', ')} because ${w.why}`),
     i.proof ? `  proof: ${i.proof}` : '', i.reason ? `  blocked: ${i.reason}` : '',
   ].filter(Boolean).join('\n'));
   return [`Scope ${state.phase} since ${state.lockedAt}, base ${state.base.slice(0, 9)}`, ...rows,
-    state.shared?.length ? `shared files: ${state.shared.join(', ')}` : '', ...(state.skipped ?? []).map((s) => `passed over: ${s.id} (${s.where}) because ${s.reason}`)].filter(Boolean).join('\n');
+    state.shared?.length ? `shared files: ${state.shared.join(', ')}` : '', said, ...(state.skipped ?? []).map((s) => `passed over: ${s.id} (${s.where}) because ${s.reason}`)].filter(Boolean).join('\n');
 }
 
 const commands = {
@@ -273,8 +281,10 @@ const commands = {
     if (o.nothingOpen && issuesDirty(repo)) refuse(`${ISSUES} has changes that are not committed. Commit or undo them first: after finish nothing can be committed.`);
     const gap = o.nothingOpen ? '' : issuesGap(repo, state);
     if (gap) refuse(`${gap}. Give every item this cycle noticed and did not fix a row there and commit it, then run finish. If this cycle leaves nothing new open, run finish --nothing-open.`);
+    const stranded = uncommittedInScope(repo, state);
+    if (stranded.length && !o.leaveUncommitted) refuse(`Not committed, inside the scope:\n  ${stranded.join('\n  ')}\nAfter finish nothing can be committed. Commit or undo them, or run finish --leave-uncommitted and list them in the final report.`);
     save(repo, { ...state, phase: 'finished', approved: [] });
-    const left = o.nothingOpen ? `Nothing new stays open, by your word: ${ISSUES} was not required.\n` : '';
+    const left = `${o.nothingOpen ? `Nothing new stays open, by your word: ${ISSUES} was not required.\n` : ''}${stranded.length ? `Left uncommitted, by your word (list them in the final report):\n  ${stranded.join('\n  ')}\n` : ''}`;
     return `${summary}\n${describe({ ...state, phase: 'finished' })}\n${left}Cycle finished. Report and stop. Do not pick more work.`;
   },
 };
@@ -287,31 +297,41 @@ const notReady = (state) => state.phase === 'finished'
 
 function onPrompt(repo, prompt, session) {
   if (/^\s*(<|Another Claude session)/.test(prompt)) return null; // notifications are not the owner speaking
-  const state = load(repo, session);
+  let state = load(repo, session);
   if (/^\s*unlock scope\b/i.test(prompt)) { save(repo, { phase: 'unlocked', approved: [], session }); return null; }
-  if (state.phase === 'finished') { rmSync(statePath(repo), { force: true }); return null; }
+  if (state.phase === 'finished') { rmSync(statePath(repo), { force: true }); state = { ...NONE }; }
   const asked = /^\s*approve scope:?\s+([^\n]+)/i.exec(prompt)?.[1];
-  if (asked) save(repo, { ...state, approved: [...new Set([...state.approved, ...approvedIds(asked)])] });
-  return null;
+  if (!asked) return null;
+  const { approved, refused } = readApproval(asked);
+  if (approved.length) save(repo, { ...state, approved: [...new Set([...state.approved, ...approved])] });
+  const list = (ids) => ids.map((id) => `"${id}"`).join(', ');
+  return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext:
+    `Scope lock: the owner's line was read as: approved ${approved.length ? list(approved) : 'nothing'}`
+    + `${refused.length ? `; NOT approved ${list(refused)}, because a refusing word stops the list` : ''}. `
+    + 'Words after an ID and " - ", ":" or "(" were taken as the owner talking, not as items. Tell the owner this reading in your reply.' } };
 }
 /**
- * What an "approve scope:" line approves. An ID set off from more words by " - ", ":" or "(" is approved and ends the
- * list: the rest is the owner talking. Every piece is also kept whole, so it matches a free-text item ("E2E: run the
- * suite") or an ID given alone, and a sentence about an ID with no such mark ("V-2 rejected") approves nothing. Words
- * after the mark that refuse ("V-2 - not yet") approve nothing either; that list is a rule of thumb, not a parser.
+ * What an "approve scope:" line approves, and what it does not. The pieces are separated by commas. A piece is approved
+ * whole, so it matches an ID given alone or a free-text item ("E2E: run the suite"). An ID set off from more words by
+ * " - ", ":" or "(" is approved too and ends the list: the rest is the owner talking. A piece in double quotes is taken
+ * as written. It fails closed: a word that refuses, anywhere in a piece after its ID, stops the list, so that piece and
+ * every later one approve nothing ("all except V-2, V-3" approves nothing). The word list is a rule of thumb, which
+ * is why the reading is told back to the owner.
  */
-const REFUSAL = /\b(no|not|never|none|except|without|reject\w*|den(y|ied|ies)|skip\w*|hold|wait|later|cancel\w*|drop\w*|remove\w*)\b|n['’]t\b/i;
-function approvedIds(text) {
-  const ids = [];
+const REFUSAL = /\b(no|not|never|none|nothing|but|except\w*|exclud\w*|without|unless|until|minus|instead|reject\w*|den(y|ied|ies)|skip\w*|omit\w*|ignor\w*|hold|wait|later|paus\w*|defer\w*|postpon\w*|cancel\w*|drop\w*|remove\w*|other than|apart from|aside from|save for|leave out)\b|n['’]t\b/i;
+function readApproval(text) {
+  const approved = [];
   const idLike = (word) => /[A-Z]/.test(word) && /[-\d]/.test(word);
-  for (const piece of text.split(',').map((s) => s.trim().replace(/[.;!\s]+$/, ''))) {
+  const pieces = [...text.matchAll(/\s*("[^"]*"|“[^”]*”|[^,]+)/g)].map((m) => m[1].trim().replace(/[.;!\s]+$/, '')).filter(Boolean);
+  for (const [n, piece] of pieces.entries()) {
+    if (/^["“].*["”]$/.test(piece)) { approved.push(piece.slice(1, -1).trim().toLowerCase()); continue; }
+    const first = piece.match(/^\S+/)[0];
+    if (REFUSAL.test(idLike(first) ? piece.slice(first.length) : piece)) return { approved: [...new Set(approved)], refused: pieces.slice(n) };
+    approved.push(piece.toLowerCase());
     const lead = piece.match(/^(\S+?)(?::\s+|\s+[-–—]\s+|\s+\()/);
-    if (piece) ids.push(piece.toLowerCase());
-    if (!lead || !idLike(lead[1])) continue;
-    if (!REFUSAL.test(piece.slice(lead[0].length))) ids.push(lead[1].toLowerCase());
-    break;
+    if (lead && idLike(lead[1])) { approved.push(lead[1].toLowerCase()); break; }
   }
-  return ids;
+  return { approved: [...new Set(approved)].filter(Boolean), refused: [] };
 }
 /** The real target of an edit: symlinks followed, missing folders kept as typed. Null for a dangling symlink. */
 function canonical(file) {

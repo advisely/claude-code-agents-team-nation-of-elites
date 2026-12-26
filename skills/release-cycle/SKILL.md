@@ -22,7 +22,7 @@ allowed-tools:
   - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" finish)
 hooks:
   PreToolUse:
-    - matcher: "Edit|Write|NotebookEdit|Bash|PowerShell"
+    - matcher: "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor"
       hooks:
         - type: command
           command: >-
@@ -71,6 +71,8 @@ If nothing is open, have the council propose three ranked items, then stop. A pr
 Stage, commit, merge and push in separate commands, so the lock can check each step.
 
 When the lock refuses something, the answer is to leave that work alone, not to find another route. Only the owner can change the scope, by sending `approve scope: <ID>` or `unlock scope`.
+
+An approval is read strictly. IDs are separated by commas; words after an ID and ` - `, `:` or `(` are the owner talking. A refusing word (`except`, `not`, `but`, `without`, ...) stops the list, so that piece and every later one approve nothing. The lock tells you how it read the line: repeat that reading to the owner, so a wrong one is caught at once.
 
 After a compaction, a long gap, or finishing an item, run `SCOPE status` before choosing the next step.
 
@@ -140,6 +142,6 @@ Every row in table 1 is a locked item. Write "unknown" rather than estimate.
    - Never write the input or the steps that exploit an unfixed vulnerability. In a public repo, or when you cannot confirm the repo is private, write only `KI-0NN | Security | severity | details given to the owner privately`, and give the owner the details in the final report. In a repo you have confirmed is private, the row may name the file and the weakness.
    - CLAUDE.md must link to the file. If it does not, add one line (CLAUDE.md is a shared file for that, see section 1; if it was not locked, `SCOPE widen` an item with it and say why).
    - Commit and push the file before the next step. After `finish`, nothing can be committed.
-5. Run `SCOPE finish`. It refuses while an item is open, a change is out of scope, or `KNOWN_ISSUES.md` is not a committed file whose content changed in this cycle. If this cycle leaves nothing new open and no item is blocked, run `SCOPE finish --nothing-open` and say so in the report; that form is not pre-approved, so the owner may be asked. After it, report and stop. Do not pick more work.
+5. Run `SCOPE finish`. It refuses while an item is open, a change is out of scope, `KNOWN_ISSUES.md` is not a committed file whose content changed in this cycle, or a file inside the scope has uncommitted changes: after `finish` nothing can be committed. If this cycle leaves nothing new open and no item is blocked, run `SCOPE finish --nothing-open` and say so in the report. To leave a file uncommitted on purpose, add `--leave-uncommitted` and list the files in the report. Neither form is pre-approved, so the owner may be asked. After it, report and stop. Do not pick more work.
 
 **Final report, per item:** what changed, who can use it and where, the proof (test, browser, production), and anything NOT verified. Then: fixes, rows passed over, widenings with their reasons, open risks, and other work noticed. Every open item in the report names its row in `KNOWN_ISSUES.md`.

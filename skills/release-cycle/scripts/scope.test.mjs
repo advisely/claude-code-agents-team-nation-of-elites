@@ -39,7 +39,8 @@ function fixture() {
   const run = (...a) => { const r = spawnSync('node', [SCRIPT, ...a], { cwd: dir, encoding: 'utf8' }); return { ok: r.status === 0, text: r.stdout + r.stderr }; };
   const hook = (input) => {
     const r = spawnSync('node', [SCRIPT, 'hook'], { cwd: dir, encoding: 'utf8', input: JSON.stringify({ cwd: dir, session_id: 's1', hook_event_name: 'PreToolUse', ...input }) });
-    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason : null;
+    const out = r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : {};
+    return out.permissionDecisionReason ?? out.additionalContext ?? null;
   };
   return { dir, git, put, run, hook,
     edit: (f, extra) => hook({ tool_name: 'Edit', tool_input: { file_path: isAbsolute(f) ? f : join(dir, f) }, ...extra }),
@@ -213,6 +214,56 @@ test('an approval keeps the ID and drops the rest of the sentence', () => {
   const text = fixture();
   text.say('approve scope: a darker theme for the cart page.');
   assert.match(text.lock('a darker theme for the cart page=x').text, /approved by the owner/);
+});
+test('an approval fails closed on a refusing word, and the reading is told back', () => {
+  for (const [line, id] of [['all except OTHER-2, NICE-IDEA', 'NICE-IDEA'], ['everything but OTHER-2, NICE-IDEA', 'NICE-IDEA'],
+    ['OTHER-2 rejected, NICE-IDEA', 'NICE-IDEA'], ['OTHER-2 - not yet, NICE-IDEA', 'NICE-IDEA'], ['NICE-IDEA unless the gate fails', 'NICE-IDEA'],
+    ['NICE-IDEA excluding the docs', 'NICE-IDEA'], ['hold NICE-IDEA', 'NICE-IDEA']]) {
+    const f = fixture();
+    assert.match(f.say(`approve scope: ${line}`), /NOT approved/, line);
+    assert.match(f.lock(`${id}=x`).text, /not on the roadmap/, line);
+  }
+  const f = fixture();
+  const told = f.say('approve scope: NICE-IDEA, all except OTHER-2, SNEAKY-1');
+  assert.match(told, /approved "nice-idea"; NOT approved "all except OTHER-2", "SNEAKY-1"/);
+  assert.match(f.run('status').text, /the owner's approvals in chat: nice-idea/);
+  assert.ok(f.lock('NICE-IDEA=x').ok);
+  assert.equal(fixture().say('approve scope: all except OTHER-2').includes('approved nothing'), true);
+  // An ID that happens to be a refusing word is still an ID, and a quoted piece is taken as written.
+  const ids = fixture();
+  assert.doesNotMatch(ids.say('approve scope: NO-1, HOLD-2 - go ahead'), /NOT approved/);
+  assert.match(ids.lock('NO-1=x', 'HOLD-2=y').text, /approved by the owner/);
+  const quoted = fixture();
+  quoted.say('approve scope: "the page that does not load, on phones", NICE-IDEA');
+  assert.match(quoted.lock('the page that does not load, on phones=x', 'NICE-IDEA=y').text, /approved by the owner/);
+  // An approval sent as the first message after a finished cycle is kept.
+  const again = started(); again.run('done', 'CART-SHIP', '--proof', 'tests pass'); again.run('finish', '--nothing-open');
+  again.say('approve scope: NICE-IDEA');
+  assert.match(again.lock('NICE-IDEA=x').text, /approved by the owner/);
+});
+test('the hook is registered for every tool it checks', async () => {
+  const { readFileSync } = await import('node:fs');
+  const skill = readFileSync(join(dirname(SCRIPT), '..', 'SKILL.md'), 'utf8');
+  const matcher = /PreToolUse:\s*\n\s*- matcher: "([^"]+)"/.exec(skill)[1].split('|');
+  for (const tool of ['Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell', 'Monitor']) assert.ok(matcher.includes(tool), tool);
+  const f = fixture();
+  assert.match(f.hook({ tool_name: 'Monitor', tool_input: { command: 'git add . && git commit -m x' } }), /no scope is locked/);
+});
+test('finish does not strand uncommitted work inside the scope', () => {
+  const f = started(); f.put('src/cart.js', '2'); f.put('test/cart.test.js', 'new'); f.put('src/format.js', 'not in scope');
+  f.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  const refused = f.run('finish', '--nothing-open');
+  assert.match(refused.text, /Not committed, inside the scope:\s+src\/cart\.js\s+test\/cart\.test\.js\s+After finish/);
+  assert.doesNotMatch(refused.text, /Not committed[^]*src\/format\.js/);
+  assert.equal(f.edit('src/cart.js'), null, 'the cycle is still open');
+  f.git('add', 'src/cart.js', 'test/cart.test.js'); f.git('commit', '-qm', 'fee');
+  assert.match(f.run('finish', '--nothing-open').text, /Cycle finished/);
+  const left = started(); left.put('src/cart.js', '2'); left.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  assert.match(left.run('finish', '--nothing-open', '--leave-uncommitted').text, /Left uncommitted, by your word[^]*src\/cart\.js[^]*Cycle finished/);
+  // A file that was already changed when the scope was locked is not this cycle's to commit.
+  const old = fixture(); old.put('src/cart.js', 'edited before the lock');
+  assert.ok(old.lock('CART-SHIP=fee').ok); old.run('start', 'CART-SHIP', '--paths', 'src/cart.js'); old.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  assert.match(old.run('finish', '--nothing-open').text, /Cycle finished/);
 });
 test('a cycle does not finish until what stays open is recorded', () => {
   const f = started(); f.run('done', 'CART-SHIP', '--proof', 'tests pass');
