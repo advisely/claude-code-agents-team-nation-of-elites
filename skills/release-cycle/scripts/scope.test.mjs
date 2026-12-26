@@ -248,6 +248,8 @@ test('an old record, an uncommitted one or a deleted one does not count', () => 
 test('nothing open is the owner\'s to hear, and not for blocked work or a roadmap of known issues', () => {
   const none = started(); none.run('done', 'CART-SHIP', '--proof', 'tests pass');
   assert.match(none.run('finish', '--nothing-open').text, /Nothing new stays open, by your word/);
+  const edited = started(); edited.run('done', 'CART-SHIP', '--proof', 'tests pass'); edited.put('KNOWN_ISSUES.md', 'a row\n');
+  assert.match(edited.run('finish', '--nothing-open').text, /changes that are not committed/);
   const blocked = started(); blocked.run('block', 'CART-SHIP', '--why', 'needs the vendor');
   assert.match(blocked.run('finish', '--nothing-open').text, /blocked work stays open/);
   const f = fixture(); f.put('KNOWN_ISSUES.md', '| KI-001 | cart | Low | open | v1 |\n'); f.git('add', '-A'); f.git('commit', '-qm', 'issues');

@@ -114,6 +114,7 @@ By starting this skill, the owner authorises commit, merge, push, deploy and tag
 - the same check fails after three fix attempts
 - a destructive or irreversible data change is needed
 - production fails its check: roll back first, then report
+- a Critical or High security finding would ship unfixed: ask before the push in section 4 step 9, not at the close
 - the work needs the owner's decision or goes beyond the locked items
 
 Never weaken, skip or delete a test, baseline or gate to get a pass. Report any change to one.
@@ -136,9 +137,9 @@ Every row in table 1 is a locked item. Write "unknown" rather than estimate.
    - One row for each item the cycle noticed and did not fix: review findings left open, checks that could not be run, risks accepted, work blocked, other work noticed. Each row has an ID (`KI-001`, counting up), area, severity (High, Medium, Low), the issue, and where it was found.
    - Delete the rows this cycle fixed. The changelog keeps the history.
    - Leave out secrets, customer data and internal hosts. In a public repo, also leave out machine paths, account names and other projects.
-   - Never write an unfixed vulnerability in exploitable detail (file and line, input, steps). In a public repo, or when you cannot confirm the repo is private, write only `KI-0NN | Security | severity | details given to the owner privately`, and give the owner the details in the final report. A Critical or High security finding left unfixed is the owner's decision before you push.
+   - Never write the input or the steps that exploit an unfixed vulnerability. In a public repo, or when you cannot confirm the repo is private, write only `KI-0NN | Security | severity | details given to the owner privately`, and give the owner the details in the final report. In a repo you have confirmed is private, the row may name the file and the weakness.
    - CLAUDE.md must link to the file. If it does not, add one line (CLAUDE.md is a shared file for that, see section 1; if it was not locked, `SCOPE widen` an item with it and say why).
    - Commit and push the file before the next step. After `finish`, nothing can be committed.
-5. Run `SCOPE finish`. It refuses while an item is open, a change is out of scope, or `KNOWN_ISSUES.md` is not a committed file whose content changed in this cycle. If this cycle leaves nothing new open and no item is blocked, run `SCOPE finish --nothing-open` and say so in the report; that form is not pre-approved, so the owner is asked. After it, report and stop. Do not pick more work.
+5. Run `SCOPE finish`. It refuses while an item is open, a change is out of scope, or `KNOWN_ISSUES.md` is not a committed file whose content changed in this cycle. If this cycle leaves nothing new open and no item is blocked, run `SCOPE finish --nothing-open` and say so in the report; that form is not pre-approved, so the owner may be asked. After it, report and stop. Do not pick more work.
 
 **Final report, per item:** what changed, who can use it and where, the proof (test, browser, production), and anything NOT verified. Then: fixes, rows passed over, widenings with their reasons, open risks, and other work noticed. Every open item in the report names its row in `KNOWN_ISSUES.md`.

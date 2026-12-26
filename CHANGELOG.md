@@ -21,14 +21,15 @@ No change to the agents or the deploy scripts.
   An old file, an uncommitted edit, a deleted file or a link does not count.
   `finish --nothing-open` closes a cycle that leaves nothing new open and
   prints that it was closed on that word; it is refused while an item is
-  blocked, and it is not pre-approved, so the owner is asked.
+  blocked or the file has uncommitted changes, and it is not pre-approved, so
+  the owner may be asked.
   `KNOWN_ISSUES.md` is always inside the lock, so it can be written whatever
   the locked paths are, and it cannot be used as the roadmap.
 - **What may not go into the file.** No secrets, customer data or internal
   hosts; in a public repo no machine paths, account names or other projects;
   and never an unfixed vulnerability in exploitable detail. Such a row says
   "details given to the owner privately", and a Critical or High one left
-  unfixed is the owner's decision before the push.
+  unfixed stops the cycle before the push until the owner decides.
 
 ### Changed
 - `KNOWN_ISSUES.md`: row KI-019 (the skill did not do this for other projects)
@@ -36,8 +37,8 @@ No change to the agents or the deploy scripts.
   not write the file.
 - One existing lock test now closes its cycle with `finish --nothing-open`,
   because a plain `finish` needs the file. Lock tests: 26 → 29.
-- `KNOWN_ISSUES.md`: three rows added from the v5.1.0 reviews (KI-021 to
-  KI-023).
+- `KNOWN_ISSUES.md`: four rows added from the v5.1.0 reviews (KI-021 to
+  KI-024).
 
 ### Files
 `skills/release-cycle/SKILL.md`, `skills/release-cycle/scripts/scope.mjs`,

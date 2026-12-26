@@ -92,12 +92,13 @@ function issuesBlob(repo, rev) {
   const [mode = '', type, id] = row.split(/\s+/);
   return type === 'blob' && mode.startsWith('100') ? id : '';
 }
+const issuesDirty = (repo) => git(repo.root, 'status', '--porcelain', '--', ISSUES) !== '';
 /** Why KNOWN_ISSUES.md does not yet hold this cycle's record, or '' when it does: a regular file, committed, with new content. */
 function issuesGap(repo, state) {
   const now = issuesBlob(repo, 'HEAD');
-  if (!now) return `${ISSUES} is not a committed regular file at the repo root (create it if it is missing; if git ignores it, stop ignoring it)`;
-  if (git(repo.root, 'status', '--porcelain', '--', ISSUES)) return `${ISSUES} has changes that are not committed`;
-  if (now === issuesBlob(repo, state.base)) return `${ISSUES} has the same content as when the scope was locked`;
+  if (!now) return `${ISSUES} is not a committed regular file at the repo root (create it if it is missing; if git ignores it, add it with: git add -f ${ISSUES})`;
+  if (issuesDirty(repo)) return `${ISSUES} has changes that are not committed`;
+  if (now === issuesBlob(repo, state.base)) return `${ISSUES} has the same content as when the scope was locked (when an open item already has a row, add what this cycle learned to it)`;
   return '';
 }
 
@@ -269,6 +270,7 @@ const commands = {
     const summary = commands.audit(repo, state);
     const blocked = state.items.filter((i) => i.status === 'blocked').map((i) => i.id);
     if (o.nothingOpen && blocked.length) refuse(`${blocked.join(', ')} is blocked, and blocked work stays open: it needs a row in ${ISSUES}. Run finish without --nothing-open.`);
+    if (o.nothingOpen && issuesDirty(repo)) refuse(`${ISSUES} has changes that are not committed. Commit or undo them first: after finish nothing can be committed.`);
     const gap = o.nothingOpen ? '' : issuesGap(repo, state);
     if (gap) refuse(`${gap}. Give every item this cycle noticed and did not fix a row there and commit it, then run finish. If this cycle leaves nothing new open, run finish --nothing-open.`);
     save(repo, { ...state, phase: 'finished', approved: [] });
