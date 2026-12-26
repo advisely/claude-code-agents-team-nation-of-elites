@@ -266,7 +266,7 @@ Use `/plugin install <name>@claude-plugins-official` or the deploy script's inte
 - **Language servers (LSP)** — first-party LSP plugins ship for TypeScript, Pyright, gopls, rust-analyzer, clangd, jdtls, kotlin, swift, php, ruby, lua, and C# — load via a plugin's `.lsp.json` (see the LSP note above).
 - **Output styles** — `learning-output-style`, `explanatory-output-style`.
 
-These overlap intentionally with Nation of Elites' own skills (e.g. `code-review`/`code-simplifier` vs. the review pass inside `pipeline-quality`, `feature-dev` vs. `feature-workflow`): the marketplace skills stay the curated path; the official plugins are drop-in alternatives when a lighter, single-purpose tool is preferred.
+The deploy scripts end with an overlap check that names any installed plugin, unless `settings.json` disables it, shipping a skill, command or agent with the same *name* as one deployed here; a same-purpose plugin under a different name is not flagged. These overlap intentionally with Nation of Elites' own skills (e.g. `code-review`/`code-simplifier` vs. the review pass inside `pipeline-quality`, `feature-dev` vs. `feature-workflow`): the marketplace skills stay the curated path; the official plugins are drop-in alternatives when a lighter, single-purpose tool is preferred.
 
 ## Claude Cowork (Research Preview)
 

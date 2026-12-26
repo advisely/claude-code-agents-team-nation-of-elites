@@ -20,6 +20,10 @@ The first v5 deploy removes the retired role files that an earlier deploy instal
 
 Plugin users: the two agents are namespaced `noe:code-reviewer` and `noe:cyber-sentinel`.
 
+Use one install method, not both. Each deploy ends with an overlap check that says so when the `noe` plugin is installed beside the copied files, and when another plugin, one of your commands or one of your skills shares a name with what was deployed. It reports and deletes nothing; `--strict` (`-Strict`) makes it exit with code 3.
+
+The deploy no longer copies Anthropic's official skills (pdf, docx, ...): Claude provides them on most setups. Add `--with-official-skills` (`-WithOfficialSkills`) if yours does not. Copies an earlier deploy placed in `~/.claude/skills` are left alone.
+
 ### Same Result, New Way
 
 Put the role in the brief of `general-purpose`, pass the model per call, and name the skill.

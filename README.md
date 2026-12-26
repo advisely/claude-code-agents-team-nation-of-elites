@@ -124,6 +124,17 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy_agents.ps1
 
 </details>
 
+**Every deploy ends with an overlap check.** It reports, and deletes nothing:
+
+| It finds | What it tells you |
+|:---|:---|
+| This repo also installed as the `noe` plugin | Every skill and both agents are listed twice, and for which project. Keep one install method |
+| Another installed plugin with a skill, command or agent of the same name, unless `settings.json` disables it | Which plugin, which name, and the project it is installed for |
+| Your own `~/.claude/commands/<name>.md` named like a skill | `/name` is ambiguous |
+| A same-named skill or agent file the deploy did not install | It was backed up to `~/.claude/backups` before being replaced. A link is replaced without touching what it points to |
+
+Add `--strict` (`-Strict` on Windows) to exit with code 3 when anything is found. Test the scripts with `bash scripts/test-deploy.sh` or `scripts\test-deploy.ps1`; both use throwaway directories.
+
 #### Plugin Installation (Alternative)
 
 Nation of Elites is a third-party plugin, so you add its marketplace first, then install from it (two steps):
@@ -268,7 +279,7 @@ The deploy script auto-detects and offers to configure these official Anthropic 
 
 ## Agent Skills System
 
-**35 custom skills** + 9 official Anthropic skills with progressive 3-level loading.
+**35 custom skills** with progressive 3-level loading. Anthropic's official skills come with Claude on most setups, so the deploy copies them only when asked (`--with-official-skills` / `-WithOfficialSkills`).
 
 ### How Skills Work
 
@@ -281,7 +292,7 @@ The deploy script auto-detects and offers to configure these official Anthropic 
 ### Skills Library
 
 <details>
-<summary><strong>Official Anthropic Skills (9)</strong></summary>
+<summary><strong>Official Anthropic Skills (optional copies)</strong></summary>
 
 | Skill | Purpose |
 |:---|:---|
@@ -292,7 +303,7 @@ The deploy script auto-detects and offers to configure these official Anthropic 
 | mcp-builder | MCP server development |
 | webapp-testing | Playwright UI testing |
 | skill-creator | Interactive skill development |
-| artifacts-builder | React/Tailwind components |
+| web-artifacts-builder | React/Tailwind components |
 | canvas-design | Visual art creation |
 
 </details>

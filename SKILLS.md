@@ -69,7 +69,9 @@ See [templates/](templates/) for project scaffolding.
 
 ## Available Skills
 
-### Official Anthropic Skills (Automatically Installed)
+### Official Anthropic Skills (Provided by Claude)
+
+Claude Code, Cowork and the Claude apps already provide these on most setups, so the deploy script does not copy them: a second copy lists each skill twice. To add the missing ones under `~/.claude/skills/`, deploy with `--with-official-skills` (`-WithOfficialSkills` on Windows).
 
 #### Document Processing
 - **pdf** - PDF manipulation, form filling, extraction, merging
@@ -116,7 +118,7 @@ See [templates/](templates/) for project scaffolding.
   - Skill validation
 
 #### Design Tools
-- **artifacts-builder** - Complex HTML artifacts with React/Tailwind
+- **web-artifacts-builder** - Complex HTML artifacts with React/Tailwind
   - Building interactive React components
   - Tailwind CSS styling
   - shadcn/ui integration
@@ -461,7 +463,7 @@ the PDF content into context.
 - **The gate agents** (`code-reviewer`, `cyber-sentinel`) load `semgrep-sast`, `silent-failure-audit` and `security-audit` on demand through the `Skill` tool; nothing is preloaded
 - **`council-of-experts`** seats lenses from [panels.md](skills/council-of-experts/panels.md), plus the gate agents when code or security is in scope
 
-`webapp-testing` is an official Anthropic skill; install it separately (see Official Anthropic Skills above) and invoke it by name.
+`webapp-testing` is an official Anthropic skill; if your setup does not already provide it, add it with `--with-official-skills` and invoke it by name.
 
 ---
 
@@ -469,17 +471,19 @@ the PDF content into context.
 
 ### Automatic Installation (Recommended)
 
-Skills are automatically installed by the deployment script:
+Skills are installed by the deployment script:
 
 ```bash
 cd claude-code-agents-team-nation-of-elites
-bash scripts/deploy_agents.sh
-# Installs agents + official Anthropic skills + custom skills
+bash scripts/deploy_agents.sh                          # the two gates + 35 custom skills
+bash scripts/deploy_agents.sh --with-official-skills   # also copy Anthropic's official skills that are missing
 ```
 
 **What Gets Installed:**
 - `~/.claude/agents/` - The two gate agents
-- `~/.claude/skills/` - Official + custom skills
+- `~/.claude/skills/` - The 35 custom skills
+
+**Overlap check.** Each deploy then reports anything that shares a name with what it installed: this repo also installed as the `noe` plugin, a same-named skill, command or agent from another installed plugin (unless `settings.json` disables it), your own slash command named like a skill, and any same-named file it had to replace (backed up first). It deletes nothing. `--strict` exits with code 3 when it finds something.
 
 ### Manual Installation
 
@@ -488,16 +492,11 @@ bash scripts/deploy_agents.sh
 # Clone Anthropic's skills repository
 git clone https://github.com/anthropics/skills.git /tmp/skills
 
-# Install document skills
+# Copy the ones your setup does not already provide (cp -n never overwrites)
 mkdir -p ~/.claude/skills
-cp -r /tmp/skills/document-skills/* ~/.claude/skills/
-
-# Install other useful skills
-cp -r /tmp/skills/mcp-builder ~/.claude/skills/
-cp -r /tmp/skills/webapp-testing ~/.claude/skills/
-cp -r /tmp/skills/skill-creator ~/.claude/skills/
-cp -r /tmp/skills/artifacts-builder ~/.claude/skills/
-cp -r /tmp/skills/canvas-design ~/.claude/skills/
+for s in pdf docx pptx xlsx mcp-builder webapp-testing skill-creator web-artifacts-builder canvas-design; do
+  cp -rn "/tmp/skills/skills/$s" ~/.claude/skills/
+done
 
 # Cleanup
 rm -rf /tmp/skills
@@ -517,8 +516,7 @@ Check installed skills:
 find ~/.claude/skills -name "SKILL.md"
 
 # Should show multiple SKILL.md files including:
-# - ~/.claude/skills/pdf/SKILL.md
-# - ~/.claude/skills/docx/SKILL.md
+# - ~/.claude/skills/release-cycle/SKILL.md
 # - ~/.claude/skills/django-patterns/SKILL.md
 # - ~/.claude/skills/react-patterns/SKILL.md
 # - etc.
@@ -722,6 +720,11 @@ Before installing a skill:
 ### ✅ v4.4 (Released)
 - Release cycle skill: one release from roadmap to production, with a scope lock that refuses off-roadmap work
 - 1 new skill bringing total to 35 custom skills
+
+### ✅ v5.0 (Released)
+- Role roster retired: the main session coordinates, built-in agents work with a role stated in the brief, `code-reviewer` and `cyber-sentinel` stay as report-only gates
+- `council-of-experts` seats lenses instead of roster agents; no skill added or removed (35 custom skills)
+- Every deploy ends with an overlap check against plugins, commands and other skills; official Anthropic skills are copied only on request
 
 ### Next
 - Agent Teams integration in skill workflows (experimental: `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`)

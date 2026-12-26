@@ -51,7 +51,7 @@ Details, breaking changes, and re-test criteria: [sdk-compliance.md](docs/rules/
 
 ## Skills & Plugins
 
-**35 custom skills** + 9 official Anthropic skills with 3-level progressive disclosure. `council-of-experts` is the standard way to convene a panel of expert lenses; `release-cycle` runs one release from the roadmap with a scope lock against drift; `pipeline-quality` is the single pre-merge gate; `pipeline-full-build-cloud` / `-desktop` are standalone release chains. See [SKILLS.md](SKILLS.md) and [skills-integration.md](docs/rules/skills-integration.md); official plugin integrations are in [orchestration.md](docs/rules/orchestration.md).
+**35 custom skills** with 3-level progressive disclosure. Anthropic's official skills come with Claude; the deploy copies them only with `--with-official-skills`. `council-of-experts` is the standard way to convene a panel of expert lenses; `release-cycle` runs one release from the roadmap with a scope lock against drift; `pipeline-quality` is the single pre-merge gate; `pipeline-full-build-cloud` / `-desktop` are standalone release chains. See [SKILLS.md](SKILLS.md) and [skills-integration.md](docs/rules/skills-integration.md); official plugin integrations are in [orchestration.md](docs/rules/orchestration.md).
 
 ## Surfaces
 
@@ -59,4 +59,4 @@ Runs in Claude Code (CLI / Desktop / IDE) and Claude Cowork. Skills (35) and sla
 
 ## Setup & Release
 
-Install and usage: [README.md](README.md). Deploy locally with `bash scripts/deploy_agents.sh` (WSL/Linux/macOS) or `scripts/deploy_agents.ps1` (Windows). Release checklist and lessons learned: [release-process.md](docs/rules/release-process.md). Moving from v4: [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).
+Install and usage: [README.md](README.md). Deploy locally with `bash scripts/deploy_agents.sh` (WSL/Linux/macOS) or `scripts/deploy_agents.ps1` (Windows); each deploy ends with an overlap check against plugins, commands and other skills (`--strict` fails on any). Release checklist and lessons learned: [release-process.md](docs/rules/release-process.md). Moving from v4: [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).

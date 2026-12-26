@@ -55,6 +55,9 @@ skills. Moving from v4: [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).
   earlier (manifest-scoped, backed up under `~/.claude/backups`).
 - `scripts/deploy_agents.sh`: the agent count no longer aborts the script under
   `set -e` when the install has no agent definitions.
+- Anthropic's official skills are no longer copied by default. Claude provides them
+  on most setups and a second copy lists each one twice. `--with-official-skills` /
+  `-WithOfficialSkills` copies the missing ones and never overwrites.
 - `scripts/verify-consolidation.sh`: `general-purpose` is a valid name in the checked
   docs, and `docs/archive/` counts as history like `CHANGELOG.md`.
 - `pipeline-quality`: `code-reviewer` runs the review lens of Step 10 only. The
@@ -66,10 +69,42 @@ skills. Moving from v4: [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).
   the new model.
 
 ### Added
+- **Overlap check at the end of every deploy** (`scripts/deploy_agents.sh`,
+  `scripts/deploy_agents.ps1`). It reports, per install: this repo also installed as
+  the `noe` plugin (every skill and both agents listed twice); a skill, command or
+  agent of the same name in another installed plugin, unless `settings.json` disables
+  that plugin; plugins synced from a Claude account; your own
+  `~/.claude/commands/<name>.md` named like a skill; and another skill directory that
+  declares one of the deployed names. A plugin that `settings.json` does not
+  enable is reported with the project it is installed for. Each name is reported
+  once per plugin, and a plugin list that cannot be read is reported as not
+  checked. It deletes nothing. `--strict` / `-Strict` exits with code 3 when it
+  finds anything.
+- A same-named skill or agent file that no earlier deploy installed is backed up
+  under `~/.claude/backups` before it is replaced, and reported. A skill is replaced
+  whole, so no file of the old copy stays behind. An identical copy is adopted
+  without a warning. A link at one of those paths is replaced as a link, so nothing
+  is written into what it points to.
+- `scripts/test-deploy.sh`, `scripts/test-deploy.ps1`: the same cases on both
+  platforms, run against throwaway Claude homes. They cover a fresh install, a
+  repeat deploy, a forced refresh, the upgrade from a managed v4 install, v4 files
+  without a manifest, a deploy that stopped halfway, the official skills, and
+  every overlap above.
 - `docs/rules/delegation.md`: coordinator, workers, gates, skills; how to brief a
   worker; model per call; when a new agent file is justified.
 - `docs/archive/`: the v4 roster, selection guide, thinking policies, workflow doc,
   the August SDK compliance report, and changelog entries before v4.0.0.
+
+### Fixed
+- The agent manifest was written before the copy, so a first deploy that stopped
+  halfway recorded your same-named agent file as its own and the next run replaced
+  it without a backup. The manifest is now written only after the copy.
+- `deploy_agents.ps1`: cloning the official skills aborted on Windows PowerShell 5.1
+  as soon as git wrote its progress line.
+- The official-skills step cloned `anthropics/skills`, copied nothing because
+  upstream moved its folders under `skills/`, and still printed "Anthropic skills
+  installed". It now reads the current layout, says how many skills it copied, and
+  warns when it copied none.
 
 ### Unchanged
 - `skills/release-cycle/` is byte-for-byte identical to v4.4.3.

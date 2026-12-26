@@ -8,6 +8,7 @@ set -euo pipefail
 #   bash scripts/deploy_agents.sh [--repo-url <url>] [--repo-dir <dir>]
 #                                 [--claude-dir <dir>] [--all-homes]
 #                                 [--list-homes] [--force-wipe]
+#                                 [--with-official-skills] [--strict]
 #
 # Choosing the target install:
 #   Claude Code may be run as your user, as root, or as several accounts on the
@@ -41,6 +42,14 @@ set -euo pipefail
 #   first, so an unexpected removal is always recoverable.
 # - Use --force-wipe to force-refresh deployed content: it removes only the
 #   agents and skills THIS deploy manages, then redeploys.
+# - Every deploy ends with an OVERLAP CHECK: this repo also installed as a
+#   plugin, a same-named skill, agent or command from another plugin or from
+#   you, and any same-named file this deploy had to replace (backed up first).
+#   Overlaps are warnings; --strict turns them into exit code 3.
+# - Anthropic's official skills (pdf, docx, ...) are NOT installed by default:
+#   Claude already provides them on most setups, and a second copy lists each
+#   one twice. --with-official-skills installs the ones that are missing, from
+#   github.com/anthropics/skills (or NOE_OFFICIAL_SKILLS_URL, for a mirror).
 # - WSL2 Windows Explorer path to validate: \\wsl.localhost\Ubuntu\home\<USER>\.claude
 
 REPO_URL_DEFAULT="https://github.com/advisely/claude-code-agents-team-nation-of-elites.git"
@@ -49,6 +58,8 @@ REPO_DIR_DEFAULT="$HOME/.cache/nation-of-elites"
 REPO_URL="$REPO_URL_DEFAULT"
 REPO_DIR="$REPO_DIR_DEFAULT"
 FORCE_WIPE=false
+WITH_OFFICIAL_SKILLS=false
+STRICT=false
 CLAUDE_DIR_ARG=""
 ALL_HOMES=false
 LIST_HOMES=false
@@ -67,6 +78,10 @@ while [[ $# -gt 0 ]]; do
       LIST_HOMES=true; shift;;
     --force-wipe)
       FORCE_WIPE=true; shift;;
+    --with-official-skills)
+      WITH_OFFICIAL_SKILLS=true; shift;;
+    --strict)
+      STRICT=true; shift;;
     -h|--help)
       sed -n '1,80p' "$0"; exit 0;;
     *)
@@ -329,16 +344,17 @@ deploy_agents() {
   if [[ ! -d "$AGENTS_SRC" ]]; then
     echo "Agents source not found at $AGENTS_SRC" >&2; exit 1
   fi
-  local new_list
+  local new_list recorded="" rel dst
   new_list="$(list_files_rel "$AGENTS_SRC")"
 
-  # First run under manifest-scoped deploys. We adopt ONLY the files this repo
-  # currently ships — never the whole existing tree. An unrecognised agent is
-  # assumed to be yours, so it is left in place rather than purged. The cost is
-  # that agents retired before manifests existed need the explicit list below.
-  if [[ ! -f "$MANIFEST_AGENTS" ]]; then
-    info "No deploy manifest yet — adopting only Nation of Elites files; anything else is left untouched"
-    printf '%s\n' "$new_list" > "$MANIFEST_AGENTS"
+  # What an earlier deploy installed. With no manifest, nothing here counts as
+  # ours: an unrecognised agent is assumed to be yours and is left in place. The
+  # manifest is written only after the copy, so a deploy that stops halfway
+  # never claims a file it did not install.
+  if [[ -f "$MANIFEST_AGENTS" ]]; then
+    recorded="$(cat "$MANIFEST_AGENTS")"
+  else
+    info "No deploy manifest yet — installing only Nation of Elites files; anything else is left untouched"
   fi
 
   # Agents retired before manifest tracking existed. Removed unconditionally
@@ -357,9 +373,9 @@ deploy_agents() {
 
   # Purge only files we installed before and the repo no longer ships. Anything
   # you added yourself is not in the manifest, so it is never a deletion target.
-  if [[ -d "$AGENTS_DST" ]]; then
+  if [[ -d "$AGENTS_DST" && -n "$recorded" ]]; then
     local stale
-    stale="$(LC_ALL=C comm -23 <(LC_ALL=C sort "$MANIFEST_AGENTS") <(printf '%s\n' "$new_list"))"
+    stale="$(LC_ALL=C comm -23 <(printf '%s\n' "$recorded" | LC_ALL=C sort) <(printf '%s\n' "$new_list"))"
     if [[ -n "$stale" ]]; then
       backup_path "$AGENTS_DST" agents
       while IFS= read -r rel; do
@@ -370,6 +386,27 @@ deploy_agents() {
       find "$AGENTS_DST" -type d -empty -delete 2>/dev/null || true
     fi
   fi
+
+  # A file already at one of our paths that no earlier deploy recorded is
+  # someone else's. Keep a copy before replacing it, and report it.
+  while IFS= read -r rel; do
+    [[ -n "$rel" ]] || continue
+    dst="$AGENTS_DST/$rel"
+    if [[ -L "$dst" ]]; then
+      # A link is removed as a link, so nothing is written through it.
+      rm -f "$dst"
+      FOREIGN_REPLACED="${FOREIGN_REPLACED}agent file $rel, which was a link (the link was replaced; what it pointed to was left as it was)"$'\n'
+      continue
+    fi
+    [[ -e "$dst" ]] || continue
+    if [[ -f "$dst" ]]; then
+      if grep -qxF -- "$rel" <<<"$recorded"; then continue; fi
+      if cmp -s "$AGENTS_SRC/$rel" "$dst"; then continue; fi
+    fi
+    backup_path "$dst" "agent-replaced-$(basename "$rel")"
+    if [[ -d "$dst" ]]; then rm -rf "${dst:?}"; fi   # a directory where the file goes
+    FOREIGN_REPLACED="${FOREIGN_REPLACED}agent file $rel, which no earlier deploy installed (your copy is in $BACKUP_ROOT)"$'\n'
+  done <<< "$new_list"
 
   info "Sautéing prompts and garnishing roles → $AGENTS_DST"
   mkdir -p "$AGENTS_DST"
@@ -383,8 +420,9 @@ deploy_skills() {
 
   # Deploy custom Nation of Elites skills if present
   if [[ -d "$SKILLS_SRC" ]]; then
-    local new_skills
+    local new_skills prev_skills="" name
     new_skills="$(list_dirs_rel "$SKILLS_SRC")"
+    [[ -f "$MANIFEST_SKILLS" ]] && prev_skills="$(cat "$MANIFEST_SKILLS")"
 
     # Retire skills we shipped previously and no longer do. Scoped to the
     # manifest, so Anthropic's official skills and your own never qualify.
@@ -401,6 +439,29 @@ deploy_skills() {
       fi
     fi
 
+    # A skill already at one of our names that no earlier deploy recorded is
+    # someone else's: yours, or another tool's. An identical copy is adopted
+    # silently. A different one is backed up, replaced whole, and reported.
+    local dst
+    while IFS= read -r name; do
+      [[ -n "$name" && "$name" != */* ]] || continue
+      dst="$SKILLS_DST/$name"
+      if [[ -L "$dst" ]]; then
+        # A link is removed as a link, so nothing is written through it.
+        rm -f "$dst"
+        FOREIGN_REPLACED="${FOREIGN_REPLACED}skill '$name', which was a link (the link was replaced; what it pointed to was left as it was)"$'\n'
+        continue
+      fi
+      [[ -e "$dst" ]] || continue
+      if [[ -d "$dst" ]]; then
+        if grep -qxF -- "$name" <<<"$prev_skills"; then continue; fi
+        if diff -rq "$SKILLS_SRC/$name" "$dst" >/dev/null 2>&1; then continue; fi
+      fi
+      backup_path "$dst" "skill-replaced-$name"
+      rm -rf "${dst:?}"
+      FOREIGN_REPLACED="${FOREIGN_REPLACED}skill '$name', which no earlier deploy installed (your copy is in $BACKUP_ROOT)"$'\n'
+    done <<< "$new_skills"
+
     info "Installing custom Nation of Elites skills → $SKILLS_DST"
     mkdir -p "$SKILLS_DST"
     rsync -a "$SKILLS_SRC/" "$SKILLS_DST/"
@@ -410,31 +471,240 @@ deploy_skills() {
     info "No custom skills found (optional)"
   fi
 
-  # Install Anthropic's official skills
-  if [[ ! -d "$SKILLS_DST/pdf" ]] && [[ ! -d "$SKILLS_DST/docx" ]]; then
-    info "Installing Anthropic's official skills..."
-    local temp_skills="/tmp/anthropic-skills-$$"
+  # Anthropic's official skills are opt-in. Claude Code, Cowork and the Claude
+  # apps already provide them on most setups (built in or as a plugin), so a
+  # second copy under ~/.claude/skills lists each one twice.
+  if [[ "$WITH_OFFICIAL_SKILLS" != true ]]; then
+    info "Official Anthropic skills not installed (default): Claude already provides them on most setups."
+    info "To add copies under $SKILLS_DST, re-run with --with-official-skills"
+    return 0
+  fi
 
-    if git clone --depth 1 https://github.com/anthropics/skills.git "$temp_skills" 2>/dev/null; then
-      mkdir -p "$SKILLS_DST"
-
-      # Install document skills
-      [[ -d "$temp_skills/document-skills" ]] && cp -r "$temp_skills/document-skills"/* "$SKILLS_DST/" 2>/dev/null || true
-
-      # Install other useful skills
-      for skill in mcp-builder webapp-testing skill-creator artifacts-builder canvas-design; do
-        [[ -d "$temp_skills/$skill" ]] && cp -r "$temp_skills/$skill" "$SKILLS_DST/" 2>/dev/null || true
+  info "Installing Anthropic's official skills (--with-official-skills)..."
+  local temp_skills="${TMPDIR:-/tmp}/anthropic-skills-$$" added=0 kept=0 skill cand src
+  if git clone --depth 1 "${NOE_OFFICIAL_SKILLS_URL:-https://github.com/anthropics/skills.git}" "$temp_skills" >/dev/null 2>&1; then
+    mkdir -p "$SKILLS_DST"
+    for skill in pdf docx pptx xlsx mcp-builder webapp-testing skill-creator web-artifacts-builder canvas-design; do
+      # Upstream keeps skills under skills/<name>; older layouts are tried too.
+      src=""
+      for cand in "$temp_skills/skills/$skill" "$temp_skills/document-skills/$skill" "$temp_skills/$skill"; do
+        if [[ -f "$cand/SKILL.md" ]]; then src="$cand"; break; fi
       done
-
-      rm -rf "$temp_skills"
-      success "Anthropic skills installed"
+      if [[ -z "$src" ]]; then
+        warn "Official skill '$skill' not found in the upstream repo — skipped"
+      elif [[ -e "$SKILLS_DST/$skill" ]]; then
+        kept=$((kept + 1))   # never overwrite a copy that is already there
+      else
+        cp -r "$src" "$SKILLS_DST/$skill"
+        added=$((added + 1))
+      fi
+    done
+    rm -rf "$temp_skills"
+    if [[ $((added + kept)) -eq 0 ]]; then
+      warn "No official skills were installed: the upstream repo layout was not recognised"
     else
-      warn "Failed to clone Anthropic skills (network issue?). Skipping official skills installation."
-      info "You can manually install later: git clone https://github.com/anthropics/skills.git ~/.claude/skills"
+      success "Official Anthropic skills: $added installed, $kept already present and left as they were"
     fi
   else
-    success "Anthropic skills already installed (skipping)"
+    rm -rf "$temp_skills"
+    warn "Could not clone Anthropic's skills (network issue?). No official skills were installed."
   fi
+}
+
+# ── Overlap check ────────────────────────────────────────────────────────────
+# A deploy that copies cleanly can still leave a mess: the same skill listed
+# twice, or two things answering to one name. This looks for every overlap that
+# can be seen on disk and names what to do about it. It warns; it deletes
+# nothing, because none of it is this deploy's to delete.
+
+OUR_SKILL_NAMES=""      # skills this repo ships, one per line
+OUR_AGENT_NAMES=""      # agent name: values this repo ships, one per line
+FOREIGN_REPLACED=""     # same-named files this run replaced, one per line
+OVERLAP_SEEN=""         # plugin|kind|name already reported for this target
+OVERLAP_COUNT=0         # this target
+OVERLAP_TOTAL=0         # every target of this run
+
+note_overlap() { warn "$1"; OVERLAP_COUNT=$((OVERLAP_COUNT + 1)); }
+
+# Once per plugin, kind and name, however many versions or scopes are installed.
+note_plugin_overlap() {  # key, message
+  if grep -qxF -- "$1" <<<"$OVERLAP_SEEN"; then return 0; fi
+  OVERLAP_SEEN="${OVERLAP_SEEN}${1}"$'\n'
+  note_overlap "$2"
+}
+
+# First name: value in a Markdown frontmatter, without quotes or a trailing CR.
+frontmatter_name() {
+  awk '/^name:/ { sub(/^name:[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); gsub(/^["\047]|["\047]$/, ""); print; exit }' "$1" 2>/dev/null || true
+}
+
+# The string value of one "key": "value" token. \\ becomes / so a Windows path
+# written by Claude Code still resolves under Git Bash.
+json_string_value() {
+  sed -E 's/^"[A-Za-z]+"[[:space:]]*:[[:space:]]*"//; s/"$//; s#\\\\#/#g' <<<"$1"
+}
+
+# true, false, or nothing when settings.json does not mention the plugin.
+plugin_enabled_state() {  # settings.json, plugin@marketplace
+  local file="$1" id_re hit=""
+  [[ -f "$file" ]] || return 0
+  # The id is matched literally and together with its own value, so a
+  # settings.json written on one line cannot lend it another plugin's value.
+  id_re="$(printf '%s' "$2" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
+  hit="$(grep -Eo "\"${id_re}\"[[:space:]]*:[[:space:]]*(true|false)" "$file" 2>/dev/null | head -n 1 || true)"
+  case "$hit" in
+    *true) printf 'true';;
+    *false) printf 'false';;
+  esac
+  return 0
+}
+
+# Report every skill, command or agent under one plugin directory that shares a
+# name with something this repo ships.
+scan_plugin_dir() {  # directory, label shown, plugin namespace, dedupe key, where it applies
+  local root="$1" label="$2" ns="$3" key="$4" where="$5" d f n
+  for d in "$root"/skills/*/; do
+    [[ -f "${d}SKILL.md" ]] || continue
+    n="$(basename "$d")"
+    if grep -qxF -- "$n" <<<"$OUR_SKILL_NAMES"; then
+      note_plugin_overlap "$key|skill|$n" "Skill '$n' is also provided by plugin $label (as $ns:$n).$where Both are listed and either can be picked for the same request: disable the plugin, or remove $SKILLS_DST/$n."
+    fi
+  done
+  for f in "$root"/commands/*.md; do
+    [[ -f "$f" ]] || continue
+    n="$(basename "$f" .md)"
+    if grep -qxF -- "$n" <<<"$OUR_SKILL_NAMES"; then
+      note_plugin_overlap "$key|command|$n" "Command /$n from plugin $label has the same name as the '$n' skill.$where"
+    fi
+  done
+  for f in "$root"/agents/*.md; do
+    [[ -f "$f" ]] || continue
+    n="$(frontmatter_name "$f")"
+    [[ -n "$n" ]] || n="$(basename "$f" .md)"
+    if grep -qxF -- "$n" <<<"$OUR_AGENT_NAMES"; then
+      note_plugin_overlap "$key|agent|$n" "Agent '$n' is also provided by plugin $label (as $ns:$n).$where Both are offered: name the one you mean, or disable the plugin."
+    fi
+  done
+  return 0
+}
+
+# One plugin of installed_plugins.json: its state in settings.json, the projects
+# it was installed for, and its install directories.
+report_plugin() {  # id, state, projects, install paths, this repo's plugin name
+  local id="$1" state="$2" projects="$3" paths="$4" own="$5" where="" list p
+  [[ -n "$id" ]] || return 0
+  if [[ "$state" != "true" ]]; then
+    list="$(printf '%s' "$projects" | LC_ALL=C sort -u | paste -sd ',' - | sed 's/,/, /g')"
+    if [[ -n "$list" ]]; then
+      where=" settings.json here does not enable it; it is installed for: $list."
+    else
+      where=" settings.json here does not enable it, so this applies only where a project does."
+    fi
+  fi
+
+  # 1) This repo installed as a plugin as well. Then every skill and both
+  #    agents exist twice: once from the plugin, once from this copy.
+  if [[ -n "$own" && "${id%%@*}" == "$own" ]]; then
+    case "$state" in
+      false) info "Plugin $id is installed but disabled in settings.json: no duplicate listing";;
+      true)  note_overlap "Plugin $id is enabled AND this script copied the same skills and agents into $CLAUDE_DIR: each one is listed twice. Keep one: run '/plugin uninstall $id', or stop deploying with this script.";;
+      *)     note_overlap "Plugin $id is installed AND this script copied the same skills and agents into $CLAUDE_DIR.$where Wherever the plugin is enabled, each one is listed twice. Keep one: run '/plugin uninstall $id' there, or stop deploying with this script.";;
+    esac
+    return 0
+  fi
+
+  # 2) Another installed plugin that ships one of our names. Plugins switched
+  #    off in settings.json are skipped.
+  [[ "$state" != "false" ]] || return 0
+  while IFS= read -r p; do
+    [[ -n "$p" && -d "$p" ]] || continue
+    scan_plugin_dir "$p" "$id" "${id%%@*}" "$id" "$where"
+  done <<< "$paths"
+  return 0
+}
+
+check_overlaps() {
+  banner "🧭 Overlap Check — Plugins, Commands, Other Skills"
+  OVERLAP_COUNT=0
+  local settings="$CLAUDE_DIR/settings.json"
+  local installed="$CLAUDE_DIR/plugins/installed_plugins.json"
+  local line own="" id="" state="" projects="" paths="" tok p f d n
+  OVERLAP_SEEN=""
+
+  # 0) Same-named files this run had to replace.
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    note_overlap "Replaced $line."
+  done <<< "$FOREIGN_REPLACED"
+
+  if [[ -f "$REPO_DIR/.claude-plugin/plugin.json" ]]; then
+    own="$(grep -m1 '"name"' "$REPO_DIR/.claude-plugin/plugin.json" 2>/dev/null \
+            | sed -E 's/.*"name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' || true)"
+  fi
+
+  # installed_plugins.json is read as a stream of tokens in file order: a
+  # "plugin@marketplace": [ key, then the projectPath and installPath of each
+  # of its installs. That holds whether the file is indented or on one line.
+  if [[ -f "$installed" ]]; then
+    # No JSON parser here, so a damaged file is recognised by its shape: the
+    # "plugins" key is missing, or the file does not end with a closing brace.
+    if ! grep -q '"plugins"' "$installed" 2>/dev/null \
+       || [[ "$(tr -d '[:space:]' < "$installed" 2>/dev/null | tail -c 1)" != "}" ]]; then
+      note_overlap "Could not read $installed, so installed plugins were NOT checked for overlaps."
+    fi
+    while IFS= read -r tok; do
+      case "$tok" in
+        '"installPath"'*) paths="${paths}$(json_string_value "$tok")"$'\n';;
+        '"projectPath"'*) projects="${projects}$(json_string_value "$tok")"$'\n';;
+        *)
+          report_plugin "$id" "$state" "$projects" "$paths" "$own"
+          id="${tok#\"}"; id="${id%%\"*}"; projects=""; paths=""
+          state="$(plugin_enabled_state "$settings" "$id")"
+          ;;
+      esac
+    done < <(grep -Eo '"[^"]+@[^"]+"[[:space:]]*:[[:space:]]*\[|"(installPath|projectPath)"[[:space:]]*:[[:space:]]*"[^"]*"' "$installed" 2>/dev/null || true)
+    report_plugin "$id" "$state" "$projects" "$paths" "$own"
+  fi
+
+  # Plugins synced from a Claude account live outside installed_plugins.json.
+  for p in "$CLAUDE_DIR"/plugins/synced/*/*/; do
+    [[ -d "$p" ]] || continue
+    p="${p%/}"
+    n="$(basename "$p")"; n="${n%%~*}"
+    if [[ -n "$own" && "$n" == "$own" ]]; then
+      note_plugin_overlap "synced:$n|self|" "Plugin $n is synced from your Claude account AND this script copied the same skills and agents into $CLAUDE_DIR: each one is listed twice. Keep one."
+      continue
+    fi
+    scan_plugin_dir "$p" "$n (synced from your Claude account)" "$n" "synced:$n" ""
+  done
+
+  # 3) Your own slash commands with a skill's name: /name becomes ambiguous.
+  for f in "$CLAUDE_DIR"/commands/*.md; do
+    [[ -f "$f" ]] || continue
+    n="$(basename "$f" .md)"
+    if grep -qxF -- "$n" <<<"$OUR_SKILL_NAMES"; then
+      note_overlap "Command $f has the same name as the '$n' skill, so /$n is ambiguous. Rename or remove one."
+    fi
+  done
+
+  # 4) Another skill directory that declares one of our names.
+  for f in "$SKILLS_DST"/*/SKILL.md; do
+    [[ -f "$f" ]] || continue
+    d="$(basename "$(dirname "$f")")"
+    if grep -qxF -- "$d" <<<"$OUR_SKILL_NAMES"; then continue; fi
+    n="$(frontmatter_name "$f")"
+    if [[ -n "$n" ]] && grep -qxF -- "$n" <<<"$OUR_SKILL_NAMES"; then
+      note_overlap "Skill directory $SKILLS_DST/$d declares 'name: $n', the same as this deploy's '$n' skill."
+    fi
+  done
+
+  if [[ "$OVERLAP_COUNT" -eq 0 ]]; then
+    success "No overlaps: nothing else on this install shares a name with what was deployed"
+  else
+    warn "$OVERLAP_COUNT overlap(s) to review above. Nothing was deleted on their account."
+  fi
+  OVERLAP_TOTAL=$((OVERLAP_TOTAL + OVERLAP_COUNT))
+  return 0
 }
 
 configure_official_plugins() {
@@ -727,9 +997,13 @@ validate_install() {
 deploy_to_target() {
   set_target_paths "$1"
   banner "🎯 Target: $CLAUDE_DIR"
+  FOREIGN_REPLACED=""
+  OUR_SKILL_NAMES="$(list_dirs_rel "$SKILLS_SRC")"
+  OUR_AGENT_NAMES="$(find "$AGENTS_SRC" -type f -name '*.md' 2>/dev/null | while IFS= read -r f; do frontmatter_name "$f"; done)"
   sanitize_target
   deploy_agents
   deploy_skills
+  check_overlaps
   validate_install
 }
 
@@ -785,6 +1059,11 @@ main() {
   for t in "${targets[@]}"; do success "Deployed: $t"; done
   info "Claude Code version: ${CLAUDE_VERSION_STATUS:-not checked}"
   info "Provider model pins: ${PROVIDER_PIN_STATUS:-not checked}"
+  if [[ "$OVERLAP_TOTAL" -eq 0 ]]; then
+    info "Overlap check: clean"
+  else
+    warn "Overlap check: $OVERLAP_TOTAL overlap(s) reported above"
+  fi
 
   # Files written as root inside another user's home are unreadable to them.
   if [[ "$(id -u)" -eq 0 ]]; then
@@ -800,6 +1079,12 @@ main() {
           fi;;
       esac
     done
+  fi
+
+  # Last, so the deploy and the ownership fix-up above always complete.
+  if [[ "$STRICT" == true && "$OVERLAP_TOTAL" -gt 0 ]]; then
+    echo "--strict: $OVERLAP_TOTAL overlap(s) found" >&2
+    exit 3
   fi
 }
 
