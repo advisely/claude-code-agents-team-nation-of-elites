@@ -322,7 +322,8 @@ const REFUSAL = /\b(no|not|never|none|nothing|but|except\w*|exclud\w*|without|un
 function readApproval(text) {
   const approved = [];
   const idLike = (word) => /[A-Z]/.test(word) && /[-\d]/.test(word);
-  const pieces = [...text.matchAll(/\s*("[^"]*"|“[^”]*”|[^,]+)/g)].map((m) => m[1].trim().replace(/[.;!\s]+$/, '')).filter(Boolean);
+  // A quoted piece counts as quoted only when a comma or the end of the line follows it; otherwise the words after it are read.
+  const pieces = [...text.matchAll(/\s*("[^"]*"(?=\s*[.;!]*\s*(?:,|$))|“[^”]*”(?=\s*[.;!]*\s*(?:,|$))|[^,]+)/g)].map((m) => m[1].trim().replace(/[.;!\s]+$/, '')).filter(Boolean);
   for (const [n, piece] of pieces.entries()) {
     if (/^["“].*["”]$/.test(piece)) { approved.push(piece.slice(1, -1).trim().toLowerCase()); continue; }
     const first = piece.match(/^\S+/)[0];

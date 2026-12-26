@@ -56,6 +56,9 @@ set -euo pipefail
 #   Claude already provides them on most setups, and a second copy lists each
 #   one twice. --with-official-skills installs the ones that are missing, from
 #   github.com/anthropics/skills (or NOE_OFFICIAL_SKILLS_URL, for a mirror).
+#   A run handed to another account does not get a mirror or proxy address
+#   that holds a password, a query or a fragment. A token inside the path of
+#   an address cannot be recognised: do not put one there.
 # - WSL2 Windows Explorer path to validate: \\wsl.localhost\Ubuntu\home\<USER>\.claude
 
 REPO_URL_DEFAULT="https://github.com/advisely/claude-code-agents-team-nation-of-elites.git"
@@ -106,6 +109,16 @@ done
 if [[ "$ALL_HOMES" == true && ${#CLAUDE_DIR_ARGS[@]} -gt 0 ]]; then
   echo "Use --all-homes or --claude-dir, not both." >&2; exit 1
 fi
+
+# A path is handled line by line in places, so one with a control character in
+# it would be judged as something else. Refused before anything looks at it.
+has_ctrl() { local LC_ALL=C; [[ "$1" == *[[:cntrl:]]* ]]; }
+for _name in HOME TMPDIR XDG_CONFIG_HOME CLAUDE_CONFIG_DIR REPO_DIR; do
+  if has_ctrl "${!_name:-}"; then echo "Refused: $_name holds a control character." >&2; exit 1; fi
+done
+for _dir in ${CLAUDE_DIR_ARGS[@]+"${CLAUDE_DIR_ARGS[@]}"}; do
+  if has_ctrl "$_dir"; then echo "Refused: a --claude-dir holds a control character." >&2; exit 1; fi
+done
 
 require() { command -v "$1" >/dev/null 2>&1 || { echo "Missing dependency: $1" >&2; exit 1; }; }
 require git
@@ -201,7 +214,7 @@ discover_claude_homes() {
     printf '%s\n' "$HOME/.claude"
     if [[ -n "${SUDO_USER:-}" && -n "$(home_of "$SUDO_USER")" ]]; then printf '%s\n' "$(home_of "$SUDO_USER")/.claude"; fi
     printf '%s\n' "$sys/root/.claude"
-    for d in "$sys"/home/*/ "$sys"/Users/*/; do [[ -d "$d" ]] && printf '%s\n' "${d}.claude"; done
+    for d in "$sys"/home/*/ "$sys"/Users/*/; do [[ -d "$d" ]] && ! has_ctrl "$d" && printf '%s\n' "${d}.claude"; done
   } 2>/dev/null | sed 's://*:/:g' | awk '!seen[$0]++'
 }
 
@@ -390,20 +403,25 @@ list_dirs_rel() {
 
 clone_or_update_repo() {
   banner "📦 Grocery Run — Syncing Recipes (git)"
-  REPO_DIR="$(assert_safe_cache_path "$REPO_DIR")"
+  local shared="" norm
+  if norm="$(normal_path "$REPO_DIR")"; then
+    REPO_DIR="$(assert_safe_cache_path "$norm")"
+  else
+    shared="UNSAFE:$REPO_DIR"
+  fi
 
   # Root runs git in the cache, and git obeys the config and hooks it finds
   # there. A cache another account can reach (sudo that keeps the caller's
   # HOME) is not used: this run clones into a private directory instead.
-  local shared
-  shared="$(controlling_user "$REPO_DIR")"
+  [[ -n "$shared" ]] || shared="$(controlling_user "$REPO_DIR")"
   if [[ -n "$shared" ]]; then
     warn "The repo cache $REPO_DIR is not root's alone (${shared##*:}); using a private temporary clone for this run."
     PRIVATE_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/noe-cache.XXXXXX")"
     REPO_DIR="$PRIVATE_CACHE/repo"
-    AGENTS_SRC="$REPO_DIR/agents"
-    SKILLS_SRC="$REPO_DIR/skills"
   fi
+  # What is read from the cache is read from the path that was judged.
+  AGENTS_SRC="$REPO_DIR/agents"
+  SKILLS_SRC="$REPO_DIR/skills"
 
   # A .git directory can exist yet be unusable — an interrupted clone, a
   # corrupted index, or a tree copied across filesystems. `[[ -d .git ]]` alone
@@ -1076,6 +1094,7 @@ check_semgrep() {
   # Semgrep is optional. A missing or broken binary must never fail the deploy —
   # the SAST skill ships regardless, and the MCP plugin works independently.
   if command -v semgrep >/dev/null 2>&1; then
+    may_run semgrep || return 0
     local sg_version=""
     sg_version=$(semgrep --version 2>/dev/null | grep -m1 '[0-9]' || true)
     if [[ -n "$sg_version" ]]; then
@@ -1105,7 +1124,7 @@ check_semgrep() {
 # ---------------------------------------------------------------------------
 # The oldest Claude Code on which all three aliases reach the current model
 # generation. Newer releases move the aliases to newer models by themselves.
-MIN_CLAUDE_VERSION="2.1.293"
+MIN_CLAUDE_VERSION="2.1.354"
 CLAUDE_VERSION_STATUS=""       # one-line result for the completion summary
 PROVIDER_PIN_STATUS=""
 
@@ -1131,6 +1150,10 @@ check_claude_version() {
   if ! command -v claude >/dev/null 2>&1; then
     info "Claude Code CLI not found on PATH; skipping version check (need >= $MIN_CLAUDE_VERSION for the sonnet/opus/haiku aliases)."
     CLAUDE_VERSION_STATUS="claude CLI not found (version check skipped)"
+    return 0
+  fi
+  if ! may_run claude; then
+    CLAUDE_VERSION_STATUS="claude not run (version check skipped)"
     return 0
   fi
   raw="$(claude --version 2>/dev/null </dev/null || true)"
@@ -1399,7 +1422,12 @@ paths_through_links() {
       if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
       if [[ -z "$comp" ]]; then continue; fi
       prefix="$prefix/$comp"
-      if [[ -L "$prefix" ]]; then link="$(readlink "$prefix" || true)"; break; fi
+      if [[ -L "$prefix" ]]; then
+        # Kept whole, trailing newlines too, so that they can be refused.
+        link="$(readlink "$prefix" || true; printf x)"; link="${link%x}"; link="${link%$'\n'}"
+        if has_ctrl "$link"; then printf 'LOOP\n'; return 0; fi
+        break
+      fi
     done
     if [[ -z "$link" ]]; then return 0; fi
     if [[ "$link" != /* ]]; then link="$(dirname "$prefix")/$link"; fi
@@ -1413,15 +1441,16 @@ paths_through_links() {
 # directory, or when there is an ACL that cannot be read.
 HAVE_GETFACL=false
 if command -v getfacl >/dev/null 2>&1; then HAVE_GETFACL=true; fi
-acl_grants_write() {  # directory
-  local dir="$1" mode flagged=0 out
-  mode="$(LC_ALL=C ls -ld "$dir" 2>/dev/null | awk '{ print $1; exit }' || true)"
+acl_grants_write() {  # directory, uid that may write besides root
+  local dir="$1" own="${2:-0}" ownname="" mode flagged=0 out
+  if [[ "$own" != 0 ]]; then ownname="$(name_of_uid "$own")"; fi
+  mode="$(LC_ALL=C ls -ld "$dir" 2>/dev/null || true)"; mode="${mode%% *}"
   [[ "$mode" == *+ ]] && flagged=1
   if [[ "$HAVE_GETFACL" == true ]]; then
     if out="$(LC_ALL=C getfacl -n "$dir" 2>/dev/null)"; then
       # POSIX entries. A default: entry counts too: it is handed on to what a
       # deploy creates there. Anything not understood counts as a grant.
-      if printf '%s\n' "$out" | awk -v flagged="$flagged" '
+      if printf '%s\n' "$out" | awk -v flagged="$flagged" -v own="$own" -v ownname="${ownname:-root}" '
         /^[[:space:]]*(#|$)/ { next }
         {
           line = $0; eff = ""
@@ -1433,7 +1462,7 @@ acl_grants_write() {  # directory
           if (def || type == "mask") extended = 1
           if (type == "mask" || perms !~ /w/) next
           if (type == "other") bad = 1
-          else if (who != "" && who != "0" && who != "root") bad = 1
+          else if (who != "" && who != "0" && who != "root" && !(type == "user" && (who == own || who == ownname))) bad = 1
           else if (who == "" && def && type == "group") bad = 1
         }
         END { exit (bad || (flagged && !extended)) ? 1 : 0 }'; then return 1; fi
@@ -1447,49 +1476,123 @@ acl_grants_write() {  # directory
   if out="$(LC_ALL=C ls -lde "$dir" 2>/dev/null)" && grep -qE '^ *[0-9]+: ' <<<"$out"; then
     grep -E '^ *[0-9]+: ' <<<"$out" \
       | grep -E ' allow .*(add_file|add_subdirectory|delete|write|append|chown)' \
-      | grep -qvE '^ *[0-9]+: user:root ' && return 0
+      | grep -qvE "^ *[0-9]+: user:(root|${ownname:-root}) " && return 0
     return 1
   fi
   [[ "$flagged" -eq 1 ]]
 }
 
-# The first component of an absolute path, from the path itself up to /, that
-# root does not own, printed as <uid>:<gid>:<dir>. The owner is read once,
-# here, so that a later swap of that directory cannot change who the deploy
-# runs as. A directory of root's that other accounts may write to (any account,
-# or a group other than root's, by mode bits or by an ACL) and that is not
-# sticky like /tmp is printed as UNSAFE:<dir>.
+# A group that is one account's own: its primary group, of the same name,
+# with nobody else listed in it.
+private_group() {  # uid, gid
+  local name members
+  name="$(name_of_uid "$1")"
+  [[ -n "$name" && "$(id -g "$name" 2>/dev/null || true)" == "$2" && "$(id -gn "$name" 2>/dev/null || true)" == "$name" ]] || return 1
+  members="$({ getent group "$2" 2>/dev/null || awk -F: -v gid="$2" '$3 == gid' /etc/group 2>/dev/null; } | cut -d: -f4 | head -n 1 || true)"
+  [[ -z "$members" || "$members" == "$name" ]]
+}
+
+# May someone other than root and the owner create or remove names in here?
+open_to_others() {  # directory, its owner's uid
+  local dir="$1" uid="$2"
+  # One look for the usual case: nobody but the owner may write by mode.
+  if [[ -n "$(find "$dir" -maxdepth 0 \( -perm -0002 -o -perm -0020 \) 2>/dev/null)" ]]; then
+    if [[ -n "$(find "$dir" -maxdepth 0 -perm -0002 2>/dev/null)" ]]; then return 0; fi
+    if [[ -n "$(find "$dir" -maxdepth 0 ! -gid 0 2>/dev/null)" ]]; then
+      if [[ "$uid" == 0 ]] || ! private_group "$uid" "$(gid_of "$dir")"; then return 0; fi
+    fi
+  fi
+  acl_grants_write "$dir" "$uid"
+}
+
+# Who, other than root, owns something on an absolute path, from the path
+# itself up to /: the first such component, printed as <uid>:<gid>:<dir>. The
+# owner is read once, here, so that a later swap of that directory cannot
+# change who the deploy runs as. UNSAFE:<dir> when more than that one account
+# decides what is there: a second owner, or a directory that others may write
+# to (by mode bits or by an ACL) and that is not sticky like /tmp.
 foreign_component() {
-  local dir="$1" uid
+  local dir="$1" uid owner="" first=""
   while [[ -n "$dir" && "$dir" != "/" && "$dir" != "." ]]; do
     if [[ -e "$dir" || -L "$dir" ]]; then
       uid="$(uid_of "$dir")"
-      if [[ -n "$uid" && "$uid" != 0 ]]; then printf '%s:%s:%s' "$uid" "$(gid_of "$dir")" "$dir"; return 0; fi
-      if [[ -d "$dir" && ! -L "$dir" && -n "$(find "$dir" -maxdepth 0 \( -perm -0002 -o \( -perm -0020 ! -gid 0 \) \) ! -perm -1000 2>/dev/null)" ]]; then
-        printf 'UNSAFE:%s' "$dir"; return 0
+      if [[ -n "$uid" && "$uid" != 0 ]]; then
+        if [[ -z "$owner" ]]; then owner="$uid"; first="$uid:$(gid_of "$dir"):$dir"
+        elif [[ "$uid" != "$owner" ]]; then printf 'UNSAFE:%s' "$dir"; return 0; fi
       fi
-      if [[ -d "$dir" && ! -L "$dir" && ! -k "$dir" ]] && acl_grants_write "$dir"; then
+      if [[ -d "$dir" && ! -L "$dir" && ! -k "$dir" ]] && open_to_others "$dir" "${uid:-0}"; then
         printf 'UNSAFE:%s' "$dir"; return 0
       fi
     fi
     dir="$(dirname "$dir")"
   done
-  return 0
+  printf '%s' "$first"
+}
+
+# 0 when a .. in an absolute path comes after a part that does not exist.
+dotdot_after_missing() {
+  local rest="${1#/}" prefix="" comp
+  while [[ -n "$rest" ]]; do
+    comp="${rest%%/*}"
+    if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+    if [[ "$comp" == .. && ! -d "${prefix:-/}" ]]; then return 0; fi
+    prefix="$prefix/$comp"
+  done
+  return 1
+}
+
+# The absolute path without . and .., which is what root judges and then uses.
+# A .. is taken only after a directory that exists, with its links followed.
+# Fails for a .. after a missing part, or one behind another account's link:
+# what it leads to is then not for this run to say. Unchanged unless root.
+normal_path() {
+  local path="$1" rest out="" comp real
+  if [[ "$(id -u)" -ne 0 ]]; then printf '%s' "$path"; return 0; fi
+  [[ "$path" == /* ]] || path="$PWD/$path"
+  rest="${path#/}"
+  while [[ -n "$rest" ]]; do
+    comp="${rest%%/*}"
+    if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+    case "$comp" in
+      ''|.) ;;
+      ..)
+        if [[ -z "$out" ]]; then continue; fi
+        [[ -d "$out" ]] || return 1
+        real="$(cd -P -- "$out" 2>/dev/null && pwd -P)" || return 1
+        if [[ "$real" != "$out" && -n "$(controlling_user "$out")" ]]; then return 1; fi
+        out="${real%/*}";;
+      *) out="$out/$comp";;
+    esac
+  done
+  if has_ctrl "$out"; then return 1; fi
+  printf '%s' "${out:-/}"
 }
 
 # Who, other than root, decides what is at a path. Nothing unless this run is
 # root. Whoever owns a directory on the way can swap what is below it, so both
 # the path as typed and the path with its links resolved are walked, and so
-# are the places inside an install that the deploy writes to.
-controlling_user() {  # directory → what foreign_component prints, or nothing
+# are the places inside an install that the deploy writes to. Where the path,
+# or the nearest part of it that exists, is open to other accounts, even with
+# the sticky bit, they can put something there before root does: UNSAFE.
+# "temp" leaves that last rule out, for a directory used only with mktemp.
+controlling_user() {  # path [temp] → what foreign_component prints, or nothing
   [[ "$(id -u)" -eq 0 ]] || return 0
-  local abs="$1" path hit sub
+  local abs="$1" kind="${2:-}" path hit sub first="" last=""
   [[ "$abs" == /* ]] || abs="$PWD/$abs"
+  if has_ctrl "$abs"; then printf 'UNSAFE:a path with a control character'; return 0; fi
   while IFS= read -r path; do
-    if [[ "$path" == LOOP ]]; then printf 'UNSAFE:%s' "$abs"; return 0; fi
+    if [[ "$path" == LOOP ]] || dotdot_after_missing "$path"; then printf 'UNSAFE:%s' "$abs"; return 0; fi
+    last="$path"
     hit="$(foreign_component "$path")"
-    if [[ -n "$hit" ]]; then printf '%s' "$hit"; return 0; fi
+    case "$hit" in
+      '') ;;
+      UNSAFE:*) printf '%s' "$hit"; return 0;;
+      *)
+        if [[ -z "$first" ]]; then first="$hit"
+        elif [[ "${hit%%:*}" != "${first%%:*}" ]]; then printf 'UNSAFE:%s' "$path"; return 0; fi;;
+    esac
   done < <(paths_through_links "$abs")
+  if [[ -n "$first" ]]; then printf '%s' "$first"; return 0; fi
   # The install is root's. A place inside it that is not cannot be handed
   # over, and root does not write through it: printed as INSIDE:<place>.
   for sub in agents skills backups; do
@@ -1498,7 +1601,20 @@ controlling_user() {  # directory → what foreign_component prints, or nothing
       if [[ "$path" == LOOP || -n "$(foreign_component "$path")" ]]; then printf 'INSIDE:%s' "$abs/$sub"; return 0; fi
     done < <(paths_through_links "$abs/$sub")
   done
+  [[ "$kind" != temp ]] || return 0
+  while [[ ! -e "$last" && "$last" != "/" ]]; do last="$(dirname "$last")"; done
+  if [[ -d "$last" ]] && open_to_others "$last" 0; then printf 'UNSAFE:%s' "$last"; fi
   return 0
+}
+
+# 0 when this run may start a program found on PATH: as root, only one that no
+# other account can change.
+may_run() {  # command name
+  local path
+  path="$(command -v "$1" 2>/dev/null)" || return 0
+  [[ -n "$(controlling_user "$path")" ]] || return 0
+  warn "Not running $1: $path is not root's alone."
+  return 1
 }
 
 DEPLOYED=()     # installs this run deployed to
@@ -1597,35 +1713,55 @@ deploy_as_owner() {  # target, what controlling_user printed for it
   # HOME in it belong to the account alone, not to its group (which may be
   # one that many accounts share). What root writes there is root's alone.
   # Root reads nothing back from the account's parts.
-  chmod 711 "$stage"
-  chown -R "$uid:$gid" "$stage/src" "$stage/home"
+  ( umask 077; : > "$stage/out"; : > "$stage/log"; : > "$stage/pid" )
+  # All modes are set while the tree is still root's, and the change of owner
+  # is the last thing root does to it, without following links: afterwards the
+  # account could swap an entry for a link. The stage stays closed (700, from
+  # mktemp) until then.
   chmod -R u=rX,go= "$stage/src"
   chmod 700 "$stage/home"
-  ( umask 077; : > "$stage/out"; : > "$stage/log"; : > "$stage/pid" )
+  chown -R -P "$uid:$gid" "$stage/src" "$stage/home"
+  chmod 711 "$stage"
 
   local -a args=(--claude-dir "$target" --staged-source "$stage/src")
   if [[ "$FORCE_WIPE" == true ]]; then args+=(--force-wipe); fi
-  if [[ "$WITH_OFFICIAL_SKILLS" == true ]]; then args+=(--with-official-skills); fi
   # The invoking user's own install: it may look at the project it was run from.
   if [[ -n "${SUDO_USER:-}" && "$(id -u "$SUDO_USER" 2>/dev/null || true)" == "$uid" ]]; then
     args+=(--project-dir "$START_DIR")
   fi
   # Nothing of root's environment reaches the account except these.
   local -a envs=(PATH="$PATH" HOME="$stage/home" USER="${name:-$uid}" LOGNAME="${name:-$uid}" TMPDIR=/tmp TERM=dumb)
-  local var rest
+  local var rest val secret official="$WITH_OFFICIAL_SKILLS"
   for var in LANG LC_ALL NOE_OFFICIAL_SKILLS_URL http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
     [[ -n "${!var:-}" ]] || continue
     # These values are command-line arguments, which every account can read.
-    # A user name, password or token in the address: only a bare user name in
-    # an ssh address of the skills repository is let through.
-    rest="${!var#*://}"; rest="${rest%%/*}"
-    if [[ "$rest" == *@* ]]; then
-      if [[ "$var" != NOE_OFFICIAL_SKILLS_URL || "${rest%%@*}" == *:* || ( "${!var}" == *://* && "${!var}" != ssh://* ) ]]; then
-        warn "$var holds a password or token; not passed to the deploy run as $who."; continue
+    # A proxy address with a user part, or any address with a query or a
+    # fragment, is held back. Of the skills mirror, a user part is let through
+    # only as a bare user name in an ssh or scp-like address. A token inside
+    # the path of an address cannot be told apart from the path.
+    val="${!var}"; secret=false
+    case "$var" in
+      LANG|LC_ALL) ;;
+      NOE_OFFICIAL_SKILLS_URL)
+        case "$val" in *[?#]*|http:/[!/]*@*|https:/[!/]*@*|*:///*@*) secret=true;; esac
+        rest="${val#*://}"; rest="${rest%%/*}"
+        if [[ "$rest" == *@* ]]; then
+          if [[ "${rest%%@*}" == *:* || ( "$val" == *://* && "$val" != ssh://* ) ]]; then secret=true; fi
+        fi;;
+      *) case "$val" in *[@?#]*) secret=true;; esac;;
+    esac
+    if [[ "$secret" == true ]]; then
+      warn "$var holds a password or token; not passed to the deploy run as $who."
+      # Without its mirror that run would fetch from the public source.
+      if [[ "$var" == NOE_OFFICIAL_SKILLS_URL && "$official" == true ]]; then
+        official=false
+        warn "Official skills were not installed for $who."
       fi
+      continue
     fi
-    envs+=("$var=${!var}")
+    envs+=("$var=$val")
   done
+  if [[ "$official" == true ]]; then args+=(--with-official-skills); fi
   # A new session, so the account's processes cannot reach root's terminal,
   # and so that all of them can be ended together.
   local -a wrap=()
@@ -1699,8 +1835,24 @@ cleanup_temp_stage() {
 }
 
 main() {
-  # Root's temporary files go where no other account can swap them.
-  if [[ "$(id -u)" -eq 0 && -n "${TMPDIR:-}" && -n "$(controlling_user "$TMPDIR")" ]]; then export TMPDIR=/tmp; fi
+  local norm
+  if [[ "$(id -u)" -eq 0 ]]; then
+    # Under sudo, GIT_* variables of the caller could point root's git at
+    # files and programs of that account.
+    if [[ -n "${SUDO_USER:-}" ]]; then
+      local var dropped=""
+      for var in $(compgen -v GIT_ || true); do unset "$var"; dropped="$dropped $var"; done
+      [[ -z "$dropped" ]] || info "Run through sudo: not using$dropped"
+    fi
+    # Root's temporary files go where no other account can swap them.
+    if [[ -n "${TMPDIR:-}" ]]; then
+      if norm="$(normal_path "$TMPDIR")" && [[ -d "$norm" && -z "$(controlling_user "$norm" temp)" ]]; then
+        export TMPDIR="$norm"
+      else
+        export TMPDIR=/tmp
+      fi
+    fi
+  fi
 
   # One install, handed over by a root run: the source is already here, and
   # the machine-wide checks belong to the run that handed it over.
@@ -1738,12 +1890,35 @@ main() {
   # (git, semgrep, claude) reads its settings from HOME, and a .gitconfig can
   # name programs to run. They get root's own home instead.
   if [[ "$(id -u)" -eq 0 ]]; then
-    if [[ -n "${XDG_CONFIG_HOME:-}" && -n "$(controlling_user "$XDG_CONFIG_HOME")" ]]; then unset XDG_CONFIG_HOME; fi
-    if [[ -n "$(controlling_user "$HOME")" ]]; then
+    if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
+      if norm="$(normal_path "$XDG_CONFIG_HOME")" && [[ -z "$(controlling_user "$norm")" ]]; then
+        export XDG_CONFIG_HOME="$norm"
+      else
+        unset XDG_CONFIG_HOME
+      fi
+    fi
+    if norm="$(normal_path "$HOME")" && [[ -d "$norm" && -z "$(controlling_user "$norm")" ]]; then
+      export HOME="$norm"
+    else
       warn "HOME ($HOME) is not root's alone; using root's own home for git and the other tools this run starts."
       HOME="$(home_of root)"; export HOME="${HOME:-/root}"
     fi
+    # The same for the files git reads its own settings from.
+    local cfg
+    for cfg in "$HOME/.gitconfig" "$HOME/.config/git/config" ${XDG_CONFIG_HOME:+"$XDG_CONFIG_HOME/git/config"}; do
+      if [[ -n "$(controlling_user "$cfg")" ]]; then
+        warn "$cfg is not root's alone; git runs without root's global settings."
+        export GIT_CONFIG_GLOBAL=/dev/null
+        break
+      fi
+    done
   fi
+
+  # From here on each target is the path, without . and .., that is judged.
+  local i
+  for ((i = 0; i < ${#targets[@]}; i++)); do
+    if norm="$(normal_path "${targets[i]}")"; then targets[i]="$norm"; fi
+  done
 
   banner "🍳 Mise en Place — Prepping the Kitchen"
   clone_or_update_repo
@@ -1757,6 +1932,11 @@ main() {
 
   local owner
   for t in "${targets[@]}"; do
+    if ! normal_path "$t" >/dev/null; then
+      banner "🎯 Target: $t"
+      warn "Not deployed: this path has a '..' after a part that does not exist, or behind a link of another account."
+      note_failure 4; continue
+    fi
     owner="$(controlling_user "$t")"
     if [[ -n "$owner" ]]; then deploy_as_owner "$t" "$owner"; else deploy_to_target "$t"; DEPLOYED+=("$t"); fi
   done

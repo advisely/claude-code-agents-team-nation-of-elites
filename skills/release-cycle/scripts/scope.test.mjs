@@ -236,6 +236,12 @@ test('an approval fails closed on a refusing word, and the reading is told back'
   const quoted = fixture();
   quoted.say('approve scope: "the page that does not load, on phones", NICE-IDEA');
   assert.match(quoted.lock('the page that does not load, on phones=x', 'NICE-IDEA=y').text, /approved by the owner/);
+  // Quotes do not shield an ID from the words that follow it.
+  for (const line of ['"OTHER-2" - not yet', '"OTHER-2" rejected', '“OTHER-2” but only later']) {
+    const f = fixture();
+    assert.match(f.say(`approve scope: ${line}`), /approved nothing; NOT approved/, line);
+    assert.match(f.lock('OTHER-2=y').text, /not on the roadmap/, line);
+  }
   // An approval sent as the first message after a finished cycle is kept.
   const again = started(); again.run('done', 'CART-SHIP', '--proof', 'tests pass'); again.run('finish', '--nothing-open');
   again.say('approve scope: NICE-IDEA');
