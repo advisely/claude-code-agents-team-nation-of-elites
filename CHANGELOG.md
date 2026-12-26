@@ -13,16 +13,28 @@ v5.0.0 release reported as open.
 ### Fixed
 - **A root deploy no longer writes into another account's home.** Run as root,
   `deploy_agents.sh` hands an install that belongs to another account to that
-  account (`runuser` or `sudo`) with a private copy of the source, so a link or a
-  crafted manifest planted there cannot reach a file outside it. The old run
-  deleted a root-owned file through a linked `skills` directory; the test for it
-  fails on the v5.0.0 script. Files end up owned by the account, so the
-  `chown -R` afterwards is gone. If the account cannot be switched to, that
-  install is not deployed (exit 4).
+  account (`runuser`, `sudo`, or `setpriv` for a uid with no account), so a link
+  or a crafted manifest planted there cannot reach a file outside it. The old
+  run deleted a root-owned file through a linked `skills` directory; the test
+  for it fails on the v5.0.0 script. Files end up owned by the account, so the
+  `chown -R` afterwards is gone.
+  - The owner is found on the path as typed and on the path with its links
+    resolved, and in `agents`, `skills` and `backups`: a relative path, or a
+    link of root's that leads into a user's home, is handed over too.
+  - That run gets a root-owned copy of the source it can read but not change, a
+    clean environment (nothing exported in root's shell reaches it), `/` as its
+    directory, its own session without root's terminal, and a 30-minute limit.
+  - An install that cannot be handed over (no way to switch account, or below a
+    directory any account can write to) is not deployed. The other installs
+    still are, and the run ends with exit code 4. The same goes for an install
+    whose deploy fails (exit 1).
+  - A repo cache that another account can reach (`sudo` that keeps the caller's
+    `HOME`) is not used by root: the run clones into a private directory.
 - **Windows:** a manifest entry behind a linked folder is ignored, a link where
   a retired skill or agent was is removed as a link (a recursive delete emptied
-  the folder it pointed to), and an install outside your own profile with a link
-  where the deploy writes is skipped (exit 4).
+  the folder it pointed to). An elevated run skips an install outside your own
+  profile that belongs to another account, or that has a link where the deploy
+  writes (exit 4): Windows has no hand-over, so run the script as that account.
 - **macOS / BSD tools:** the Bash deploy no longer uses `find -printf`, `stat -c`
   or `getent`. With them it copied files but recorded an empty manifest, or
   stopped under `sudo`.
@@ -34,8 +46,12 @@ v5.0.0 release reported as open.
   one line (33 lines for an old copy of this toolkit before). A project path
   with a comma is shown as it is. A plugin list that is not valid JSON is caught
   by a parser when `python3` or `node` is installed, not only by its shape.
+  `python3` runs with `-I`, so a `json.py` in the current directory is not
+  imported (a deploy may run as root).
 - **`release-cycle` approval:** `approve scope: V5.0.0 - also, ...` approved the
-  ID "V5.0.0 - also". Words after an ID now end the list.
+  ID "V5.0.0 - also". An ID set off by ` - `, `:` or `(` is now approved and
+  ends the list; any other wording is kept whole, so a sentence about an ID
+  ("V-2 rejected") approves nothing.
 - **Model wording:** docs, badges and the deploy preflight said 5.5 while `opus`
   and `sonnet` resolve to Opus 5.6 and Sonnet 5.6 (released 2026-12-21).
   `sdk-compliance.md` has a section on what differs, taken from Anthropic's
@@ -45,18 +61,25 @@ v5.0.0 release reported as open.
   They now name related skills.
 
 ### Added
-- `--claude-dir` can be repeated (PowerShell: `-ClaudeDirOverride dir1,dir2`) to
-  deploy to several installs in one run; the overlap total covers all of them.
-- `scripts/test-deploy.sh` (105 → 160 checks) and `scripts/test-deploy.ps1`:
-  tools without the GNU options, another account's install, linked directories,
-  mixed line endings, several installs in one run, the collapsed report.
+- `--claude-dir` can be repeated (PowerShell: `-ClaudeDirOverride 'dir1','dir2'`
+  through `-Command`) to deploy to several installs in one run; the overlap
+  total covers all of them. `--all-homes` and `--claude-dir` together are
+  refused.
+- `scripts/test-deploy.sh` (105 → 179 checks) and `scripts/test-deploy.ps1`
+  (147 checks): tools without the GNU options, another account's install and
+  what reaches it, linked directories, mixed line endings, several installs in
+  one run, the collapsed report.
   `NOE_TEST_REPO` points the Bash tests at another checkout.
 
 ### Not covered
 - No run on a real Mac: the portability fix is tested with tools that refuse the
   GNU options, and on Bash 3.2 in a container.
-- On Windows an elevated run across other accounts' installs is still not
-  isolated the way the Bash hand-off is; it only refuses links it can see.
+- Windows has no hand-over to the owning account: an elevated run does not
+  deploy to another account's install at all. That rule is tested with a
+  switch that makes a normal run act as elevated, not from an elevated session
+  with a second account.
+- The hand-over leaves root's terminal through `setsid`, or `perl` where there
+  is no `setsid` (macOS). The `perl` path was checked by hand on Linux only.
 
 ## [2026-12-26] - Role Roster Retired: Coordinator, Workers, Two Gates (v5.0.0)
 

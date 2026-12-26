@@ -20,10 +20,12 @@ ok()   { pass=$((pass + 1)); printf '  ok    %s: %s\n' "$CASE" "$1"; }
 bad()  { fail=$((fail + 1)); printf '  FAIL  %s: %s\n' "$CASE" "$1"; }
 check() { if "${@:2}"; then ok "$1"; else bad "$1"; fi; }
 
-# Deploy into one home. Extra arguments go to the deploy script.
+# Deploy into one home. Extra arguments go to the deploy script. DEPLOY_CWD is
+# the directory to run it from.
+DEPLOY_CWD=""
 deploy() {
   local home="$1"; shift
-  OUT="$(bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$WORK/cache" --claude-dir "$home" "$@" </dev/null 2>&1)"
+  OUT="$(cd "${DEPLOY_CWD:-.}" && bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$WORK/cache" --claude-dir "$home" "$@" </dev/null 2>&1)"
   CODE=$?
 }
 code_is()  { [[ "$CODE" -eq "$1" ]]; }
@@ -352,6 +354,19 @@ else
   printf '  skip  %s: needs python3 or node\n' "$CASE"
 fi
 
+CASE='a json.py planted in the directory the deploy runs from'
+if command -v python3 >/dev/null 2>&1; then
+  H="$(newhome py-trap)"; fake_plugin "$H" otherplug mkt
+  write "$H/settings.json" '{"enabledPlugins":{"otherplug@mkt":true}}'
+  write "$WORK/trap-dir/json.py" 'import os' "open(\"$WORK/trap-ran\", \"w\").write(\"ran\")"
+  DEPLOY_CWD="$WORK/trap-dir" deploy "$H"
+  check 'exits 0' code_is 0
+  check 'the planted file is not run' lacks "$WORK/trap-ran"
+  check 'the plugin list is still read' says '3 overlap(s) to review'
+else
+  printf '  skip  %s: needs python3\n' "$CASE"
+fi
+
 CASE='manifests written with Windows line endings'
 H="$(newhome crlf)"; deploy "$H"
 write "$H/agents/old-role.md" '---' 'name: old-role' '---'
@@ -436,8 +451,13 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   H="$OTHER/home/.claude"
   write "$H/commands/pr-ready.md" 'my command'
   chown -R nobody "$OTHER/home"
-  deploy "$H"
-  check 'exits 0' code_is 0
+  # Run from a directory that account cannot enter, with a variable set that
+  # makes every bash print who it runs as.
+  write "$OTHER/canary.sh" 'echo "CANARY_RAN_AS_$(id -un)"'
+  DEPLOY_CWD="$WORK" BASH_ENV="$OTHER/canary.sh" deploy "$H"
+  check 'exits 0, started from a directory only root can enter' code_is 0
+  check 'the variable is live in the root run' says 'CANARY_RAN_AS_root'
+  check "root's environment does not reach the account" silent 'CANARY_RAN_AS_nobody'
   check 'says who it ran as' says 'deployed as nobody'
   check 'the gates are installed' has "$H/agents/code-reviewer.md"
   check 'the files belong to that account' test -n "$(find "$H/skills/release-cycle/SKILL.md" -user nobody)"
@@ -460,6 +480,54 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'the file behind the link survives' grep -qxF 'root owns this' "$OTHER/victim/keep.md"
   check 'nothing is written through the link' one_entry "$OTHER/victim"
   check 'nothing there changed owner' test -z "$(find "$OTHER/victim" -user nobody)"
+
+  CASE='a failed install does not stop the next one'
+  H2="$(newhome after-failure)"
+  deploy "$OTHER/evil/.claude" --claude-dir "$H2"
+  check 'the run does not exit 0' not_code 0
+  check 'the next install is deployed' has "$H2/agents/code-reviewer.md"
+  check 'says that one was not deployed' says 'Not every install was deployed'
+
+  CASE='a relative path that does not exist yet, in a directory of another account'
+  mkdir -p "$OTHER/home2"; chown nobody "$OTHER/home2"
+  DEPLOY_CWD="$OTHER/home2" deploy '.claude'
+  check 'exits 0' code_is 0
+  check 'is deployed as that account' says 'deployed as nobody'
+  check 'root owns nothing there' test -z "$(find "$OTHER/home2" -user root)"
+
+  CASE='a link of root that leads into the install of another account'
+  ln -s "$OTHER/home/.claude" "$WORK/root-link"
+  deploy "$WORK/root-link"
+  check 'exits 0' code_is 0
+  check 'is deployed as that account' says 'deployed as nobody'
+  check 'root still owns nothing there' test -z "$(find "$OTHER/home" -user root)"
+
+  CASE='an install below a directory any account can write to'
+  mkdir -p "$OTHER/open"; chmod 777 "$OTHER/open"
+  deploy "$OTHER/open/.claude"
+  check 'exits 4' code_is 4
+  check 'says why' says 'any account can write to'
+  check 'nothing is deployed there' lacks "$OTHER/open/.claude"
+
+  CASE='a repo cache another account can reach'
+  mkdir -p "$OTHER/cache-home"; chown nobody "$OTHER/cache-home"
+  H="$(newhome private-cache)"
+  OUT="$(bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$OTHER/cache-home/cache" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+  check 'exits 0' code_is 0
+  check 'says it clones privately' says 'using a private temporary clone'
+  check 'root runs no git there' lacks "$OTHER/cache-home/cache"
+  check 'the install is deployed' has "$H/agents/code-reviewer.md"
+
+  CASE='an install owned by a uid with no account'
+  if command -v setpriv >/dev/null 2>&1 && ! id 54321 >/dev/null 2>&1; then
+    mkdir -p "$OTHER/nouser/.claude"; chown -R 54321:54321 "$OTHER/nouser"
+    deploy "$OTHER/nouser/.claude"
+    check 'exits 0' code_is 0
+    check 'is deployed as that uid' says 'deployed as uid 54321'
+    check 'the files belong to that uid' test -n "$(find "$OTHER/nouser/.claude/agents/code-reviewer.md" -uid 54321)"
+  else
+    printf '  skip  %s: needs setpriv and a free uid 54321\n' "$CASE"
+  fi
 else
   printf '  skip  %s: needs root, runuser or sudo, and the nobody account\n' "$CASE"
 fi

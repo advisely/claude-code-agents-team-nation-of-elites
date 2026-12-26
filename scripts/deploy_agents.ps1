@@ -15,7 +15,9 @@
 .PARAMETER ClaudeDirOverride
     Explicit Claude install to deploy to. Always wins. Use this on machines with
     more than one account, or when running elevated as a different user.
-    Give several, separated by commas, to deploy to each of them in one run.
+    Give several to deploy to each of them in one run. Through -Command:
+    -ClaudeDirOverride 'C:\a\.claude','D:\b\.claude' (with -File the list
+    arrives as one string).
     Precedence: -ClaudeDirOverride, then $env:CLAUDE_CONFIG_DIR, then
     $env:USERPROFILE\.claude.
 
@@ -378,6 +380,9 @@ $CollapseAbove          = 5     # a plugin sharing more names than this gets one
 $script:OverlapCount    = 0     # this target
 $script:OverlapTotal    = 0     # every target of this run
 $script:SkippedTargets  = @()   # installs this run refused to write to
+$script:DeployedTargets = @()   # installs this run deployed to
+# NOE_ASSUME_ELEVATED=1 lets the tests reach the elevated rule; it can only add refusals.
+$script:Elevated = ($env:NOE_ASSUME_ELEVATED -eq '1') -or ([System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
 
 function Add-Overlap($Message) {
     Write-Warn $Message
@@ -398,8 +403,8 @@ function Add-PluginHit($Kind, $Name, $Message) {
 }
 
 # The shared names of one kind, shortened: "a, b, c, d and 12 more".
-function Get-SharedNames($Kind) {
-    $names = @($script:PluginHits | Where-Object { $_.Kind -eq $Kind } | ForEach-Object { $_.Name })
+function Get-SharedNames($Hits, $Kind) {
+    $names = @($Hits | Where-Object { $_.Kind -eq $Kind } | ForEach-Object { $_.Name })
     if ($names.Count -eq 0) { return "" }
     $text = (@($names | Select-Object -First 4) -join ', ')
     if ($names.Count -gt 4) { $text += " and $($names.Count - 4) more" }
@@ -413,13 +418,11 @@ function Write-PluginHits($Label, $Key, $Where) {
     $script:PluginHits = @()
     if ($hits.Count -eq 0) { return }
     if ($hits.Count -gt $CollapseAbove) {
-        $script:PluginHits = $hits
         $parts = @()
         foreach ($pair in @(@("skill", "skills"), @("command", "commands"), @("agent", "agents"))) {
-            $names = Get-SharedNames $pair[0]
+            $names = Get-SharedNames $hits $pair[0]
             if ($names) { $parts += "$($pair[1]): $names" }
         }
-        $script:PluginHits = @()
         Add-PluginOverlap "$Key|many|" "Plugin $Label shares $($hits.Count) names with this deploy ($($parts -join '; ')).$Where Each of them is offered twice. That many usually means the plugin is another copy of this toolkit: disable or uninstall it, or stop deploying with this script."
         return
     }
@@ -469,14 +472,24 @@ function Remove-Managed($Path) {
     Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# An install outside this account's profile, with a link where the deploy
-# writes. Following it would write into another place with this run's rights.
-function Get-ForeignLink($Target) {
+# An elevated run writes with rights that the owner of another install does
+# not have, so something planted there (a link, a crafted manifest) could reach
+# files outside it. Such an install is not deployed: one outside this account's
+# profile that belongs to someone else, or that has a link where the deploy
+# writes. Returns the reason, or "" to go ahead.
+function Get-SkipReason($Target) {
+    if (-not $script:Elevated) { return "" }
+    $full = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Target)).TrimEnd('\')
     $own = [string]$env:USERPROFILE
-    $mine = $own -and ($Target.TrimEnd('\', '/') + '\').StartsWith($own.TrimEnd('\', '/') + '\', [System.StringComparison]::OrdinalIgnoreCase)
-    if ($mine) { return "" }
-    foreach ($p in @($Target, (Join-Path $Target "agents"), (Join-Path $Target "skills"), (Join-Path $Target "backups"))) {
-        if (Test-IsLink $p) { return $p }
+    if ($own -and ($full + '\').StartsWith([System.IO.Path]::GetFullPath($own).TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return "" }
+    $trusted = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-32-544', 'S-1-5-18')
+    $top = $full   # a new install is judged by the folder it will be created in
+    while ($top -and -not (Test-Path -LiteralPath $top) -and (Split-Path $top -Parent)) { $top = Split-Path $top -Parent }
+    foreach ($p in @($top, (Join-Path $full "agents"), (Join-Path $full "skills"), (Join-Path $full "backups"))) {
+        if (Test-IsLink $p) { return "$p is a link" }
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        try { $owner = (Get-Acl -LiteralPath $p).GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch { return "the owner of $p cannot be read" }
+        if ($trusted -notcontains $owner) { return "$p belongs to another account" }
     }
     return ""
 }
@@ -587,7 +600,6 @@ function Invoke-OverlapCheck {
         # 2) Another installed plugin that ships one of our names. Plugins
         #    switched off in settings.json are skipped.
         if ($state -eq "false") { continue }
-        $script:PluginHits = @()
         foreach ($install in $installs) {
             $path = [string]$install.installPath
             if ($path -and (Test-Path $path)) { Find-PluginOverlaps $path $id $plugin $where }
@@ -605,7 +617,6 @@ function Invoke-OverlapCheck {
                     Add-PluginOverlap "synced:$plain|self|" "Plugin $plain is synced from your Claude account AND this script copied the same skills and agents into ${ClaudeDir}: each one is listed twice. Keep one."
                     continue
                 }
-                $script:PluginHits = @()
                 Find-PluginOverlaps $p.FullName "$plain (synced from your Claude account)" $plain ""
                 Write-PluginHits "$plain (synced from your Claude account)" "synced:$plain" ""
             }
@@ -737,14 +748,15 @@ if ($needClone) {
 Write-Ok "Repository synced"
 
 function Invoke-DeployToTarget($TargetDir) {
-$foreignLink = Get-ForeignLink $TargetDir
-if ($foreignLink) {
+$skipReason = Get-SkipReason $TargetDir
+if ($skipReason) {
     Write-Banner "Target: $TargetDir"
-    Write-Warn "Skipped: $foreignLink is a link, and this install is outside your own profile."
-    Write-Warn "Nothing was deployed there. Run this script as the account that owns it."
+    Write-Warn "Skipped: $skipReason, and this run is elevated."
+    Write-Warn "Nothing was deployed there. Run this script as the account that owns it, without elevation."
     $script:SkippedTargets += $TargetDir
     return
 }
+$script:DeployedTargets += $TargetDir
 Set-TargetPaths $TargetDir
 $script:ForeignReplaced = @()
 $script:OurSkillNames = @(Get-TopLevelNames $SkillsSrc)
@@ -1271,8 +1283,7 @@ if ($providers.Count -eq 0) {
 # --- 8. Done ---
 Write-Banner "Installation Complete"
 Write-Host ""
-Write-Info "Agents deployed to: $AgentsDst"
-Write-Info "Skills deployed to: $SkillsDst"
+foreach ($t in $script:DeployedTargets) { Write-Info "Deployed: $t (agents and skills)" }
 Write-Info "Claude Code version: $ClaudeVersionStatus"
 Write-Info "Provider model pins: $ProviderPinStatus"
 if ($script:OverlapTotal -eq 0) {
@@ -1287,7 +1298,7 @@ Write-Host ""
 
 # Last, so the deploy above always completes.
 if ($script:SkippedTargets.Count -gt 0) {
-    Write-Host "Not deployed (a link in another account's install): $($script:SkippedTargets -join '; ')"
+    Write-Host "Not deployed (see `"Skipped`" above): $($script:SkippedTargets -join '; ')"
     exit 4
 }
 if ($Strict -and $script:OverlapTotal -gt 0) {

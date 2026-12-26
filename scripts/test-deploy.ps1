@@ -465,7 +465,7 @@ try {
     Deploy-Many @($h, $h2) @("-Strict")
     Check "-Strict exits 3" ($script:code -eq 3)
 
-    $script:case = "a link in an install outside your own profile"
+    $script:case = "an elevated run and a link in an install outside your own profile"
     $pub = if ($env:PUBLIC) { Join-Path $env:PUBLIC ("noe-deploy-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8)) } else { "" }
     $made = $false
     if ($pub) { try { New-Item -ItemType Directory -Force -Path $pub -ErrorAction Stop | Out-Null; $made = $true } catch { $made = $false } }
@@ -476,12 +476,38 @@ try {
             $h = Join-Path $pub "home"
             New-Item -ItemType Directory -Force -Path $h | Out-Null
             New-Item -ItemType Junction -Path (Join-Path $h "agents") -Value $victim | Out-Null
+            $env:NOE_ASSUME_ELEVATED = '1'
             Deploy $h
             Check "the run exits 4" ($script:code -eq 4)
             Check "says it was skipped" (Says "Skipped:")
             Check "nothing is written through the link" (@(Get-ChildItem $victim -Recurse -Force).Count -eq 1)
             Check "no skills were installed there" (-not (Has (Join-Path $h "skills")))
+
+            $script:case = "an elevated run, the same path written with .. through your own profile"
+            $dotted = Join-Path $env:USERPROFILE ("..\..\" + $h.Substring(3))
+            Deploy $dotted
+            Check "is still skipped" ($script:code -eq 4)
+            Check "nothing is written through the link" (@(Get-ChildItem $victim -Recurse -Force).Count -eq 1)
+
+            $script:case = "an elevated run and an install of your own outside your profile"
+            $mine = Join-Path $pub "mine"
+            Deploy $mine
+            Check "exits 0" ($script:code -eq 0)
+            Check "is deployed" (Has (Join-Path $mine "agents\code-reviewer.md"))
+            Check "is listed as deployed" (Says "Deployed: ")
+
+            $script:case = "a run that is not elevated and a linked skills folder outside your profile"
+            $env:NOE_ASSUME_ELEVATED = $null
+            $real = Join-Path $pub "real-skills"
+            $own2 = Join-Path $pub "own2"
+            New-Item -ItemType Directory -Force -Path $real, $own2 | Out-Null
+            New-Item -ItemType Junction -Path (Join-Path $own2 "skills") -Value $real | Out-Null
+            Deploy $own2
+            Check "exits 0" ($script:code -eq 0)
+            Check "the skills land behind the link" (Has (Join-Path $real "release-cycle\SKILL.md"))
+            (Get-Item -LiteralPath (Join-Path $own2 "skills") -Force).Delete()
         } finally {
+            $env:NOE_ASSUME_ELEVATED = $null
             $link = Join-Path $pub "home\agents"
             if (Test-Path $link) { (Get-Item -LiteralPath $link -Force).Delete() }
             Remove-Item $pub -Recurse -Force -ErrorAction SilentlyContinue

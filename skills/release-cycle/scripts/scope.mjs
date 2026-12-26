@@ -268,15 +268,18 @@ function onPrompt(repo, prompt, session) {
   if (asked) save(repo, { ...state, approved: [...new Set([...state.approved, ...approvedIds(asked)])] });
   return null;
 }
-/** What an "approve scope:" line approves. Words after an ID are the owner talking, so the ID is kept and the list ends there. */
+/**
+ * What an "approve scope:" line approves. An ID set off from more words by " - ", ":" or "(" is approved and ends the
+ * list: the rest is the owner talking. Every other piece is kept whole, so it matches a free-text item or an ID given
+ * alone, and a sentence about an ID ("V-2 rejected") approves nothing.
+ */
 function approvedIds(text) {
   const ids = [];
-  for (const piece of text.split(',').map((s) => s.trim().replace(/[.\s]+$/, ''))) {
-    const [first, ...rest] = piece.split(/\s+/);
-    const id = first.replace(/[.;:!?]+$/, '');
-    if (!(/[A-Z]/.test(id) && /[-\d]/.test(id))) { if (piece) ids.push(piece.toLowerCase()); continue; }
-    ids.push(id.toLowerCase());
-    if (rest.length) break;
+  const idLike = (word) => /[A-Z]/.test(word) && /[-\d]/.test(word);
+  for (const piece of text.split(',').map((s) => s.trim().replace(/[.;!\s]+$/, ''))) {
+    const lead = piece.match(/^(\S+?)(?::\s+|\s+[-–—]\s+|\s+\()/);
+    if (lead && idLike(lead[1])) { ids.push(lead[1].toLowerCase()); break; }
+    if (piece) ids.push(piece.toLowerCase());
   }
   return ids;
 }
