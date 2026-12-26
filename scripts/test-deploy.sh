@@ -1157,6 +1157,20 @@ check 'fails' not_code 0
 check 'says which address' says 'https://127.0.0.1:1/x is reachable'
 check 'without the password' silent 'secretpw'
 check 'or the query' silent 'qsecret'
+if command -v ssh >/dev/null 2>&1; then
+  OUT="$($BOUND bash "$SCRIPT" --repo-url 'ssh://git@127.0.0.1:1/x' --repo-dir "$WORK/cache-noclone" --claude-dir "$(newhome noclone-ssh)" </dev/null 2>&1)"; CODE=$?
+  check 'a bare ssh user is no secret: fails' not_code 0
+  check "a bare ssh user is no secret: git's own reason is shown" says 'port 1'
+  check 'a bare ssh user is no secret: the address is named without the user' says 'ssh://127.0.0.1:1/x is reachable'
+else
+  printf '  skip  a bare ssh user is no secret: needs ssh\n'
+fi
+for u in 'https://127.0.0.1:1/x?user=a@atsecret' 'https://user:pw?atsecret@127.0.0.1:1/x' 'https://user:pw/atsecret@127.0.0.1:1/x' 'https://127.0.0.1:1/x#a@atsecret'; do
+  OUT="$($BOUND bash "$SCRIPT" --repo-url "$u" --repo-dir "$WORK/cache-noclone" --claude-dir "$(newhome noclone-at)" </dev/null 2>&1)"; CODE=$?
+  check "an @ after the host part hides the address ($u): fails" not_code 0
+  check "an @ after the host part hides the address ($u): nothing of it is shown" silent 'atsecret'
+  check "an @ after the host part hides the address ($u): says so" says '<address hidden> is reachable'
+done
 
 if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
    && { command -v runuser >/dev/null 2>&1 || command -v sudo >/dev/null 2>&1; }; then

@@ -440,12 +440,28 @@ list_dirs_rel() {
 }
 
 # An address without its user part, query and fragment, for messages. The user
-# part is taken up to the last @, which may drop more but never less.
+# part is cut from the host part only (the text up to the first /, ? or #). An
+# @ anywhere after that cannot be placed (a query that holds one, a password
+# with a raw / or ?), so the address is then not shown at all.
 public_url() {
-  local url="$1" scheme=""
+  local url="$1" scheme="" host rest
   if [[ "$url" == *://* ]]; then scheme="${url%%://*}://"; url="${url#*://}"; fi
-  url="${url##*@}"; url="${url%%[?#]*}"
-  printf '%s%s' "$scheme" "$url"
+  host="${url%%[/?#]*}"; rest="${url#"$host"}"
+  if [[ "$rest" == *@* ]]; then printf '<address hidden>'; return 0; fi
+  printf '%s%s%s' "$scheme" "${host##*@}" "${rest%%[?#]*}"
+}
+
+# True when an address may carry a secret: a password, a query, a fragment, an
+# @ after the host part, or any user part outside ssh (an https user is often
+# a token). A bare ssh user such as git@host is not one.
+url_holds_secret() {
+  local url="$1" scheme="" host rest
+  if [[ "$url" == *://* ]]; then scheme="${url%%://*}"; url="${url#*://}"; fi
+  host="${url%%[/?#]*}"; rest="${url#"$host"}"
+  [[ "$rest" != *[@?#]* ]] || return 0
+  [[ "$host" == *@* ]] || return 1
+  [[ "${host%@*}" != *:* ]] || return 0
+  case "$scheme" in ''|ssh|git+ssh) return 1 ;; *) return 0 ;; esac
 }
 
 clone_or_update_repo() {
@@ -499,7 +515,7 @@ clone_or_update_repo() {
     info "🛒 Cloning fresh ingredients into $REPO_DIR"
     local shown cloned=true
     shown="$(public_url "$REPO_URL")"
-    if [[ "$shown" == "$REPO_URL" ]]; then
+    if ! url_holds_secret "$REPO_URL"; then
       git clone "$REPO_URL" "$REPO_DIR" || cloned=false
     else
       # git's own messages may repeat parts of the address: not shown.

@@ -155,11 +155,14 @@ function audit(repo, state) {
   const globs = allowedGlobs(state);
   const outside = (files) => [...new Set(files)].filter((f) => !matches(f, globs));
   const recorded = outside([...lines(git(repo.root, 'diff', '--name-only', '--no-renames', `${state.base}..HEAD`)), ...lines(git(repo.root, 'diff', '--name-only', '--no-renames', '--cached'))]);
-  const unstaged = outside([...lines(git(repo.root, 'diff', '--name-only', '--no-renames')), ...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))])
+  const tracked = lines(git(repo.root, 'diff', '--name-only', '--no-renames'));
+  const unstaged = outside([...tracked, ...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))])
     .filter((f) => !recorded.includes(f));
   const old = (f) => (state.dirtyAtLock ?? []).includes(f);
-  // "held" were already changed when the scope was locked: not this cycle's, but a commit that stages by itself would take them.
-  return { recorded, loose: unstaged.filter((f) => !old(f)), held: unstaged.filter(old) };
+  // "held" were already changed when the scope was locked: not this cycle's, but a commit that stages by itself would
+  // take them. "heldTracked" leaves out the untracked ones, which "git commit -a" cannot take.
+  const held = unstaged.filter(old);
+  return { recorded, loose: unstaged.filter((f) => !old(f)), held, heldTracked: held.filter((f) => tracked.includes(f)) };
 }
 /** Files inside the scope with changes that no commit holds. One already changed when the scope was locked counts only if it changed again. */
 function uncommittedInScope(repo, state) {
@@ -172,6 +175,17 @@ function uncommittedInScope(repo, state) {
 }
 /** The content id of a file in the work tree, to tell whether it changed since the lock. */
 function hashOf(repo, file) { try { return git(repo.root, 'hash-object', '--', file); } catch { return 'gone'; } }
+/** The same for many files with one git process; a file that is missing, odd or oddly named is hashed on its own. */
+function hashesOf(repo, files) {
+  const plainFile = (f) => { try { return !f.includes('\n') && lstatSync(join(repo.root, f)).isFile(); } catch { return false; } };
+  const batch = files.filter(plainFile);
+  let ids = [];
+  try {
+    if (batch.length) ids = lines(execFileSync('git', ['hash-object', '--stdin-paths'], { cwd: repo.root, input: `${batch.join('\n')}\n`, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 1 << 28 }));
+  } catch { ids = []; }
+  const known = ids.length === batch.length ? Object.fromEntries(batch.map((f, n) => [f, ids[n]])) : {};
+  return Object.fromEntries(files.map((f) => [f, known[f] ?? hashOf(repo, f)]));
+}
 const fixHint ='Undo or unstage them, or, only if the item cannot ship without them, run: scope.mjs widen <ID> --paths "..." --why "...". Anything else goes in "Other work noticed" in the final report.';
 
 // ---- commands ----
@@ -230,7 +244,7 @@ const commands = {
     const next = { ...state, phase: 'active', lockedAt: new Date().toISOString(), base: git(repo.root, 'rev-parse', 'HEAD'), roadmaps, items, skipped,
       shared: o.shared ? checkGlobs(repo, o.shared) : [],
       dirtyAtLock: [...lines(git(repo.root, 'diff', '--name-only', 'HEAD')), ...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))] };
-    next.dirtyHashes = Object.fromEntries(next.dirtyAtLock.map((f) => [f, hashOf(repo, f)]));
+    next.dirtyHashes = hashesOf(repo, next.dirtyAtLock);
     if (!o.dryRun) save(repo, next);
     return `${o.dryRun ? 'DRY RUN, nothing saved\n' : ''}${describe(next)}\n${hookState(repo, next)}`;
   },
@@ -308,21 +322,22 @@ function onPrompt(repo, prompt, session) {
   let state = load(repo, session);
   if (/^\s*unlock scope\b/i.test(prompt)) { save(repo, { phase: 'unlocked', approved: [], session }); return null; }
   if (state.phase === 'finished') { rmSync(statePath(repo), { force: true }); state = { ...NONE }; }
-  const asked = /^\s*approve scope:?\s+([^\n]+)/i.exec(prompt)?.[1];
-  if (!asked) return null;
-  const { ids, titles, refused, unread } = readApproval(asked);
+  const said = /^\s*approve scope:?\s+([^\n]+)((?:\n[^\n]*)*)/i.exec(prompt);
+  if (!said) return null;
+  const { ids, titles, refused, unread } = readApproval(said[1], lines(said[2]).map((line) => line.trim()).filter(Boolean));
   const approved = [...ids, ...titles];
   if (approved.length) save(repo, { ...state, approved: [...new Set([...state.approved, ...approved])] });
-  const list = (items) => items.map((item) => `"${item}"`).join(', ');
+  const list = (items) => `${items.slice(0, 4).map((item) => `"${item}"`).join(', ')}${items.length > 4 ? ` and ${items.length - 4} more` : ''}`;
   const parts = [
-    refused.length ? `approved NOTHING. The whole line was set aside because of ${list(refused)}: a refusing word, or a sentence about an ID, voids the line` : '',
+    refused.length ? `approved NOTHING. The whole message was set aside because of ${list(refused)}: a refusing or doubting word, a question, a sentence about an ID, or free text beside an ID voids it` : '',
     ids.length ? `approved the IDs ${list(ids)}` : '',
     titles.length ? `approved as item titles ${list(titles)} (each matches only an item with exactly that text, not an ID inside it)` : '',
-    unread.length ? `did NOT read ${list(unread)}: everything after an ID and " - ", ":" or "(" is taken as the owner talking` : '',
+    unread.length ? `did NOT read ${list(unread)}: only the first line counts, and everything after an ID and " - ", ":" or "(" is taken as the owner talking` : '',
+    refused.length && state.approved.length ? `approvals from earlier messages still stand: ${list(state.approved)}` : '',
   ].filter(Boolean);
   return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext:
     `Scope lock: the owner's line ${parts.length ? parts.join('; ') : 'approved nothing'}. Tell the owner this reading in your reply. `
-    + 'The sure form is one ID per comma, alone: approve scope: V-1, V-2. A title with a refusing word in it goes in double quotes.' } };
+    + 'The sure form is one ID per comma, alone, on one line: approve scope: V-1, V-2. A title goes in double quotes when it holds a refusing word or stands beside an ID.' } };
 }
 /**
  * What an "approve scope:" line approves. The pieces are separated by commas (a comma inside double quotes does not
@@ -331,40 +346,61 @@ function onPrompt(repo, prompt, session) {
  *   - an ID, then " - ", ":" or "(", then words that go on ("V-2 - also ..."): the ID is approved and the list ends,
  *     because the rest is the owner talking;
  *   - anything else: a free-text title ("a darker theme for the cart page"), approved only as that whole text.
- * It fails closed: a refusing word in any piece that is read, or a sentence that names an ID anywhere but at its
- * start, voids the WHOLE line, earlier pieces included ("V-1, all except V-2", "V-2, no wait"). After an ID and its
- * mark, only words known to go on approve it; "V-2 - declined" does not. The reading is told back to the owner.
+ * It fails closed. Each of these voids the WHOLE message, earlier pieces included: a refusing word in a piece that is
+ * read ("V-1, all except V-2"); a doubting word after an ID's mark ("V-2 - yes if legal agrees"); a question; a
+ * sentence that names an ID anywhere but at its start; an ID that is not plainly written ("V-1/V-2"); unquoted free
+ * text beside an ID ("V-1, scrap that"); and a part that is not read (after the list ended, or on a later line) but
+ * begins by backing out ("V-2 - yes, but not yet"). After an ID and its mark only a few words that go on approve it.
+ * The owner's own talk after "V-2 - also," is otherwise not judged. The reading is told back to the owner.
  */
-const REFUSAL = /\b(no|not|never|none|nothing|neither|nor|but|bar|barring|except\w*|exclud\w*|without|unless|until|minus|instead|reject\w*|refus\w*|declin\w*|veto\w*|den(y|ied|ies)|skip\w*|omit\w*|ignor\w*|forget|hold|wait|later|paus\w*|defer\w*|postpon\w*|cancel\w*|drop\w*|remove\w*|dont|other than|apart from|aside from|save for|leave out)\b|n['’]t\b/i;
-const GOES_ON = /^(also|and|plus|then|with|including|include|please|yes|ok|okay|go|approved|approve|proceed|ship|start|as|for|now|first|because|since|so|see|per|i|we)$/i;
-function readApproval(text) {
+const REFUSAL = /\b(no|not|never|none|nothing|neither|nor|but|bar|barring|except\w*|exclud\w*|without|unless|until|minus|instead|reject\w*|refus\w*|declin\w*|veto\w*|den(y|ied|ies)|skip\w*|omit\w*|ignor\w*|forget|hold|wait|later|paus\w*|defer\w*|postpon\w*|cancel\w*|drop\w*|remove\w*|scrap\w*|avoid\w*|dont|other than|apart from|aside from|save for|leave out)\b|n['’]t\b/i;
+const DOUBT = /\b(if|maybe|perhaps|against|away|alone|leave|think|decide|unsure|changed my mind)\b/i;
+const GOES_ON = /^(also|and|plus|yes|ok|okay|approved|approve|go|proceed|ship)$/i;
+const BACKS_OUT = /^(actually|stop|sorry|oops|undo|revert|nope|nah|hmm)\b/i;
+function readApproval(text, laterLines = []) {
   const ids = [];
   const titles = [];
+  const loose = []; // unquoted free text
   const idLike = (word) => /[A-Z]/.test(word) && /[-\d]/.test(word);
-  const bare = (word) => word.replace(/^[("“'‘]+|[)"”'’,.:;!?]+$/g, '');
+  const bare = (word) => word.replace(/^[("“'‘*_~`\[]+|[)"”'’,.:;!?*_~`\]]+$/g, '');
+  const sound = (id) => /^[A-Za-z0-9][\w.-]*$/.test(id) && !id.includes('..');
   const plain = (words) => words.replace(/[_*~`]+/g, ' '); // emphasis marks would hide a word from \b
   const pieces = (text.match(/(?:"[^"]*"|“[^”]*”|[^,])+/g) ?? []).map((s) => s.trim().replace(/[.;!\s]+$/, '')).filter(Boolean);
-  const voided = (n) => ({ ids: [], titles: [], refused: pieces.slice(n, n + 1), unread: [] });
+  const voided = (piece) => ({ ids: [], titles: [], refused: [piece], unread: [] });
+  const backsOut = (part) => {
+    const said = plain(part).trim().split(/\s+/);
+    return BACKS_OUT.test(said.join(' ')) || REFUSAL.test(said.slice(0, 2).join(' ')) || (/\?$/.test(said.at(-1)) && said.length <= 3);
+  };
+  const done = (unread) => {
+    const stop = unread.find(backsOut);
+    if (stop) return voided(stop);
+    if (ids.length && loose.length) return voided(loose[0]);
+    return { ids: [...new Set(ids)], titles: [...new Set(titles)].filter(Boolean), refused: [], unread };
+  };
   for (const [n, piece] of pieces.entries()) {
     if (/^(?:"[^"]*"|“[^”]*”)$/.test(piece)) { titles.push(piece.slice(1, -1).trim().toLowerCase()); continue; }
-    if (piece.includes('?')) return voided(n); // a question approves nothing
+    if (piece.includes('?')) return voided(piece); // a question approves nothing
     const words = piece.split(/\s+/);
-    if (words.length === 1 && idLike(bare(piece))) { ids.push(bare(piece).toLowerCase()); continue; }
+    if (words.length === 1 && idLike(bare(piece))) {
+      if (!sound(bare(piece))) return voided(piece);
+      ids.push(bare(piece).toLowerCase()); continue;
+    }
     const lead = piece.match(/^(\S+?)(?::\s+|\s+[-–—]\s+|\s+\()(.*)$/);
     if (lead && idLike(bare(lead[1]))) {
       const talk = plain(lead[2]);
-      if (REFUSAL.test(talk)) return voided(n);
-      if (GOES_ON.test(talk.split(/[^\p{L}\p{N}'’]+/u).filter(Boolean)[0] ?? '')) {
+      if (REFUSAL.test(talk) || DOUBT.test(talk)) return voided(piece);
+      if (sound(bare(lead[1])) && GOES_ON.test(talk.split(/[^\p{L}\p{N}'’]+/u).filter(Boolean)[0] ?? '')) {
         ids.push(bare(lead[1]).toLowerCase());
         titles.push(piece.toLowerCase());
-        return { ids: [...new Set(ids)], titles: [...new Set(titles)], refused: [], unread: pieces.slice(n + 1) };
+        return done([...pieces.slice(n + 1), ...laterLines]);
       }
     }
     const rest = idLike(bare(words[0])) ? words.slice(1) : words;
-    if (REFUSAL.test(plain(rest.join(' '))) || rest.some((word) => idLike(bare(word)))) return voided(n);
+    if (REFUSAL.test(plain(rest.join(' '))) || rest.some((word) => idLike(bare(word)))) return voided(piece);
     titles.push(piece.toLowerCase());
+    loose.push(piece);
   }
-  return { ids: [...new Set(ids)], titles: [...new Set(titles)].filter(Boolean), refused: [], unread: [] };
+  return done(laterLines);
 }
 /** The real target of an edit: symlinks followed, missing folders kept as typed. Null for a dangling symlink. */
 function canonical(file) {
@@ -438,9 +474,9 @@ function guardedSteps(command, cwd, seen = { staged: false, changed: false }) {
       const makesTag = words[i] === 'tag' && rest.some((w) => !w.startsWith('-')) && !rest.some((w) => /^(-l|--list|-n\d*|--contains|--points-at|--merged|-v|--verify)/.test(w));
       if (/^(add|stage)$/.test(words[i])) seen.staged = true;
       if (CHANGES_CONTENT.test(words[i]) && !(rest.length === 2 && /^(-b|-c|--create)$/.test(rest[0]))) seen.changed = true;
-      if (['commit', 'push'].includes(words[i]) || makesTag) found.push({ at, changed: seen.changed, unseen: seen.staged || (words[i] === 'commit' && commitsUnstaged(rest)) });
+      if (['commit', 'push'].includes(words[i]) || makesTag) found.push({ at, changed: seen.changed, adds: seen.staged, unseen: seen.staged || (words[i] === 'commit' && commitsUnstaged(rest)) });
     } else if (DEPLOY_SCRIPT.test(words[0] ?? '') || (/^(pnpm|npm|yarn|bun)$/.test(tool) && words.slice(1).some((w) => /^(deploy|release)([:\w-]*)$/.test(w)))) {
-      found.push({ at, changed: seen.changed, unseen: seen.staged });
+      found.push({ at, changed: seen.changed, adds: seen.staged, unseen: seen.staged });
     }
   }
   return found;
@@ -458,14 +494,15 @@ function onBash(command, cwd, session, fromSubagent) {
   if (command.includes(STATE) || command.includes(HEARTBEAT)) return deny('do not touch the lock files. Use the scope.mjs commands.');
   const here = repoAt(cwd);
   if (here && (fromSubagent || command.includes('scope.mjs'))) beat(here, fromSubagent);
-  for (const { at, unseen, changed } of guardedSteps(command, cwd)) {
+  for (const { at, unseen, changed, adds } of guardedSteps(command, cwd)) {
     const repo = repoAt(at);
     const state = repo && load(repo, session);
     if (state?.phase === 'unlocked') continue;
     if (REDIRECTS_GIT.test(command)) return deny('git may be pointed at another folder, index or configuration, so the lock cannot check it. Run it inside the repo, or with git -C <folder>.');
     if (!repo) continue;
     if (state.phase !== 'active') return deny(notReady(state));
-    const { recorded, loose, held } = audit(repo, state);
+    const { recorded, loose, held: everyHeld, heldTracked } = audit(repo, state);
+    const held = adds ? everyHeld : heldTracked; // "git commit -a" alone cannot take an untracked file
     if (changed) return deny('this command changes the content and then commits, pushes, tags or deploys it before the lock can check it. Run the steps as separate commands.');
     if (recorded.length) return deny(`out of scope, staged or committed since the lock: ${recorded.join(', ')}. ${fixHint}`);
     if (unseen && (loose.length || held.length)) return deny(`this command stages and commits in one go while files outside the scope are changed (${[...loose, ...held].join(', ')}). Stage only the item's files with "git add <files>", then commit in a separate command.`);

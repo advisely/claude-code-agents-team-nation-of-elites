@@ -12,18 +12,22 @@ fixed, tested or reviewed in this release. What it found and left open is in
 that file again.
 
 ### Changed behaviour to know about
-- **`approve scope:` fails closed (KI-014).** One ID per comma, alone, is the
-  sure form: `approve scope: V-1, V-2`. Words after an ID and ` - `, `:` or
-  `(` are still yours and end the list, but the ID counts only when those
-  words go on (`V-2 - also ...`); `V-2 - declined` approves nothing. A
-  refusing word (`except`, `not`, `but`, `without`, `unless`, ...) or a
-  sentence about an ID sets the whole line aside, earlier IDs included:
-  `V-1, all except V-2` and `V-2, no wait` approve nothing. A free-text title
-  is approved only as that exact text; one that holds a refusing word goes
-  in double quotes. The lock tells Claude how it read the line (IDs, titles,
-  what voided it, what it did not read), and Claude repeats that to you. An
-  approval sent as the first message after a finished cycle is no longer
-  lost.
+- **`approve scope:` fails closed (KI-014).** One ID per comma, alone, on one
+  line is the sure form: `approve scope: V-1, V-2`. Only the first line is
+  read. Words after an ID and ` - `, `:` or `(` are still yours and end the
+  list, but the ID counts only when those words plainly go on
+  (`V-2 - also ...`, `V-2 - yes`). The whole message is set aside, earlier
+  IDs included, by a refusing or doubting word (`except`, `not`, `but`,
+  `if`, ...), a question, a sentence about an ID, free text beside an ID, or
+  a later part that begins by backing out: `V-1, all except V-2`,
+  `V-2 - declined`, `V-2 - yes, but not yet` and `V-1, scrap that` approve
+  nothing. A free-text title is approved only as that exact text; it goes in
+  double quotes when it holds a refusing word or stands beside an ID. The
+  lock tells Claude how it read the message (IDs, titles, what voided it,
+  what it did not read, which earlier approvals still stand), and Claude
+  repeats that to you. It is a word list, so a refusal in words it does not
+  know can still pass: read the reading. An approval sent as the first
+  message after a finished cycle is no longer lost.
 - **`finish` refuses while a file inside the scope is uncommitted (KI-022)**,
   because nothing can be committed after it. A staged change counts, and so
   does a file that was already changed at the lock once the cycle changes it
@@ -42,6 +46,9 @@ that file again.
   exist, a path with a control character, and a path that two accounts
   control or that an ACL opens. An install that was accepted before, such as
   a home that a shared group can write to, can now be refused with exit 4.
+  A root run no longer honours any `GIT_*` variable (for example
+  `GIT_SSH_COMMAND` for a private `--repo-url`), and it does not run or read
+  a `claude`, `semgrep` or git settings file that other accounts can write.
 - **A handed-over run prints its output when it ends**, not live.
 - **The oldest Claude Code accepted is 2.1.354**, the first whose `opus` and
   `sonnet` resolve to Opus 5.6 and Sonnet 5.6.
@@ -57,6 +64,8 @@ that file again.
 - A command that stages and commits in one go (`git commit -am`) is refused
   while a file outside the scope is changed, also when that file was already
   changed at the lock; it used to slip into the commit (found in review).
+  An untracked file from before the lock does not block `git commit -a`,
+  which cannot take it.
 
 ### Fixed: Bash deploy
 - Answering "y" to the first official plugin no longer ends the script
@@ -70,6 +79,15 @@ that file again.
   modes set while root owns it and ownership changed last (KI-010). Root
   does not probe through another account's links (KI-011). C1 control
   characters are stripped without breaking UTF-8 (KI-012).
+- From this release's own reviews: the shared-group check no longer relies
+  on `find -gid` (it failed open on BusyBox); a stage that cannot be removed
+  is a warning and does not end the run; root does not read a plugin
+  manifest another account controls; the installer script a handed-over run
+  executes is root-owned, the source copy is the account's; the
+  retired-name warning skips names you define as agents yourself; a failed
+  clone does not print a password from the URL.
+- macOS: `chown` and `chgrp` get account and group names, because the
+  numeric ids of `nobody` are refused there (found by the Mac runner).
 - From the review of the v5.0.1 fixes that no reviewer had read (KI-020):
   the path rules above; `GIT_*` variables are dropped under `sudo` and
   root's git ignores a settings file another account controls; a mirror or
