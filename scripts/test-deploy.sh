@@ -797,7 +797,7 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
     'for a in "$@"; do [ "$prev" = --staged-source ] && src="$a"; prev="$a"; done' \
     'stage="${src%/src}"; run="$stage/run"' \
     "ls -ld \"\$run\" > '$WORK/st-run' 2>/dev/null; ls -l \"\$run/deploy_agents.sh\" > '$WORK/st-script' 2>/dev/null" \
-    "if $REAL_RUNNER ${RUNNER_AS[*]:1} sh -c 'cat \"\$1\" >/dev/null && ! chmod u+w \"\$1\" 2>/dev/null && ! ( true >> \"\$1\" ) 2>/dev/null' sh \"\$run/deploy_agents.sh\"; then echo fixed > '$WORK/st-own'; fi" \
+    "$REAL_RUNNER ${RUNNER_AS[*]:1} sh -c 'if ! cat \"\$1\" >/dev/null; then echo cannot-read; elif chmod u+w \"\$1\" 2>/dev/null; then echo chmod-worked; elif ( true >> \"\$1\" ) 2>/dev/null; then echo append-worked; else echo fixed; fi' sh \"\$run/deploy_agents.sh\" > '$WORK/st-own' 2>&1" \
     "ls -ld \"\$stage\" > '$WORK/st-stage'; ls -ld \"\$src\" > '$WORK/st-src'; ls -ld \"\$stage/log\" > '$WORK/st-log' 2>/dev/null" \
     "if setpriv --reuid 54321 --regid $NGROUP --clear-groups cat \"\$src/agents/code-reviewer.md\" >/dev/null 2>&1; then echo read > '$WORK/st-peer'; else echo refused > '$WORK/st-peer'; fi" \
     "exec $REAL_RUNNER \"\$@\""
@@ -815,6 +815,7 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'the script is in a directory of root'\''s' grep -q '^drwxr-x---.* root ' "$WORK/st-run"
   check 'and is root'\''s file' grep -q '^-rw-r-----.* root ' "$WORK/st-script"
   check 'the account can read it and cannot change it' grep -qx fixed "$WORK/st-own"
+  grep -qx fixed "$WORK/st-own" 2>/dev/null || printf '        (the account-side check said: %s)\n' "$(tr '\n' ' ' < "$WORK/st-own" 2>&1)"
   check 'what is installed has the usual modes' test -n "$(find "$H/agents/code-reviewer.md" -perm 640)"
   check 'and the directories too' test -n "$(find "$H/skills/release-cycle" -maxdepth 0 -perm 750)"
 
@@ -862,7 +863,6 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   CASE='C1 controls in the output of a handed-over run'
   shim "$O/c1bin" rsync 'if [ "$(id -u)" != 0 ]; then printf '\''C1TEST:\302\233A\233B\342\234\205\302\205C\n'\''; fi' "exec $REAL_RSYNC \"\$@\""
   shim "$O/noperl" perl 'exit 127'
-  shim "$O/noiconv" iconv 'exit 127'
   c1_line() { LC_ALL=C grep -a '^C1TEST:' <<<"$OUT" | head -n 1; }
   WANT="C1TEST:AB$(printf '\342\234\205')C"
   H="$(account_home c1)"
@@ -870,9 +870,7 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'are removed and UTF-8 is kept' test "$(c1_line)" = "$WANT"
   if command -v setsid >/dev/null 2>&1 || ! { : </dev/tty; } 2>/dev/null; then
     PATH="$O/noperl:$O/c1bin:$PATH" deploy "$H"
-    check 'the same with iconv only' test "$(c1_line)" = "$WANT"
-    PATH="$O/noperl:$O/noiconv:$O/c1bin:$PATH" deploy "$H"
-    check 'with neither, nothing outside ASCII gets through' test "$(c1_line)" = 'C1TEST:??A?B?????C'
+    check 'without perl, nothing outside ASCII gets through' test "$(c1_line)" = 'C1TEST:??A?B?????C'
   else
     printf '  skip  %s, without perl: needs setsid, or no terminal\n' "$CASE"
   fi
@@ -1313,7 +1311,7 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'are removed, other text kept' test "$(bidi_line)" = "$WANT"
   if command -v setsid >/dev/null 2>&1 || ! { : </dev/tty; } 2>/dev/null; then
     PATH="$V/noperl:$V/bidi:$PATH" deploy "$H"
-    check 'the same with iconv only' test "$(bidi_line)" = "$WANT"
+    check 'without perl, nothing outside ASCII gets through' test "$(bidi_line)" = 'BIDI:???A???B??????C'
   else
     printf '  skip  %s, without perl: needs setsid, or no terminal\n' "$CASE"
   fi

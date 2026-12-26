@@ -1759,20 +1759,15 @@ close_extra_fds() {
 
 # Remove the C1 controls (U+0080 to U+009F, as UTF-8 writes them), the bidi
 # controls (U+202A to U+202E, U+2066 to U+2069) and every byte that is not
-# part of valid UTF-8. With neither perl nor iconv, no byte
-# outside ASCII gets through.
+# part of valid UTF-8. Without perl, no byte outside ASCII gets through:
+# the other tools read such bytes differently from one system to the next.
 strip_c1() {
   if perl -e 1 >/dev/null 2>&1; then
     LC_ALL=C perl -C0 -pe 's{ \xc2[\x80-\x9f] | \xe2\x80[\xaa-\xae] | \xe2\x81[\xa6-\xa9] | ( [\x00-\x7f] | \xc2[\xa0-\xbf] | [\xc3-\xdf][\x80-\xbf] | \xe0[\xa0-\xbf][\x80-\xbf]
       | [\xe1-\xec\xee\xef][\x80-\xbf]{2} | \xed[\x80-\x9f][\x80-\xbf] | \xf0[\x90-\xbf][\x80-\xbf]{2}
       | [\xf1-\xf3][\x80-\xbf]{3} | \xf4[\x80-\x8f][\x80-\xbf]{2} ) | .}{defined $1 ? $1 : ""}gsex'
-  elif printf 'x' | iconv -c -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
-    { iconv -c -f UTF-8 -t UTF-8 || true; } | LC_ALL=C sed \
-      -e "s/$(printf '\302')[$(printf '\200')-$(printf '\237')]//g" \
-      -e "s/$(printf '\342\200')[$(printf '\252')-$(printf '\256')]//g" \
-      -e "s/$(printf '\342\201')[$(printf '\246')-$(printf '\251')]//g"
   else
-    LC_ALL=C sed "s/[$(printf '\200')-$(printf '\377')]/?/g"
+    LC_ALL=C tr '\200-\377' '?'
   fi
 }
 
