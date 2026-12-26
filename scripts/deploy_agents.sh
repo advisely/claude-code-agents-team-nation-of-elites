@@ -496,8 +496,11 @@ clone_or_update_repo() {
   # is not enough; ask git whether it can actually resolve the repository.
   local need_clone=true
   if [[ -d "$REPO_DIR/.git" ]] && git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1; then
-    info "🛒 Updating pantry at $REPO_DIR"
-    if git -C "$REPO_DIR" fetch --all --prune >/dev/null 2>&1 \
+    # A cache keeps the address it was cloned from. Updating it would fetch
+    # from there, whatever --repo-url says now.
+    if [[ "$(git -C "$REPO_DIR" config --get remote.origin.url 2>/dev/null)" != "$REPO_URL" ]]; then
+      warn "The cache at $REPO_DIR was cloned from another address — replacing it"
+    elif info "🛒 Updating pantry at $REPO_DIR"; git -C "$REPO_DIR" fetch --all --prune >/dev/null 2>&1 \
        && git -C "$REPO_DIR" pull --ff-only >/dev/null 2>&1; then
       need_clone=false
     else

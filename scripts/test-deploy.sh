@@ -797,7 +797,7 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
     'for a in "$@"; do [ "$prev" = --staged-source ] && src="$a"; prev="$a"; done' \
     'stage="${src%/src}"; run="$stage/run"' \
     "ls -ld \"\$run\" > '$WORK/st-run' 2>/dev/null; ls -l \"\$run/deploy_agents.sh\" > '$WORK/st-script' 2>/dev/null" \
-    "$REAL_RUNNER ${RUNNER_AS[*]:1} sh -c 'if ! cat \"\$1\" >/dev/null; then echo cannot-read; elif chmod u+w \"\$1\" 2>/dev/null; then echo chmod-worked; elif ( true >> \"\$1\" ) 2>/dev/null; then echo append-worked; else echo fixed; fi' sh \"\$run/deploy_agents.sh\" > '$WORK/st-own' 2>&1" \
+    "$REAL_RUNNER ${RUNNER_AS[*]:1} sh -c 'if ! cat \"\$1\" >/dev/null; then echo cannot-read; elif chmod o+w \"\$1\" 2>/dev/null; then echo chmod-worked; elif ( true >> \"\$1\" ) 2>/dev/null; then echo append-worked; else echo fixed; fi' sh \"\$run/deploy_agents.sh\" > '$WORK/st-own' 2>&1" \
     "ls -ld \"\$stage\" > '$WORK/st-stage'; ls -ld \"\$src\" > '$WORK/st-src'; ls -ld \"\$stage/log\" > '$WORK/st-log' 2>/dev/null" \
     "if setpriv --reuid 54321 --regid $NGROUP --clear-groups cat \"\$src/agents/code-reviewer.md\" >/dev/null 2>&1; then echo read > '$WORK/st-peer'; else echo refused > '$WORK/st-peer'; fi" \
     "exec $REAL_RUNNER \"\$@\""
@@ -871,6 +871,7 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   if command -v setsid >/dev/null 2>&1 || ! { : </dev/tty; } 2>/dev/null; then
     PATH="$O/noperl:$O/c1bin:$PATH" deploy "$H"
     check 'without perl, nothing outside ASCII gets through' test "$(c1_line)" = 'C1TEST:??A?B?????C'
+    [[ "$(c1_line)" == 'C1TEST:??A?B?????C' ]] || { printf '        (exit %s, the line as bytes: %s)\n' "$CODE" "$(c1_line | od -An -c | tr -s ' \n' ' ')"; LC_ALL=C tail -n 8 <<<"$OUT" | LC_ALL=C tr -c '\11\12\40-\176' '?' | sed 's/^/        | /'; }
   else
     printf '  skip  %s, without perl: needs setsid, or no terminal\n' "$CASE"
   fi
@@ -1147,6 +1148,20 @@ write "$WORK/big-manifest/.claude-plugin/plugin.json" '{ "name": "noe",' '  "x":
 write "$WORK/big-manifest/CLAUDE.md" 'ask the solution-architect'
 DEPLOY_CWD="$WORK/big-manifest" dev_deploy "$(newhome big-manifest-home)"
 check 'is not read' says "$WORK/big-manifest/CLAUDE.md names 1 $RETIRED"
+
+CASE='a cache that was cloned from another address'
+H="$(newhome other-source)"
+OUT="$($BOUND bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$WORK/cache-two" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+check 'the first deploy exits 0' code_is 0
+write "$DEV/skills/zz-other-source/SKILL.md" '---' 'name: zz-other-source' 'description: marks the second source' '---'
+git -C "$DEV" add skills/zz-other-source
+git -C "$DEV" -c user.name=test -c user.email=test@example.invalid commit -qm 'a source with one more skill'
+OUT="$($BOUND bash "$SCRIPT" --repo-url "$DEV" --repo-dir "$WORK/cache-two" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+check 'the second deploy exits 0' code_is 0
+check 'says the cache is replaced' says 'was cloned from another address'
+check 'the cache now comes from the address that was given' test "$(git -C "$WORK/cache-two" config --get remote.origin.url)" = "$DEV"
+check 'what is installed comes from there' has "$H/skills/zz-other-source/SKILL.md"
+git -C "$DEV" reset -q --hard HEAD~1
 
 CASE='a clone that fails, with a password in the address'
 OUT="$($BOUND bash "$SCRIPT" --repo-url 'https://user:secretpw@127.0.0.1:1/x?token=qsecret' --repo-dir "$WORK/cache-noclone" \
