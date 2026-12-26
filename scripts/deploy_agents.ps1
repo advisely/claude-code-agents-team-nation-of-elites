@@ -16,6 +16,11 @@
     write to the cache, the run clones into a new private folder and removes it
     at the end.
 
+    An elevated run never reuses the default cache (your unelevated programs can
+    write to it, and git obeys the config and hooks in it): it clones into a
+    private folder that only SYSTEM and administrators can write to. A -RepoDir
+    that can be written without elevation is refused in an elevated run.
+
 .PARAMETER ClaudeDirOverride
     Explicit Claude install to deploy to. Always wins. Use this on machines with
     more than one account, or when running elevated as a different user.
@@ -58,7 +63,7 @@
     Another plugin's agent that shares a name is only a note, not an overlap.
 
 .NOTES
-    Exit codes: 0 done; 1 a backup could not be written for an install (the
+    Exit codes: 0 done; 2 an install failed validation; 1 a backup could not be written for an install (the
     others are still deployed) or the run stopped on an error; 3 -Strict found
     overlaps; 4 an elevated run skipped an install it was asked to deploy to.
     An elevated run skips an install outside your own profile, or one reached
@@ -292,6 +297,22 @@ function Get-GitRepoState($Path) {
     return "invalid"
 }
 
+# The repository address as it may be printed: without a user or password, a
+# query or a fragment. A folder on this machine is printed as it is.
+function Get-PublicUrl($Url) {
+    if ($Url -match '^([A-Za-z]:[\\/]|\\\\|\.)') { return $Url }
+    $scheme = ""
+    $rest = $Url
+    $at = $Url.IndexOf("://")
+    if ($at -ge 0) { $scheme = $Url.Substring(0, $at + 3); $rest = $Url.Substring($at + 3) }
+    $cut = $rest.IndexOfAny([char[]]'/?#')
+    if ($cut -lt 0) { $cut = $rest.Length }
+    $server = $rest.Substring(0, $cut)
+    $tail = $rest.Substring($cut)
+    if ($tail.Contains('@')) { return "<address hidden>" }
+    return $scheme + ($server -replace '^.*@', '') + ($tail -replace '[?#].*$', '')
+}
+
 # Guard against a mis-set -RepoDir wiping something important.
 function Assert-SafeCachePath($Path) {
     # Both sides of each comparison in the long form.
@@ -320,8 +341,50 @@ function Assert-SafeCachePath($Path) {
 }
 
 # A junction or a directory or file symbolic link.
+# A reparse point with no LinkType may be one whose details may not be read:
+# then its tag decides. Cloud placeholders have tags of their own.
 function Test-LinkItem($Item) {
-    return [bool]($Item -and ($Item.LinkType -eq 'Junction' -or $Item.LinkType -eq 'SymbolicLink'))
+    if (-not $Item) { return $false }
+    if ($Item.LinkType -eq 'Junction' -or $Item.LinkType -eq 'SymbolicLink') { return $true }
+    if (-not ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $false }
+    $tag = Get-ReparseTag $Item.FullName
+    # Mount point (junction), symbolic link, or a tag that could not be read.
+    return ($tag -eq 2684354563 -or $tag -eq 2684354572 -or $tag -eq 0)
+}
+
+# The reparse tag, read from the parent's listing; 0 when it cannot be.
+function Get-ReparseTag($Path) {
+    if (-not ('Noe.Reparse' -as [type])) {
+        Add-Type -Namespace Noe -Name Reparse -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct FindData {
+    public uint Attributes; public long Created; public long Accessed; public long Written;
+    public uint SizeHigh; public uint SizeLow; public uint Tag; public uint Reserved;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
+}
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindFirstFileW")]
+static extern IntPtr FindFirst(string name, out FindData data);
+[DllImport("kernel32.dll")]
+static extern bool FindClose(IntPtr handle);
+public static uint TagOf(string path) {
+    FindData data;
+    IntPtr handle = FindFirst(path, out data);
+    if (handle == new IntPtr(-1)) return 0;
+    FindClose(handle);
+    return data.Tag;
+}
+'@
+    }
+    return [Noe.Reparse]::TagOf($Path)
+}
+
+# The item at a path: $null when there is none. Anything else that stops it
+# from being read is thrown, so that no caller takes it for "not a link".
+function Get-ItemIfAny($Path) {
+    try { return (Get-Item -LiteralPath $Path -Force -ErrorAction Stop) }
+    catch [System.Management.Automation.ItemNotFoundException] { return $null }
+    catch [System.Management.Automation.DriveNotFoundException] { return $null }
 }
 
 # Every entry under a directory, parents before what they hold. A junction or
@@ -498,6 +561,8 @@ $script:BackupFailures  = 0     # installs given up because a backup failed
 $script:Elevated = ($env:NOE_ASSUME_ELEVATED -eq '1') -or ([System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
 $script:RunFailure = 0   # exit code for the end of a run in which an install was not deployed
 $script:PrivateCache = ""
+# Elevated in fact, not only assumed so by the tests.
+$script:ReallyElevated = ([System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
 $script:AgentNotes = @()  # another plugin's agents with our names, for the plugin being scanned
 
 function Add-RunFailure($Code) { if ($script:RunFailure -eq 0) { $script:RunFailure = $Code } }
@@ -533,6 +598,9 @@ function Test-UnderFolder($Path, $Folder) {
 # This account's profile, taken from its token: USERPROFILE is only a variable,
 # and 'runas /env' carries another account's over.
 $script:OwnProfile = [Environment]::GetFolderPath('UserProfile')
+# USERPROFILE as this run was given it, before an elevated run replaces it.
+$script:GivenProfile = [string]$env:USERPROFILE
+$script:SavedVariables = @{}
 
 function Test-InOwnProfile($Path) { return (Test-UnderFolder $Path $script:OwnProfile) }
 
@@ -540,7 +608,7 @@ function Test-InOwnProfile($Path) { return (Test-UnderFolder $Path $script:OwnPr
 function Get-LinkOnTheWay($Path) {
     $walk = $Path
     while ($walk) {
-        $item = Get-Item -LiteralPath $walk -Force -ErrorAction SilentlyContinue
+        try { $item = Get-ItemIfAny $walk } catch { return $walk }
         if ($item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $walk }
         $walk = Split-Path $walk -Parent
     }
@@ -577,7 +645,7 @@ function Get-SharedNames($Hits, $Kind) {
 # A plugin of this toolkit, by the plugin's own name.
 function Test-ToolkitPlugin($Plugin, $Own) {
     if ($Own -and $Plugin -ceq $Own) { return $true }
-    return ("-" + ($Plugin -replace '_', '-') + "-") -cmatch '-(noe|nation-of-elites)-'
+    return ($Plugin -ceq 'noe' -or $Plugin -ceq 'nation-of-elites')
 }
 
 # Another plugin's agent is always addressed with the plugin's prefix, so a
@@ -647,8 +715,8 @@ function Get-PluginEnabledState($Settings, $Id) {
 
 # A junction or symbolic link. Copying onto one writes into whatever it points to.
 function Test-IsLink($Path) {
-    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-    return [bool]($item -and ($item.LinkType -eq 'Junction' -or $item.LinkType -eq 'SymbolicLink'))
+    # What may not be read is treated as a link.
+    try { return (Test-LinkItem (Get-ItemIfAny $Path)) } catch { return $true }
 }
 
 # Removes the link itself. What it points to is not touched.
@@ -682,7 +750,7 @@ if ($env:NOE_ASSUME_PROFILE -and (Test-InOwnProfile $env:NOE_ASSUME_PROFILE)) {
 # reason to skip a target, or "" to go ahead.
 function Get-SkipReason($Target) {
     if (-not $script:Elevated) { return "" }
-    $profileVariable = [string]$env:USERPROFILE
+    $profileVariable = $script:GivenProfile
     if ($profileVariable -and -not ((Test-InOwnProfile $profileVariable) -and (Test-UnderFolder $script:OwnProfile $profileVariable))) {
         return "this run is elevated and USERPROFILE ($profileVariable) is not this account's own profile ($($script:OwnProfile))"
     }
@@ -878,13 +946,32 @@ function Test-ToolkitCheckout($Dir) {
     $own = Get-PluginJsonName $RepoDir
     $walk = $Dir
     while ($own -and $walk) {
-        if ((Get-PluginJsonName $walk) -ceq $own) { return $true }
+        $read = $true
+        if ($script:Elevated) {
+            # Elevated: nothing through a link, and nothing large.
+            $file = Join-Path (Join-Path $walk ".claude-plugin") "plugin.json"
+            if (Test-Path -LiteralPath $file -PathType Leaf) {
+                $read = -not (Get-LinkOnTheWay $file) -and (Get-Item -LiteralPath $file -Force).Length -le 65536
+            }
+        }
+        if ($read -and (Get-PluginJsonName $walk) -ceq $own) { return $true }
+        # Elevated: and nothing above the own profile.
+        if ($script:Elevated -and (Get-FullTarget $walk) -eq (Get-FullTarget $script:OwnProfile)) { break }
         $walk = Split-Path $walk -Parent
     }
     return $false
 }
 
-function Test-ClaudeMd($File) {
+# The names of the agent files under a folder. Nothing is opened.
+function Get-AgentFileNames($Dir) {
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return @() }
+    if ($script:Elevated -and (Get-LinkOnTheWay $Dir)) { return @() }
+    return @(Get-TreeItems $Dir | Where-Object { -not $_.PSIsContainer -and $_.Name -like '*.md' } | ForEach-Object { $_.BaseName })
+}
+
+# -Have names the agents that do exist: a retired name among them is the
+# user's own agent, and is left out.
+function Test-ClaudeMd($File, [string[]]$Have = @()) {
     $list = Join-Path (Join-Path $RepoDir "scripts") "retired-agents.txt"
     if (-not (Test-Path -LiteralPath $list -PathType Leaf) -or -not (Test-Path -LiteralPath $File -PathType Leaf)) { return }
     # An elevated run reads nothing through a link.
@@ -909,8 +996,10 @@ function Test-ClaudeMd($File) {
         $want[$plain] = $plain
     }
     $seen = @{}
+    foreach ($name in $Have) { if ($name) { $seen[$name.ToLowerInvariant().Replace('_', '-')] = $true } }
     $names = @()
-    foreach ($word in [regex]::Split($text, '[^A-Za-z0-9_-]+')) {
+    # @agent-<name> is the same name.
+    foreach ($word in [regex]::Split($text.Replace('@agent-', ' '), '[^A-Za-z0-9_-]+')) {
         if ($want.ContainsKey($word) -and -not $seen.ContainsKey($want[$word])) {
             $seen[$want[$word]] = $true
             $names += $word
@@ -933,24 +1022,29 @@ function Test-OwnInstall($Path) {
 }
 
 function Test-RetiredNames {
-    Test-ClaudeMd (Join-Path $ClaudeDir "CLAUDE.md")
     # The CLAUDE.md of where the deploy was started from, for the invoking
     # user's own install only.
-    if (-not $StartDir -or -not (Test-OwnInstall $ClaudeDir)) { return }
-    if ($script:Elevated -and -not (Test-InOwnProfile $StartDir)) { return }
-    if ((Get-FullTarget $StartDir) -eq (Get-FullTarget $ClaudeDir)) { return }
-    if (Test-ToolkitCheckout $StartDir) { return }
-    Test-ClaudeMd (Join-Path $StartDir "CLAUDE.md")
+    $project = ""
+    if ($StartDir -and (Test-OwnInstall $ClaudeDir) -and
+        (-not $script:Elevated -or (Test-InOwnProfile $StartDir)) -and
+        (Get-FullTarget $StartDir) -ne (Get-FullTarget $ClaudeDir) -and
+        -not (Test-ToolkitCheckout $StartDir)) { $project = $StartDir }
+    $have = @(Get-AgentFileNames $AgentsDst)
+    if ($project) { $have += @(Get-AgentFileNames (Join-Path (Join-Path $project ".claude") "agents")) }
+    Test-ClaudeMd (Join-Path $ClaudeDir "CLAUDE.md") $have
+    if ($project) { Test-ClaudeMd (Join-Path $project "CLAUDE.md") $have }
 }
 
 # --- The repo cache ---
 # "" when only this account, SYSTEM and administrators can change an existing
 # cache folder; otherwise why it is not trusted. git obeys the config and the
-# hooks it finds there.
-function Get-CacheDoubt($Path) {
+# hooks it finds there. With -AdminOnly this account is not trusted either: its
+# unelevated programs must not be able to change what an elevated run obeys.
+function Get-CacheDoubt($Path, [switch]$AdminOnly) {
     if (Test-IsLink $Path) { return "it is a link" }
     if ($script:Elevated -and (Get-LinkOnTheWay $Path)) { return "it is reached through a link" }
-    $trusted = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
+    $trusted = @('S-1-5-18', 'S-1-5-32-544')
+    if (-not $AdminOnly) { $trusted += [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
     try {
         $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
         $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
@@ -969,13 +1063,22 @@ function Get-CacheDoubt($Path) {
 
 # A new folder under TEMP that nobody can have made first (its name is not
 # guessable), with permissions for this account, SYSTEM and administrators only
-# from the moment it exists.
+# from the moment it exists. In an elevated run it is for SYSTEM and
+# administrators alone.
 function New-PrivateCache {
     $path = Join-Path $env:TEMP ("noe-cache-" + [guid]::NewGuid().ToString("N"))
     $security = New-Object System.Security.AccessControl.DirectorySecurity
     $security.SetAccessRuleProtection($true, $false)
     $inherit = [System.Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit"
-    foreach ($sid in @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')) {
+    $sids = @('S-1-5-18', 'S-1-5-32-544')
+    if ($script:ReallyElevated) {
+        # An owner can rewrite the permissions, so this account must not be it.
+        $security.SetOwner((New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')))
+    } else {
+        # Also when the tests only assume elevation: the run has to read it.
+        $sids += [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    }
+    foreach ($sid in $sids) {
         $security.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
             (New-Object System.Security.Principal.SecurityIdentifier($sid)), 'FullControl', $inherit, 'None', 'Allow')))
     }
@@ -998,10 +1101,50 @@ function Select-CacheDir($Default) {
         $why = Get-CacheDoubt $Default
         if ($why) { $doubt = "The repo cache $Default is not this account's alone ($why)" }
     }
-    if (-not $doubt) { return $Default }
-    Write-Warn "$doubt; using a private temporary clone for this run."
+    if ($doubt) {
+        Write-Warn "$doubt; using a private temporary clone for this run."
+    } elseif ($script:Elevated) {
+        Write-Info "This run is elevated: the default cache is never reused; using a private temporary clone for this run."
+    } else {
+        return $Default
+    }
     $script:PrivateCache = New-PrivateCache
     return (Join-Path $script:PrivateCache "repo")
+}
+
+# --- The environment of an elevated run ---
+# Changes a variable of this process, to be put back when the run ends.
+function Set-RunVariable($Name, $Value) {
+    if (-not $script:SavedVariables.ContainsKey($Name)) { $script:SavedVariables[$Name] = [Environment]::GetEnvironmentVariable($Name) }
+    [Environment]::SetEnvironmentVariable($Name, $Value)
+}
+
+function Test-OwnProfileItself($Path) {
+    try { return ((Test-InOwnProfile $Path) -and (Test-UnderFolder $script:OwnProfile $Path)) } catch { return $false }
+}
+
+# git reads its settings, and the hooks they name, from where HOME or
+# USERPROFILE point and from its GIT_ variables. Under 'runas /env' those are
+# another account's, so an elevated run takes none of them.
+function Protect-ElevatedEnvironment {
+    if (-not $script:OwnProfile) {
+        Write-Error "This run is elevated and its account has no profile folder: nothing is run from another's."
+        exit 1
+    }
+    foreach ($name in @([Environment]::GetEnvironmentVariables().Keys)) {
+        if ($name -like 'GIT_*' -or $name -eq 'XDG_CONFIG_HOME') { Set-RunVariable $name $null }
+    }
+    $foreign = @()
+    if ($env:USERPROFILE -and -not (Test-OwnProfileItself $env:USERPROFILE)) { $foreign += "USERPROFILE" }
+    if ($env:HOME -and -not (Test-OwnProfileItself $env:HOME)) { $foreign += "HOME" }
+    if ($env:HOMEPATH -and -not (Test-OwnProfileItself "$env:HOMEDRIVE$env:HOMEPATH")) { $foreign += "HOMEPATH" }
+    if ($foreign.Count -eq 0) { return }
+    Write-Warn "This run is elevated and $($foreign -join ', ') is not this account's profile: using $($script:OwnProfile) for this run."
+    Set-RunVariable "USERPROFILE" $script:OwnProfile
+    Set-RunVariable "HOME" $script:OwnProfile
+    $drive = [System.IO.Path]::GetPathRoot($script:OwnProfile).TrimEnd('\')
+    Set-RunVariable "HOMEDRIVE" $drive
+    Set-RunVariable "HOMEPATH" $script:OwnProfile.Substring($drive.Length)
 }
 
 # --- Pre-flight ---
@@ -1023,6 +1166,9 @@ Write-Banner "Syncing Repository"
 # From here on, a private cache is removed however the run ends.
 try {
 
+# Before the first call to git.
+if ($script:Elevated) { Protect-ElevatedEnvironment }
+
 if ($RepoDirIsOurs) {
     $RepoDir = Select-CacheDir $RepoDir
     $AgentsSrc = Join-Path $RepoDir "agents"
@@ -1031,6 +1177,18 @@ if ($RepoDirIsOurs) {
 
 $RepoDir = Assert-SafeCachePath $RepoDir
 $needClone = $true
+
+# A directory the caller named is never swapped for another: an elevated run
+# that cannot trust it stops. One still to be made takes after its parent.
+if (-not $RepoDirIsOurs -and $script:Elevated) {
+    $existing = $RepoDir
+    while ($existing -and -not (Test-Path -LiteralPath $existing)) { $existing = Split-Path $existing -Parent }
+    $why = if ($existing) { Get-CacheDoubt $existing -AdminOnly } else { "it could not be read" }
+    if ($why) {
+        Write-Error "Refusing to use -RepoDir ${RepoDir}: this run is elevated, and $existing can be changed without elevation ($why). git obeys the config and hooks it finds there. Omit -RepoDir, or name a folder that only administrators can write to."
+        exit 1
+    }
+}
 
 $repoState = Get-GitRepoState $RepoDir
 
@@ -1086,16 +1244,19 @@ if ($needClone) {
             Write-Error "Refusing to delete caller-supplied -RepoDir $RepoDir"
             exit 1
         }
-        Remove-Item $RepoDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Tree $RepoDir
     }
     $parent = Split-Path $RepoDir -Parent
     if ($parent -and -not (Test-Path $parent)) {
         New-Item -ItemType Directory -Force -Path $parent | Out-Null
     }
     Write-Info "Cloning into $RepoDir"
-    $clone = Invoke-Native git @("clone", $RepoUrl, $RepoDir)
+    # git's own messages may repeat parts of an address that holds more than
+    # is shown here: not shown then.
+    $shown = Get-PublicUrl $RepoUrl
+    $clone = Invoke-Native git @("clone", $RepoUrl, $RepoDir) -Quiet:($shown -cne $RepoUrl)
     if ($clone.ExitCode -ne 0 -or -not (Test-GitRepo $RepoDir)) {
-        Write-Error "git clone failed. Check network access and that $RepoUrl is reachable."
+        Write-Error "git clone failed. Check network access and that $shown is reachable."
         exit 1
     }
 }
@@ -1135,8 +1296,14 @@ if ($ForceWipe) {
     # whole tree when no manifest exists would delete user-authored agents, so we
     # deliberately do not.
     $managedAgents = Read-Manifest $ManifestAgents
-    if ($managedAgents -and (Test-Path $AgentsDst)) {
-        Backup-Path $AgentsDst "agents"
+    $managedSkills = Read-Manifest $ManifestSkills
+    $wipeAgents = $managedAgents -and (Test-Path $AgentsDst)
+    $wipeSkills = $managedSkills -and (Test-Path $SkillsDst)
+    # Both backups before anything is deleted: a failed one gives up this
+    # install, which must then still be whole.
+    if ($wipeAgents) { Backup-Path $AgentsDst "agents" }
+    if ($wipeSkills) { Backup-Path $SkillsDst "skills" }
+    if ($wipeAgents) {
         foreach ($rel in $managedAgents) {
             if (-not (Test-ManagedPath $rel)) { continue }
             $target = Join-Path $AgentsDst $rel
@@ -1146,9 +1313,7 @@ if ($ForceWipe) {
     }
 
     # Skills: remove only the skill directories this deploy owns.
-    $managedSkills = Read-Manifest $ManifestSkills
-    if ($managedSkills -and (Test-Path $SkillsDst)) {
-        Backup-Path $SkillsDst "skills"
+    if ($wipeSkills) {
         foreach ($name in $managedSkills) {
             if (-not (Test-ManagedPath $name -NameOnly)) { continue }
             $target = Join-Path $SkillsDst $name
@@ -1320,6 +1485,11 @@ if (-not $WithOfficialSkills) {
 } else {
     Write-Info "Installing Anthropic official skills (-WithOfficialSkills)..."
     $officialUrl = if ($env:NOE_OFFICIAL_SKILLS_URL) { $env:NOE_OFFICIAL_SKILLS_URL } else { "https://github.com/anthropics/skills.git" }
+    # git obeys what it finds in the clone too. Where TEMP is not this
+    # account's alone, or the run is elevated, it goes into a private folder.
+    if (-not $script:PrivateCache -and ($script:Elevated -or -not (Test-InOwnProfile $env:TEMP))) {
+        $script:PrivateCache = New-PrivateCache
+    }
     $scratch = if ($script:PrivateCache) { $script:PrivateCache } else { $env:TEMP }
     $tempSkills = Join-Path $scratch ("anthropic-skills-" + [System.IO.Path]::GetRandomFileName())
     $added = 0
@@ -1457,7 +1627,8 @@ if ($missingPipeline.Count -eq 0) {
 }
 
 if ($failed) {
-    Write-Error "Validation failed - check warnings above"
+    # Not Write-Error: it ends the script at once, with exit code 1.
+    Write-Host "  Validation failed - check warnings above" -ForegroundColor Red
     exit 2
 }
 
@@ -1684,4 +1855,5 @@ if ($Strict -and $script:OverlapTotal -gt 0) {
 }
 } finally {
     if ($script:PrivateCache) { Remove-Tree $script:PrivateCache }
+    foreach ($name in @($script:SavedVariables.Keys)) { [Environment]::SetEnvironmentVariable($name, $script:SavedVariables[$name]) }
 }

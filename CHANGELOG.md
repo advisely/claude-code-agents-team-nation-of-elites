@@ -77,8 +77,9 @@ that file again.
   treated as unsafe (KI-008). Descriptors above 2 are closed before the
   switch (KI-009). The staged source is readable by the account only, with
   modes set while root owns it and ownership changed last (KI-010). Root
-  does not probe through another account's links (KI-011). C1 control
-  characters are stripped without breaking UTF-8 (KI-012).
+  does not probe through another account's links (KI-011). C1 and bidi
+  control characters are stripped without breaking UTF-8; without perl, no
+  byte outside ASCII gets through (KI-012).
 - From this release's own reviews: the shared-group check no longer relies
   on `find -gid` (it failed open on BusyBox); a stage that cannot be removed
   is a warning and does not end the run; root does not read a plugin
@@ -108,6 +109,16 @@ that file again.
 - A repo cache that another account can write to, or one in a `TEMP` outside
   your profile, is not used: the clone goes to a private folder that is
   removed when the run ends (KI-004).
+- An elevated run never reuses the default cache: it clones into a private
+  folder for SYSTEM and administrators only, and refuses a `-RepoDir` that
+  can be written without elevation. Before git runs it drops `GIT_*` and
+  `XDG_CONFIG_HOME` and points `USERPROFILE` and `HOME` at the profile of
+  the account's token, so another account's git settings are not obeyed.
+  Official skills are cloned into a private folder too.
+- A failed validation exits 2, as documented (it exited 1). A failed
+  `-ForceWipe` backup no longer leaves an install without its agents: both
+  backups are written before anything is deleted. A failed clone does not
+  print a password from the address.
 - A link on the way to a target is refused when the run is elevated too,
   for folders and for the two manifest files. This includes folders that a
   cloud-sync client replaces by placeholders.
@@ -118,7 +129,9 @@ that file again.
   relative paths wrong, which had made identical files look different
   (found by the Windows runner).
 - An agent of another plugin that shares a name is a note (KI-017), and a
-  `CLAUDE.md` that names retired agents is reported (KI-018), as in Bash.
+  `CLAUDE.md` that names retired agents is reported (KI-018), as in Bash:
+  only a plugin named exactly `noe` or `nation-of-elites` counts as this
+  toolkit, and names you define as agents yourself are not reported.
 
 ### Added
 - **A deploy warns when a `CLAUDE.md` still names retired v4 agents (KI-018)**:

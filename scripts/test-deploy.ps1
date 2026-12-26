@@ -95,16 +95,43 @@ function New-Junction($Path, $To) {
 function Remove-Junctions($Root) {
     foreach ($item in @(Get-ChildItem -LiteralPath $Root -Force -ErrorAction SilentlyContinue)) {
         if (-not $item.PSIsContainer) { continue }
-        if ($item.LinkType) { try { $item.Delete() } catch { } } else { Remove-Junctions $item.FullName }
+        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { try { $item.Delete() } catch { } } else { Remove-Junctions $item.FullName }
     }
+}
+
+# An elevated deploy accepts only a -RepoDir that administrators alone can
+# write to. A really elevated session makes one; a session that only assumes
+# elevation cannot, so it leaves -RepoDir out and gives the run a TEMP of its
+# own for the default cache.
+function New-TrustedFolder($Path) {
+    New-Item -ItemType Directory -Force -Path $Path | Out-Null
+    if (-not $reallyElevated) { return }
+    & icacls.exe $Path /inheritance:r /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /q 2>&1 | Out-Null
+    & icacls.exe $Path /setowner "*S-1-5-32-544" /q 2>&1 | Out-Null
+}
+function New-TrustedClone($Path) {
+    if (-not $reallyElevated) { return }
+    New-TrustedFolder $Path
+    & git clone -q $Source $Path 2>&1 | Out-Null
+}
+# Whatever the console wrapped: the text with no white space at all.
+function Says-Unwrapped($Text) { return ($script:out -replace '\s', '').Contains(($Text -replace '\s', '')) }
+function Test-NoRepoDir {
+    return ($env:NOE_ASSUME_ELEVATED -eq '1' -and -not $reallyElevated -and $script:cacheDir -eq (Join-Path $work "cache"))
+}
+function Get-RunEnv {
+    if (-not (Test-NoRepoDir)) { return @{} }
+    $temp = Join-Path $work "assumed-temp"
+    New-Item -ItemType Directory -Force -Path $temp | Out-Null
+    return @{ TEMP = $temp; TMP = $temp }
 }
 
 # Deploy into one home. Extra arguments go to the deploy script.
 function Deploy($Target, [string[]]$Extra = @()) {
     $argList = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $DeployScript,
-        "-RepoUrl", $Source, "-RepoDir", $script:cacheDir, "-ClaudeDirOverride", $Target) + $Extra
-    $raw = (& $shell @argList 2>&1 | Out-String)
-    $script:code = $LASTEXITCODE
+        "-RepoUrl", $Source, "-ClaudeDirOverride", $Target) + $Extra
+    if (-not (Test-NoRepoDir)) { $argList += @("-RepoDir", $script:cacheDir) }
+    $raw = With-Env (Get-RunEnv) { & $shell @argList 2>&1 | Out-String; $script:code = $LASTEXITCODE }
     # One line, single spaces: a console may wrap a long message.
     $script:out = ($raw -replace '\s+', ' ')
 }
@@ -112,9 +139,9 @@ function Deploy($Target, [string[]]$Extra = @()) {
 function Deploy-Many([string[]]$Targets, [string[]]$Extra = @()) {
     $quote = { param($t) "'" + ($t -replace "'", "''") + "'" }
     $list = ($Targets | ForEach-Object { & $quote $_ }) -join ','
-    $command = "& $(& $quote $DeployScript) -RepoUrl $(& $quote $Source) -RepoDir $(& $quote (Join-Path $work 'cache')) -ClaudeDirOverride $list $($Extra -join ' '); exit `$LASTEXITCODE"
-    $raw = (& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $command 2>&1 | Out-String)
-    $script:code = $LASTEXITCODE
+    $repo = if (Test-NoRepoDir) { "" } else { "-RepoDir $(& $quote $script:cacheDir)" }
+    $command = "& $(& $quote $DeployScript) -RepoUrl $(& $quote $Source) $repo -ClaudeDirOverride $list $($Extra -join ' '); exit `$LASTEXITCODE"
+    $raw = With-Env (Get-RunEnv) { & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $command 2>&1 | Out-String; $script:code = $LASTEXITCODE }
     $script:out = ($raw -replace '\s+', ' ')
 }
 function Says($Text)   { return $script:out.Contains(($Text -replace '\s+', ' ')) }
@@ -157,6 +184,8 @@ function Set-Enabled($Target, $Id, $Value) {
 $clean = "No overlaps: nothing else on this install shares a name"
 
 try {
+    New-TrustedClone $script:cacheDir
+
     $script:case = "fresh install"
     $h = New-Home "fresh"; Deploy $h
     Check "exits 0" ($script:code -eq 0)
@@ -605,6 +634,27 @@ try {
             Check "the planted folder is left alone" (Holds (Join-Path $planted "agents\code-reviewer.md") "planted by another account")
             Check "says it used a private clone" (Says "using a private temporary clone")
             Check "the private clone is removed" (@(Get-ChildItem $shared -Filter "noe-cache-*" -Force).Count -eq 0)
+
+            # -RepoDir is given, so there is no private cache for the official
+            # skills to share. The stand-in claude runs near the end of the
+            # deploy and notes what private folders there are then.
+            $script:case = "official skills with a TEMP outside your profile"
+            $skillsUp = Join-Path $work "upstream-shared"
+            Write-File (Join-Path $skillsUp "skills\pdf\SKILL.md") @("---", "name: pdf", "---", "upstream pdf")
+            & git -C $skillsUp init -q 2>&1 | Out-Null
+            & git -C $skillsUp add -A 2>&1 | Out-Null
+            & git -C $skillsUp -c user.name=test -c user.email=test@example.invalid commit -qm upstream 2>&1 | Out-Null
+            $skillsTemp = Join-Path $pub "skills-temp"
+            New-Item -ItemType Directory -Force -Path $skillsTemp | Out-Null
+            $bin = Join-Path $work "bin-scratch"
+            $seen = Join-Path $work "seen-scratch.txt"
+            Write-File (Join-Path $bin "claude.cmd") @("@dir /b /ad `"%TEMP%\noe-cache-*`" > `"$seen`" 2>nul", "@echo 2.1.354 (Claude Code)")
+            $h = New-Home "official-shared-temp"
+            With-Env @{ TEMP = $skillsTemp; TMP = $skillsTemp; PATH = "$bin;$env:PATH"; NOE_OFFICIAL_SKILLS_URL = $skillsUp } { Deploy $h @("-WithOfficialSkills") }
+            Check "exits 0" ($script:code -eq 0)
+            Check "the official skill is installed" (Holds (Join-Path $h "skills\pdf\SKILL.md") "upstream pdf")
+            Check "it was cloned into a private folder" (Holds $seen "noe-cache-")
+            Check "which is removed" (@(Get-ChildItem $skillsTemp -Force | Where-Object { $_.Name -like "noe-cache-*" -or $_.Name -like "anthropic-skills-*" }).Count -eq 0)
         } finally {
             $env:NOE_ASSUME_ELEVATED = $null
             $link = Join-Path $pub "home\agents"
@@ -693,6 +743,7 @@ try {
     if ($short -eq $long) { Skip "this volume has no short names" }
     else {
         $script:cacheDir = Join-Path $short "cache"
+        New-TrustedClone $script:cacheDir
         try {
             $h = Join-Path $short "home"
             Write-File (Join-Path $h "agents\code-reviewer.md") @("---", "name: code-reviewer", "---", "my own reviewer")
@@ -739,9 +790,195 @@ try {
     $h = New-Home "clean-cache"
     Deploy-DefaultCache $h $temp
     Check "exits 0" ($script:code -eq 0)
-    Check "is made under its usual name" (Has (Join-Path $temp "nation-of-elites\.git"))
-    Deploy-DefaultCache $h $temp
-    Check "and used again" ((Says "Updating existing clone") -and -not (Says "private temporary clone"))
+    if ($reallyElevated) {
+        Check "an elevated run does not make the default cache" (-not (Has (Join-Path $temp "nation-of-elites")))
+    } else {
+        Check "is made under its usual name" (Has (Join-Path $temp "nation-of-elites\.git"))
+        Deploy-DefaultCache $h $temp
+        Check "and used again" ((Says "Updating existing clone") -and -not (Says "private temporary clone"))
+    }
+
+    # --- Elevated: the repo cache ---
+    foreach ($mode in $elevationModes) {
+        Set-Elevation $mode
+        $script:case = "an elevated run ($mode) and a default cache of your own"
+        $temp = Join-Path $work "elevated-temp-$mode"
+        $planted = Join-Path $temp "nation-of-elites"
+        & git clone -q $Source $planted 2>&1 | Out-Null
+        Add-Content -Path (Join-Path $planted "agents\code-reviewer.md") -Value "written without elevation"
+        $h = New-Home "elevated-cache-$mode"
+        Deploy-DefaultCache $h $temp
+        Check "exits 0" ($script:code -eq 0)
+        Check "what is in it is not deployed" (-not (Holds (Join-Path $h "agents\code-reviewer.md") "written without elevation"))
+        Check "says so" (Says "the default cache is never reused")
+        Check "leaves it as it was" (Holds (Join-Path $planted "agents\code-reviewer.md") "written without elevation")
+        Check "the private clone is removed" (@(Get-ChildItem $temp -Filter "noe-cache-*" -Force).Count -eq 0)
+
+        $script:case = "an elevated run ($mode) and a -RepoDir you can write without elevation"
+        $script:cacheDir = Join-Path $work "open-repo-$mode"
+        & git clone -q $Source $script:cacheDir 2>&1 | Out-Null
+        $h = New-Home "elevated-repodir-$mode"
+        try { Deploy $h } finally { $script:cacheDir = Join-Path $work "cache" }
+        Check "is refused, exit 1" (($script:code -eq 1) -and (Says-Unwrapped "Refusing to use -RepoDir"))
+        Check "nothing is deployed" (-not (Has (Join-Path $h "agents")))
+    }
+    $env:NOE_ASSUME_ELEVATED = $null
+
+    $script:case = "the private cache of a really elevated run"
+    if (-not $reallyElevated) { Skip "this session is not elevated" }
+    else {
+        $temp = Join-Path $work "acl-temp"
+        New-Item -ItemType Directory -Force -Path $temp | Out-Null
+        $bin = Join-Path $work "bin-acl"
+        $seen = Join-Path $work "seen-acl.txt"
+        $peek = Join-Path $bin "peek.ps1"
+        Write-File $peek @('(Get-Acl -LiteralPath (Get-ChildItem -LiteralPath $env:TEMP -Filter "noe-cache-*" -Force).FullName).Sddl | Set-Content -LiteralPath $env:NOE_TEST_SEEN')
+        Write-File (Join-Path $bin "claude.cmd") @("@`"$shell`" -NoProfile -ExecutionPolicy Bypass -File `"$peek`"", "@echo 2.1.354 (Claude Code)")
+        $h = New-Home "acl-home"
+        With-Env @{ PATH = "$bin;$env:PATH"; NOE_TEST_SEEN = $seen } { Deploy-DefaultCache $h $temp }
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        Check "exits 0" ($script:code -eq 0)
+        Check "is owned by administrators" (Holds $seen "O:BA")
+        Check "gives this account nothing of its own" ((Has $seen) -and -not (Holds $seen $me))
+    }
+
+    # --- Elevated: what another account's environment carries in ---
+    $hooks = Join-Path $work "planted-hooks"
+    $marker = Join-Path $work "hook-ran.txt"
+    New-Item -ItemType Directory -Force -Path $hooks | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $hooks "post-checkout"), "#!/bin/sh`necho ran > '$($marker -replace '\\', '/')'`n")
+    $other = Join-Path $work "other-account"
+    Write-File (Join-Path $other ".gitconfig") @("[core]", "`thooksPath = $($hooks -replace '\\', '/')")
+    $carried = @(
+        @("another account's USERPROFILE and HOME", @{ USERPROFILE = $other; HOME = $other }),
+        @("GIT_ variables", @{ GIT_CONFIG_COUNT = "1"; GIT_CONFIG_KEY_0 = "core.hooksPath"; GIT_CONFIG_VALUE_0 = $hooks }),
+        @("XDG_CONFIG_HOME", @{ XDG_CONFIG_HOME = (Join-Path $work "xdg") }))
+    Write-File (Join-Path $work "xdg\git\config") @("[core]", "`thooksPath = $($hooks -replace '\\', '/')")
+    foreach ($mode in $elevationModes) {
+        Set-Elevation $mode
+        $n = 0
+        foreach ($pair in $carried) {
+            $n++
+            $script:case = "an elevated run ($mode) and $($pair[0])"
+            $temp = Join-Path $work "env-temp-$mode-$n"
+            New-Item -ItemType Directory -Force -Path $temp | Out-Null
+            Remove-Item $marker -Force -ErrorAction SilentlyContinue
+            $h = New-Home "env-home-$mode-$n"
+            With-Env $pair[1] { Deploy-DefaultCache $h $temp }
+            Check "git runs no hook from it" (-not (Has $marker))
+        }
+    }
+    $env:NOE_ASSUME_ELEVATED = $null
+
+    # --- Elevated: how far up the toolkit's manifest is looked for ---
+    $manifest = @(Get-Content (Join-Path $PSScriptRoot "..\.claude-plugin\plugin.json") -ErrorAction SilentlyContinue)
+    if (-not $manifest) { $manifest = @(& git -C $Source show HEAD:.claude-plugin/plugin.json) }
+    foreach ($mode in $elevationModes) {
+        Set-Elevation $mode
+        $script:case = "an elevated run ($mode) and a manifest over 64 KB"
+        $big = Join-Path $work "big-manifest-$mode"
+        Write-File (Join-Path $big ".claude-plugin\plugin.json") ($manifest + @(" " * 70000))
+        Write-File (Join-Path $big "docs\CLAUDE.md") @("ask the solution-architect")
+        $h = New-Home "big-manifest-home-$mode"
+        Push-Location (Join-Path $big "docs")
+        try { Deploy $h } finally { Pop-Location }
+        Check "is not read: the CLAUDE.md is checked" (Says "names 1 retired v4 agent name(s): solution-architect.")
+
+        $script:case = "an elevated run ($mode) and a manifest above your own profile"
+        $above = Join-Path $work "above-$mode"
+        $me = Join-Path $above "profile"
+        Write-File (Join-Path $above ".claude-plugin\plugin.json") $manifest
+        Write-File (Join-Path $me "project\CLAUDE.md") @("ask the solution-architect")
+        New-Item -ItemType Directory -Force -Path (Join-Path $me ".claude") | Out-Null
+        Push-Location (Join-Path $me "project")
+        try { With-Env @{ USERPROFILE = $me; NOE_ASSUME_PROFILE = $me } { Deploy (Join-Path $me ".claude") } } finally { Pop-Location }
+        Check "is not read: the CLAUDE.md is checked" (Says "names 1 retired v4 agent name(s): solution-architect.")
+    }
+    $env:NOE_ASSUME_ELEVATED = $null
+
+    # --- Retired names the user has agents for ---
+    $script:case = "retired names that are agents of your own"
+    $h = New-Home "own-retired"
+    Write-File (Join-Path $h "agents\Backend_Developer.md") @("---", "name: backend-developer", "---")
+    $project = Join-Path $work "own-project"
+    Write-File (Join-Path $project ".claude\agents\solution-architect.md") @("---", "name: solution-architect", "---")
+    Write-File (Join-Path $project "CLAUDE.md") @("ask the solution-architect")
+    Write-File (Join-Path $h "CLAUDE.md") @("Use Backend_Developer and @agent-react-expert.")
+    Push-Location $project
+    try { Deploy $h } finally { Pop-Location }
+    Check "are left out, and @agent-name counts" (Says "$h\CLAUDE.md names 1 retired v4 agent name(s): react-expert.")
+    Check "in the project too" (-not (Says "$project\CLAUDE.md names"))
+
+    # --- A forced refresh whose second backup fails ---
+    $script:case = "a forced refresh that cannot back up the skills"
+    $h = New-Home "wipe-backup"; Deploy $h
+    $secret = Join-Path $h "skills\mine\secret.txt"
+    Write-File $secret @("unreadable")
+    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    & icacls.exe $secret /deny "*${me}:(RD)" /q 2>&1 | Out-Null
+    try {
+        Deploy $h @("-ForceWipe")
+        Check "exits 1" ($script:code -eq 1)
+        Check "the gate agents are still there" ((Has (Join-Path $h "agents\code-reviewer.md")) -and (Has (Join-Path $h "agents\cyber-sentinel.md")))
+    } finally { & icacls.exe $secret /remove:d "*$me" /q 2>&1 | Out-Null }
+
+    # --- A link whose details may not be read ---
+    $script:case = "a junction that may not be read"
+    $h = New-Home "closed-link"
+    $beyond = Join-Path $work "outside-closed"
+    Write-File (Join-Path $beyond "victim.md") @("not ours")
+    $link = Join-Path $h "agents\linked"
+    New-Junction $link $beyond
+    Write-File (Join-Path $h ".noe-manifest-agents") @("linked\victim.md")
+    & icacls.exe $link /L /deny "*${me}:(RD,REA,RA,RC)" /q 2>&1 | Out-Null
+    try {
+        Deploy $h
+        Check "what is behind it survives" (Has (Join-Path $beyond "victim.md"))
+        Check "it is treated as a link" (Says "Ignoring manifest entry")
+    } finally { & icacls.exe $link /L /remove:d "*$me" /q 2>&1 | Out-Null }
+
+    # --- A clone that fails does not print what the address holds ---
+    $parent = Join-Path $work "clone-fails"
+    New-TrustedFolder $parent
+    $whole = $Source
+    $n = 0
+    foreach ($pair in @(
+        @("https://someone:s3cretpw@127.0.0.1:1/repo.git", "s3cretpw", "https://127.0.0.1:1/repo.git"),
+        @("https://127.0.0.1:1/repo.git?token=t0ken123", "t0ken123", "https://127.0.0.1:1/repo.git"),
+        @("https://127.0.0.1:1/a@s3cretpw.git", "s3cretpw", "<address hidden>"))) {
+        $n++
+        $script:case = "a clone that fails, address $n"
+        $Source = $pair[0]
+        $script:cacheDir = Join-Path $parent "repo$n"
+        try { Deploy (Join-Path $work "clone-fails-home") } finally {
+            $Source = $whole
+            $script:cacheDir = Join-Path $work "cache"
+        }
+        Check "exits 1" ($script:code -eq 1)
+        Check "the secret is not printed" (-not (Says-Unwrapped $pair[1]))
+        Check "the address is named without it" (Says-Unwrapped "$($pair[2]) is reachable.")
+    }
+
+    # --- A failed validation ---
+    $script:case = "a source that lacks a gate agent"
+    $broken = Join-Path $work "no-gate"
+    & git clone -q $Source $broken 2>&1 | Out-Null
+    & git -C $broken rm -q "agents/cyber-sentinel.md" 2>&1 | Out-Null
+    & git -C $broken -c user.name=test -c user.email=test@example.invalid commit -qm "no gate" 2>&1 | Out-Null
+    $whole = $Source
+    $Source = $broken
+    $script:cacheDir = Join-Path $work "cache-no-gate"
+    try {
+        New-TrustedClone $script:cacheDir
+        $h = New-Home "no-gate-home"
+        Deploy $h
+    } finally {
+        $Source = $whole
+        $script:cacheDir = Join-Path $work "cache"
+    }
+    Check "exits 2" ($script:code -eq 2)
+    Check "names the missing gate" (Says "Missing gate agent")
+    Check "says validation failed" (Says "Validation failed - check warnings above")
 
     # --- Elevated: links inside the profile ---
     foreach ($mode in $elevationModes) {
@@ -804,15 +1041,22 @@ try {
     Check "says it is a note" (Says "so this is a note, not an overlap.")
     Check "is not counted" (Says $clean)
 
-    $script:case = "a plugin of this toolkit under another name"
-    $h = New-Home "agent-ours"
-    $dir = Join-Path $h "plugins\cache\mkt\noe-old\1.0.0"
-    Write-File (Join-Path $dir "agents\reviewer.md") @("---", "name: code-reviewer", "---")
-    $doc = @{ version = 2; plugins = @{ "noe-old@mkt" = @(@{ scope = "user"; installPath = $dir }) } }
-    Write-File (Join-Path $h "plugins\installed_plugins.json") @(($doc | ConvertTo-Json -Depth 6))
-    Set-Enabled $h "noe-old@mkt" $true
-    Deploy $h @("-Strict")
-    Check "its agent is counted, -Strict exits 3" (($script:code -eq 3) -and (Says "1 overlap(s) to review"))
+    foreach ($pair in @(@("nation-of-elites", 3), @("noe-old", 0))) {
+        $plugin = $pair[0]
+        $script:case = "a plugin named $plugin that shares an agent name"
+        $h = New-Home "agent-$plugin"
+        $dir = Join-Path $h "plugins\cache\mkt\$plugin\1.0.0"
+        Write-File (Join-Path $dir "agents\reviewer.md") @("---", "name: code-reviewer", "---")
+        $doc = @{ version = 2; plugins = @{ "$plugin@mkt" = @(@{ scope = "user"; installPath = $dir }) } }
+        Write-File (Join-Path $h "plugins\installed_plugins.json") @(($doc | ConvertTo-Json -Depth 6))
+        Set-Enabled $h "$plugin@mkt" $true
+        Deploy $h @("-Strict")
+        if ($pair[1] -eq 3) {
+            Check "its agent is counted, -Strict exits 3" (($script:code -eq 3) -and (Says "1 overlap(s) to review"))
+        } else {
+            Check "is another plugin: a note, -Strict exits 0" (($script:code -eq 0) -and (Says "so this is a note, not an overlap."))
+        }
+    }
 
     # --- Retired v4 agent names in a CLAUDE.md ---
     $retired = "retired v4 agent name(s)"
