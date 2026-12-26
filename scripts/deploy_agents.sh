@@ -300,6 +300,37 @@ clone_or_update_repo() {
   success "Pantry stocked"
 }
 
+# A manifest is a file in the home being deployed to, so its lines are not
+# trusted as paths: an entry may only name something inside the directory it
+# belongs to. Anything else is skipped and reported.
+safe_rel() {  # a relative path read from a manifest
+  case "$1" in
+    ''|/*|.|..|./*|../*|*/.|*/..|*/./*|*/../*) return 1;;
+  esac
+  return 0
+}
+
+# True when the parent of base/rel still resolves inside base once links are
+# followed, so a linked sub-directory cannot lead a delete somewhere else.
+inside_dir() {  # base directory, relative path
+  local base parent
+  base="$(cd -P -- "$1" 2>/dev/null && pwd)" || return 1
+  parent="$(cd -P -- "$(dirname -- "$1/$2")" 2>/dev/null && pwd)" || return 1
+  [[ "$parent" == "$base" || "$parent" == "$base"/* ]]
+}
+
+managed_agent_path() {  # relative path from the agents manifest
+  if safe_rel "$1" && inside_dir "$AGENTS_DST" "$1"; then return 0; fi
+  if [[ -n "$1" ]]; then warn "Ignoring manifest entry that is not a file inside $AGENTS_DST: $1"; fi
+  return 1
+}
+
+managed_skill_name() {  # name from the skills manifest
+  if [[ -n "$1" && "$1" != "." && "$1" != ".." && "$1" != */* ]]; then return 0; fi
+  if [[ -n "$1" ]]; then warn "Ignoring manifest entry that is not a skill name: $1"; fi
+  return 1
+}
+
 sanitize_target() {
   banner "🧽 Kitchen Cleanup — Sanitizing Workspace (data-safe)"
   mkdir -p "$CLAUDE_DIR"
@@ -317,12 +348,12 @@ sanitize_target() {
 
   # Agents: drop the managed files, keep everything else. Falling back to the
   # whole tree when no manifest exists would delete user-authored agents, so we
-  # deliberately do not — an unmanaged tree is left for the manifest seeding in
-  # deploy_agents to adopt.
+  # deliberately do not — an unmanaged tree is left as it is.
   if [[ -s "$MANIFEST_AGENTS" && -d "$AGENTS_DST" ]]; then
     backup_path "$AGENTS_DST" agents
     while IFS= read -r rel; do
-      [[ -n "$rel" ]] && rm -f "$AGENTS_DST/$rel"
+      managed_agent_path "$rel" || continue
+      rm -f "$AGENTS_DST/$rel"
     done < "$MANIFEST_AGENTS"
     find "$AGENTS_DST" -type d -empty -delete 2>/dev/null || true
   fi
@@ -331,8 +362,8 @@ sanitize_target() {
   if [[ -s "$MANIFEST_SKILLS" && -d "$SKILLS_DST" ]]; then
     backup_path "$SKILLS_DST" skills
     while IFS= read -r name; do
-      [[ -n "$name" && "$name" != "." && "$name" != ".." && "$name" != */* ]] \
-        && rm -rf "${SKILLS_DST:?}/$name"
+      managed_skill_name "$name" || continue
+      rm -rf "${SKILLS_DST:?}/$name"
     done < "$MANIFEST_SKILLS"
   fi
 
@@ -379,7 +410,7 @@ deploy_agents() {
     if [[ -n "$stale" ]]; then
       backup_path "$AGENTS_DST" agents
       while IFS= read -r rel; do
-        [[ -n "$rel" ]] || continue
+        managed_agent_path "$rel" || continue
         rm -f "$AGENTS_DST/$rel"
         info "🗑️  Removed stale managed agent: $rel"
       done <<< "$stale"
@@ -432,7 +463,7 @@ deploy_skills() {
       if [[ -n "$stale_skills" ]]; then
         backup_path "$SKILLS_DST" skills
         while IFS= read -r name; do
-          [[ -n "$name" && "$name" != */* ]] || continue
+          managed_skill_name "$name" || continue
           rm -rf "${SKILLS_DST:?}/$name"
           info "🗑️  Removed retired Nation of Elites skill: $name"
         done <<< "$stale_skills"
@@ -481,7 +512,14 @@ deploy_skills() {
   fi
 
   info "Installing Anthropic's official skills (--with-official-skills)..."
-  local temp_skills="${TMPDIR:-/tmp}/anthropic-skills-$$" added=0 kept=0 skill cand src
+  # A private directory with an unpredictable name: nobody else on the machine
+  # can prepare it or change the clone before it is copied.
+  local temp_root temp_skills added=0 kept=0 skill cand src
+  if ! temp_root="$(mktemp -d "${TMPDIR:-/tmp}/anthropic-skills.XXXXXX")"; then
+    warn "Could not create a temporary directory. No official skills were installed."
+    return 0
+  fi
+  temp_skills="$temp_root/repo"
   if git clone --depth 1 "${NOE_OFFICIAL_SKILLS_URL:-https://github.com/anthropics/skills.git}" "$temp_skills" >/dev/null 2>&1; then
     mkdir -p "$SKILLS_DST"
     for skill in pdf docx pptx xlsx mcp-builder webapp-testing skill-creator web-artifacts-builder canvas-design; do
@@ -499,14 +537,14 @@ deploy_skills() {
         added=$((added + 1))
       fi
     done
-    rm -rf "$temp_skills"
+    rm -rf "$temp_root"
     if [[ $((added + kept)) -eq 0 ]]; then
       warn "No official skills were installed: the upstream repo layout was not recognised"
     else
       success "Official Anthropic skills: $added installed, $kept already present and left as they were"
     fi
   else
-    rm -rf "$temp_skills"
+    rm -rf "$temp_root"
     warn "Could not clone Anthropic's skills (network issue?). No official skills were installed."
   fi
 }

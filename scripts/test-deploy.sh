@@ -87,6 +87,27 @@ check 'skills are back' has "$H/skills/release-cycle/SKILL.md"
 check 'your own agent is kept' has "$H/agents/mine.md"
 check 'your own skill is kept' has "$H/skills/my-skill/SKILL.md"
 
+CASE='a manifest that points outside the install'
+H="$(newhome bad-manifest)"
+write "$H/keep-me.md" 'not ours'
+write "$H/agents/old/Stale.md" '---' 'name: stale' '---'
+write "$WORK/elsewhere/victim.md" 'not ours either'
+mkdir -p "$H/agents"; ln -s "$WORK/elsewhere" "$H/agents/linked"
+write "$H/.noe-manifest-agents" '../keep-me.md' "$H/keep-me.md" 'linked/victim.md' 'old/Stale.md'
+write "$H/.noe-manifest-skills" '..' '../agents'
+deploy "$H"
+check 'exits 0' code_is 0
+check 'a path with .. is not followed' has "$H/keep-me.md"
+check 'a linked sub-directory is not followed' has "$WORK/elsewhere/victim.md"
+check 'the install itself survives' has "$H/agents/code-reviewer.md"
+check 'says which entries it ignored' says 'Ignoring manifest entry'
+check 'a real stale entry is still removed' lacks "$H/agents/old/Stale.md"
+write "$H/.noe-manifest-agents" '../keep-me.md' 'linked/victim.md'
+write "$H/.noe-manifest-skills" '..'
+deploy "$H" --force-wipe
+check 'a forced refresh exits 0' code_is 0
+check 'and follows neither' test -e "$H/keep-me.md" -a -e "$WORK/elsewhere/victim.md"
+
 CASE='v4 files with no manifest'
 H="$(newhome premanifest)"
 write "$H/agents/05_SecOps_and_Infrastructure_Division/Cyber_Sentinel.md" '---' 'name: cyber-sentinel' '---'

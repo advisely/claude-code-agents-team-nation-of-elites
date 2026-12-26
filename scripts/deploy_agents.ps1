@@ -330,6 +330,23 @@ function Read-Manifest($Path) {
         Where-Object { $_ })
 }
 
+# A manifest is a file in the home being deployed to, so its lines are not
+# trusted as paths: an entry may only name something inside the directory it
+# belongs to. Anything else is skipped and reported.
+function Test-ManagedPath($Rel, [switch]$NameOnly) {
+    $ok = [bool]$Rel
+    if ($ok) {
+        try { if ([System.IO.Path]::IsPathRooted($Rel)) { $ok = $false } } catch { $ok = $false }
+    }
+    if ($ok) {
+        $parts = @($Rel -split '[\\/]')
+        if ($NameOnly -and $parts.Count -ne 1) { $ok = $false }
+        foreach ($part in $parts) { if ($part -eq '' -or $part -eq '.' -or $part -eq '..') { $ok = $false } }
+    }
+    if (-not $ok -and $Rel) { Write-Warn "Ignoring manifest entry that does not name something this deploy installed: $Rel" }
+    return $ok
+}
+
 # --- Overlap check ---
 # A deploy that copies cleanly can still leave a mess: the same skill listed
 # twice, or two things answering to one name. This looks for every overlap that
@@ -668,6 +685,7 @@ if ($ForceWipe) {
     if ($managedAgents -and (Test-Path $AgentsDst)) {
         Backup-Path $AgentsDst "agents"
         foreach ($rel in $managedAgents) {
+            if (-not (Test-ManagedPath $rel)) { continue }
             $target = Join-Path $AgentsDst $rel
             if (Test-Path $target) { Remove-Item $target -Force -ErrorAction SilentlyContinue }
         }
@@ -682,7 +700,7 @@ if ($ForceWipe) {
     if ($managedSkills -and (Test-Path $SkillsDst)) {
         Backup-Path $SkillsDst "skills"
         foreach ($name in $managedSkills) {
-            if ($name -match '[\\/]') { continue }
+            if (-not (Test-ManagedPath $name -NameOnly)) { continue }
             $target = Join-Path $SkillsDst $name
             if (Test-Path $target) { Remove-Item $target -Recurse -Force -ErrorAction SilentlyContinue }
         }
@@ -737,6 +755,7 @@ if (Test-Path $AgentsDst) {
         if ($stale.Count -gt 0) {
             Backup-Path $AgentsDst "agents"
             foreach ($rel in $stale) {
+                if (-not (Test-ManagedPath $rel)) { continue }
                 $target = Join-Path $AgentsDst $rel
                 if (Test-Path $target) {
                     Remove-Item $target -Force -ErrorAction SilentlyContinue
@@ -797,7 +816,7 @@ if (Test-Path $SkillsSrc) {
         if ($staleSkills.Count -gt 0) {
             Backup-Path $SkillsDst "skills"
             foreach ($name in $staleSkills) {
-                if ($name -match '[\\/]') { continue }
+                if (-not (Test-ManagedPath $name -NameOnly)) { continue }
                 $target = Join-Path $SkillsDst $name
                 if (Test-Path $target) {
                     Remove-Item $target -Recurse -Force -ErrorAction SilentlyContinue
@@ -851,7 +870,7 @@ if (-not $WithOfficialSkills) {
 } else {
     Write-Info "Installing Anthropic official skills (-WithOfficialSkills)..."
     $officialUrl = if ($env:NOE_OFFICIAL_SKILLS_URL) { $env:NOE_OFFICIAL_SKILLS_URL } else { "https://github.com/anthropics/skills.git" }
-    $tempSkills = Join-Path $env:TEMP "anthropic-skills-$PID"
+    $tempSkills = Join-Path $env:TEMP ("anthropic-skills-" + [System.IO.Path]::GetRandomFileName())
     $added = 0
     $kept = 0
     # git reports progress on stderr, which would abort the script when called directly.
