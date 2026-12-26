@@ -255,8 +255,8 @@ export default function Profile() {
 9. Follow App Router conventions
 10. Implement **error boundaries**
 
-## Additional Resources
+## Related Skills
 
-- [caching.md](caching.md) - Caching strategies
-- [authentication.md](authentication.md) - Auth patterns
-- [deployment.md](deployment.md) - Deployment best practices
+- `react-patterns` - Hooks, composition and performance
+- `typescript-patterns` - Advanced types and generics
+- `security-audit` - Authentication checks and hardening before a release

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Tests for scripts/deploy_agents.sh: the manifest-scoped purge, the v5
-# validation, and the overlap check. Every case deploys the committed HEAD of
+# validation, the overlap check, tools without the GNU options, and the
+# hand-off of another account's install (that part runs only as root). Every case deploys the committed HEAD of
 # this repo into a throwaway Claude home, so nothing outside a temp directory
 # is read or written.
 #
 #   bash scripts/test-deploy.sh
 #   DEPLOY_SCRIPT=/path/to/another/deploy_agents.sh bash scripts/test-deploy.sh
+#   NOE_TEST_REPO=/path/to/another/checkout bash scripts/test-deploy.sh
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="${NOE_TEST_REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
 SCRIPT="${DEPLOY_SCRIPT:-$ROOT/scripts/deploy_agents.sh}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/noe-deploy-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -314,6 +316,153 @@ H="$(newhome twin-quoted)"
 write "$H/skills/my-humanizer/SKILL.md" '---' 'name: "humanizer"' '---'
 deploy "$H"
 check 'is reported' says "declares 'name: humanizer'"
+
+CASE='a plugin that is another copy of this toolkit'
+H="$(newhome plugin-copy)"; D="$H/plugins/cache/old-mkt/old-name/4.0.0"
+for n in $(git -C "$ROOT" ls-tree -d --name-only HEAD skills/ | sed 's|^skills/||' | head -n 8); do
+  write "$D/skills/$n/SKILL.md" '---' "name: $n" '---'
+done
+write "$D/agents/reviewer.md" '---' 'name: code-reviewer' '---'
+write "$H/plugins/installed_plugins.json" \
+  "{\"version\":2,\"plugins\":{\"old-name@old-mkt\":[{\"scope\":\"user\",\"installPath\":\"$D\"}]}}"
+write "$H/settings.json" '{"enabledPlugins":{"old-name@old-mkt":true}}'
+deploy "$H"
+check 'exits 0' code_is 0
+check 'is reported in one line' says 'Plugin old-name@old-mkt shares 9 names with this deploy'
+check 'the line shortens the list' says 'and 4 more'
+check 'the line names the agent' says 'agents: code-reviewer'
+check 'counts it once' says '1 overlap(s) to review'
+check 'no line per skill' silent 'is also provided by plugin old-name@old-mkt'
+
+CASE='a project path with a comma in it'
+H="$(newhome plugin-comma)"; D="$H/plugins/cache/mkt/otherplug/1.0.0"
+write "$D/skills/humanizer/SKILL.md" '---' 'name: humanizer' '---'
+write "$H/plugins/installed_plugins.json" \
+  "{\"version\":2,\"plugins\":{\"otherplug@mkt\":[{\"scope\":\"project\",\"projectPath\":\"/work/a,b\",\"installPath\":\"$D\"},{\"scope\":\"project\",\"projectPath\":\"/work/c\",\"installPath\":\"$D\"}]}}"
+deploy "$H"
+check 'the path is shown as it is' says 'it is installed for: /work/a,b; /work/c.'
+
+CASE='a plugin list that only looks whole'
+if command -v python3 >/dev/null 2>&1 || command -v node >/dev/null 2>&1; then
+  H="$(newhome unbalanced-json)"
+  write "$H/plugins/installed_plugins.json" '{"plugins":{"p@m":[{"installPath":"/x"}]}'
+  deploy "$H"
+  check 'a missing closing brace is caught' says 'installed plugins were NOT checked'
+else
+  printf '  skip  %s: needs python3 or node\n' "$CASE"
+fi
+
+CASE='manifests written with Windows line endings'
+H="$(newhome crlf)"; deploy "$H"
+write "$H/agents/old-role.md" '---' 'name: old-role' '---'
+write "$H/skills/retired-noe-skill/SKILL.md" 'old'
+{ sed 's/$/\r/' "$H/.noe-manifest-agents"; printf 'old-role.md\r\n'; } > "$WORK/crlf-agents"
+{ sed 's/$/\r/' "$H/.noe-manifest-skills"; printf 'retired-noe-skill\r\n'; } > "$WORK/crlf-skills"
+cp "$WORK/crlf-agents" "$H/.noe-manifest-agents"; cp "$WORK/crlf-skills" "$H/.noe-manifest-skills"
+deploy "$H"
+check 'exits 0' code_is 0
+check 'the retired agent is removed' lacks "$H/agents/old-role.md"
+check 'the retired skill is removed' lacks "$H/skills/retired-noe-skill"
+check 'current files are not taken for stale ones' silent 'Removed stale managed agent: code-reviewer.md'
+check 'no entry is ignored' silent 'Ignoring manifest entry'
+check 'nothing is reported as replaced' silent 'Replaced '
+check 'the gates are still there' has "$H/agents/code-reviewer.md"
+
+CASE='a skills directory that is itself a link'
+H="$(newhome linked-skills-dir)"
+write "$WORK/dotfiles/skills/retired-noe-skill/SKILL.md" 'retired content'
+write "$WORK/dotfiles/skills/my-skill/SKILL.md" '---' 'name: my-skill' '---'
+ln -s "$WORK/dotfiles/skills" "$H/skills"
+write "$H/.noe-manifest-skills" 'retired-noe-skill'
+deploy "$H"
+check 'exits 0' code_is 0
+check 'the retired skill is removed' lacks "$WORK/dotfiles/skills/retired-noe-skill"
+check 'the backup holds a real copy of it' grep -rqxF 'retired content' "$H/backups"
+check 'the backup is not a link' test -z "$(find "$H/backups" -maxdepth 1 -type l)"
+check 'your own skill is kept' has "$WORK/dotfiles/skills/my-skill/SKILL.md"
+check 'the link is still a link' test -L "$H/skills"
+
+CASE='two installs in one run'
+H="$(newhome multi-a)"; H2="$(newhome multi-b)"; fake_plugin "$H2" otherplug mkt
+write "$H/commands/pr-ready.md" 'my command'
+write "$H2/settings.json" '{"enabledPlugins":{"otherplug@mkt":true}}'
+deploy "$H" --claude-dir "$H2"
+check 'exits 0' code_is 0
+check 'says how many' says 'Deploying to 2 install(s)'
+check 'the first is deployed' has "$H/agents/code-reviewer.md"
+check 'the second is deployed' has "$H2/skills/release-cycle/SKILL.md"
+check 'each is checked on its own' says '3 overlap(s) to review'
+check 'the total adds both up' says 'Overlap check: 4 overlap(s) reported above'
+deploy "$H" --claude-dir "$H2" --strict
+check '--strict exits 3' code_is 3
+
+# Tools that refuse the GNU-only options, as on macOS, and no working getent.
+CASE='find and stat without the GNU options'
+BSD="$WORK/bsd-bin"; mkdir -p "$BSD"
+REAL_FIND="$(command -v find)"; REAL_STAT="$(command -v stat)"
+printf '%s\n' '#!/bin/sh' 'for a in "$@"; do' \
+  '  if [ "$a" = "-printf" ]; then echo "find: -printf: unknown primary or operator" >&2; exit 1; fi' \
+  'done' "exec \"$REAL_FIND\" \"\$@\"" > "$BSD/find"
+printf '%s\n' '#!/bin/sh' 'case "$1" in' \
+  '  -c) echo "stat: illegal option -- c" >&2; exit 1;;' \
+  '  -f) case "$2" in %m) f=%Y;; %Su) f=%U;; %u) f=%u;; *) echo "stat: bad format" >&2; exit 1;; esac' \
+  "      shift 2; exec \"$REAL_STAT\" -c \"\$f\" \"\$@\";;" \
+  'esac' "exec \"$REAL_STAT\" \"\$@\"" > "$BSD/stat"
+printf '%s\n' '#!/bin/sh' 'exit 127' > "$BSD/getent"
+chmod +x "$BSD/find" "$BSD/stat" "$BSD/getent"
+H="$(newhome bsd-tools)"
+PATH="$BSD:$PATH" SUDO_USER="$(id -un)" deploy "$H"
+check 'exits 0' code_is 0
+check 'both gates installed' has "$H/agents/cyber-sentinel.md"
+check 'the agents manifest lists the gate' grep -qxF 'code-reviewer.md' "$H/.noe-manifest-agents"
+check 'the skills manifest lists a skill' grep -qxF 'humanizer' "$H/.noe-manifest-skills"
+check 'find was not asked for -printf' silent 'unknown primary'
+check 'stat was not asked for -c' silent 'illegal option'
+check 'reports no overlaps' says "$CLEAN"
+write "$H/agents/old-role.md" '---' 'name: old-role' '---'
+printf 'old-role.md\n' >> "$H/.noe-manifest-agents"
+PATH="$BSD:$PATH" deploy "$H"
+check 'a second run still purges what is retired' lacks "$H/agents/old-role.md"
+OUT="$(PATH="$BSD:$PATH" bash "$SCRIPT" --list-homes </dev/null 2>&1)"; CODE=$?
+check 'listing installs works too' code_is 0
+check 'and stat is still not asked for -c' silent 'illegal option'
+
+# Root hands an install that belongs to another account over to that account.
+CASE='an install that belongs to another account'
+if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
+   && { command -v runuser >/dev/null 2>&1 || command -v sudo >/dev/null 2>&1; }; then
+  OTHER="$(mktemp -d /tmp/noe-handoff-test.XXXXXX)"; chmod 755 "$OTHER"
+  trap 'rm -rf "$WORK" "$OTHER"' EXIT
+  H="$OTHER/home/.claude"
+  write "$H/commands/pr-ready.md" 'my command'
+  chown -R nobody "$OTHER/home"
+  deploy "$H"
+  check 'exits 0' code_is 0
+  check 'says who it ran as' says 'deployed as nobody'
+  check 'the gates are installed' has "$H/agents/code-reviewer.md"
+  check 'the files belong to that account' test -n "$(find "$H/skills/release-cycle/SKILL.md" -user nobody)"
+  check 'root owns nothing there' test -z "$(find "$OTHER/home" -user root)"
+  check 'its overlaps reach the total' says 'Overlap check: 1 overlap(s) reported above'
+  deploy "$H" --strict
+  check '--strict still exits 3' code_is 3
+
+  # The skills directory is a link to a directory that account cannot write
+  # to, and its manifest names a file there as a retired skill.
+  CASE='a link planted in an install that belongs to another account'
+  write "$OTHER/victim/keep.md" 'root owns this'
+  mkdir -p "$OTHER/evil/.claude"
+  ln -s "$OTHER/victim" "$OTHER/evil/.claude/skills"
+  write "$OTHER/evil/.claude/.noe-manifest-skills" 'keep.md'
+  chown -R -h nobody "$OTHER/evil"
+  deploy "$OTHER/evil/.claude"
+  check 'the deploy fails' not_code 0
+  check 'says which account it ran as' says 'run as nobody, stopped with exit code'
+  check 'the file behind the link survives' grep -qxF 'root owns this' "$OTHER/victim/keep.md"
+  check 'nothing is written through the link' one_entry "$OTHER/victim"
+  check 'nothing there changed owner' test -z "$(find "$OTHER/victim" -user nobody)"
+else
+  printf '  skip  %s: needs root, runuser or sudo, and the nobody account\n' "$CASE"
+fi
 
 # The official skills come from a small local repository here, never the network.
 UP="$WORK/upstream"

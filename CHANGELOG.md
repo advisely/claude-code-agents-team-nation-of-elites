@@ -5,6 +5,59 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-26] - Deploy Hardening and Leftovers from v5.0.0 (v5.0.1)
+
+No change to the agents or to what the skills do. This release closes what the
+v5.0.0 release reported as open.
+
+### Fixed
+- **A root deploy no longer writes into another account's home.** Run as root,
+  `deploy_agents.sh` hands an install that belongs to another account to that
+  account (`runuser` or `sudo`) with a private copy of the source, so a link or a
+  crafted manifest planted there cannot reach a file outside it. The old run
+  deleted a root-owned file through a linked `skills` directory; the test for it
+  fails on the v5.0.0 script. Files end up owned by the account, so the
+  `chown -R` afterwards is gone. If the account cannot be switched to, that
+  install is not deployed (exit 4).
+- **Windows:** a manifest entry behind a linked folder is ignored, a link where
+  a retired skill or agent was is removed as a link (a recursive delete emptied
+  the folder it pointed to), and an install outside your own profile with a link
+  where the deploy writes is skipped (exit 4).
+- **macOS / BSD tools:** the Bash deploy no longer uses `find -printf`, `stat -c`
+  or `getent`. With them it copied files but recorded an empty manifest, or
+  stopped under `sudo`.
+- **Backup of a linked directory:** when `skills/` or `agents/` is itself a link,
+  the backup now holds a copy of the content, not a copy of the link.
+- **Manifests with Windows line endings** (a home deployed by both scripts) no
+  longer make every entry look stale, which left retired files in place.
+- **Overlap report:** a plugin that shares more than five names is reported in
+  one line (33 lines for an old copy of this toolkit before). A project path
+  with a comma is shown as it is. A plugin list that is not valid JSON is caught
+  by a parser when `python3` or `node` is installed, not only by its shape.
+- **`release-cycle` approval:** `approve scope: V5.0.0 - also, ...` approved the
+  ID "V5.0.0 - also". Words after an ID now end the list.
+- **Model wording:** docs, badges and the deploy preflight said 5.5 while `opus`
+  and `sonnet` resolve to Opus 5.6 and Sonnet 5.6 (released 2026-12-21).
+  `sdk-compliance.md` has a section on what differs, taken from Anthropic's
+  pages; the 5.5 sections are marked as not yet re-tested on 5.6. Suggested
+  provider pins are now the 5.6 IDs.
+- **Dead links:** six skills pointed at 18 reference files that never existed.
+  They now name related skills.
+
+### Added
+- `--claude-dir` can be repeated (PowerShell: `-ClaudeDirOverride dir1,dir2`) to
+  deploy to several installs in one run; the overlap total covers all of them.
+- `scripts/test-deploy.sh` (105 → 160 checks) and `scripts/test-deploy.ps1`:
+  tools without the GNU options, another account's install, linked directories,
+  mixed line endings, several installs in one run, the collapsed report.
+  `NOE_TEST_REPO` points the Bash tests at another checkout.
+
+### Not covered
+- No run on a real Mac: the portability fix is tested with tools that refuse the
+  GNU options, and on Bash 3.2 in a container.
+- On Windows an elevated run across other accounts' installs is still not
+  isolated the way the Bash hand-off is; it only refuses links it can see.
+
 ## [2026-12-26] - Role Roster Retired: Coordinator, Workers, Two Gates (v5.0.0)
 
 **Breaking.** The 74-role agent roster is gone. The role is now a line in the brief

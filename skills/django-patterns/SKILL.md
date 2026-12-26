@@ -277,9 +277,8 @@ class PostAPITestCase(APITestCase):
 9. **Implement proper CORS** settings for frontend integration
 10. **Use Celery** for background tasks and async operations
 
-## Additional Resources
+## Related Skills
 
-For more advanced patterns, see:
-- [security.md](security.md) - Django security hardening checklist
-- [performance.md](performance.md) - Advanced performance optimization
-- [deployment.md](deployment.md) - Production deployment best practices
+- `security-audit` - OWASP checklist and hardening before a release
+- `pytest-patterns` - Fixtures, mocking and parametrization for the test suite
+- `python-patterns` - Type hints, async and general Python practice

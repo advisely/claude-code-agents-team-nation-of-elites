@@ -15,6 +15,7 @@
 .PARAMETER ClaudeDirOverride
     Explicit Claude install to deploy to. Always wins. Use this on machines with
     more than one account, or when running elevated as a different user.
+    Give several, separated by commas, to deploy to each of them in one run.
     Precedence: -ClaudeDirOverride, then $env:CLAUDE_CONFIG_DIR, then
     $env:USERPROFILE\.claude.
 
@@ -56,7 +57,7 @@
 param(
     [string]$RepoUrl = "https://github.com/advisely/claude-code-agents-team-nation-of-elites.git",
     [string]$RepoDir = (Join-Path $env:TEMP "nation-of-elites"),
-    [string]$ClaudeDirOverride = "",
+    [string[]]$ClaudeDirOverride = @(),
     [switch]$AllHomes,
     [switch]$ListHomes,
     [switch]$ForceWipe,
@@ -128,7 +129,7 @@ function Show-ClaudeHomes {
 }
 
 function Resolve-ClaudeDir {
-    if ($ClaudeDirOverride)      { return $ClaudeDirOverride.TrimEnd('\','/') }   # explicit wins
+    # An explicit -ClaudeDirOverride is handled where the targets are chosen.
     if ($env:CLAUDE_CONFIG_DIR)  { return $env:CLAUDE_CONFIG_DIR.TrimEnd('\','/') } # Claude Code's own var
     return (Join-Path $env:USERPROFILE ".claude")
 }
@@ -219,8 +220,9 @@ function Test-Interactive {
     return -not $nonInteractiveFlag
 }
 
-# --- Model alias helpers (v4.2.0) ---
-# `haiku` -> claude-haiku-5-5 needs Claude Code >= 2.1.293 (`sonnet` >= 2.1.284, `opus` >= 2.1.280).
+# --- Model alias helpers ---
+# The oldest Claude Code on which all three aliases reach the current model
+# generation. Newer releases move the aliases to newer models by themselves.
 $MinClaudeVersion = [version]"2.1.293"
 
 # Returns $true/$false, or $null when the text holds no dotted-numeric version.
@@ -292,7 +294,14 @@ function Backup-Path($Source, $Label) {
     }
     $dest = Join-Path $BackupRoot ("{0}-{1}" -f $Label, (Get-Date -Format "yyyyMMdd-HHmmss"))
     try {
-        Copy-Item -Path $Source -Destination $dest -Recurse -Force -ErrorAction Stop
+        if ((Test-IsLink $Source) -and (Test-Path $Source -PathType Container)) {
+            # A directory reached through a link is copied by content: a copy of
+            # the link alone would leave nothing to restore.
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            Copy-Item -Path (Join-Path $Source "*") -Destination $dest -Recurse -Force -ErrorAction Stop
+        } else {
+            Copy-Item -Path $Source -Destination $dest -Recurse -Force -ErrorAction Stop
+        }
         Write-Info "Backup written: $dest"
     } catch {
         Write-Error "Could not back up $Source - aborting rather than deleting unbacked data."
@@ -343,6 +352,14 @@ function Test-ManagedPath($Rel, [switch]$NameOnly) {
         if ($NameOnly -and $parts.Count -ne 1) { $ok = $false }
         foreach ($part in $parts) { if ($part -eq '' -or $part -eq '.' -or $part -eq '..') { $ok = $false } }
     }
+    if ($ok -and -not $NameOnly) {
+        # A linked folder on the way would lead a delete somewhere else.
+        $walk = $AgentsDst
+        for ($i = 0; $i -lt $parts.Count - 1; $i++) {
+            $walk = Join-Path $walk $parts[$i]
+            if (Test-IsLink $walk) { $ok = $false; break }
+        }
+    }
     if (-not $ok -and $Rel) { Write-Warn "Ignoring manifest entry that does not name something this deploy installed: $Rel" }
     return $ok
 }
@@ -356,8 +373,11 @@ $script:OurSkillNames   = @()   # skills this repo ships
 $script:OurAgentNames   = @()   # agent name: values this repo ships
 $script:ForeignReplaced = @()   # same-named files this run replaced
 $script:OverlapSeen     = @{}   # plugin|kind|name already reported for this target
+$script:PluginHits      = @()   # shared names of the plugin being scanned
+$CollapseAbove          = 5     # a plugin sharing more names than this gets one line
 $script:OverlapCount    = 0     # this target
 $script:OverlapTotal    = 0     # every target of this run
+$script:SkippedTargets  = @()   # installs this run refused to write to
 
 function Add-Overlap($Message) {
     Write-Warn $Message
@@ -369,6 +389,41 @@ function Add-PluginOverlap($Key, $Message) {
     if ($script:OverlapSeen.ContainsKey($Key)) { return }
     $script:OverlapSeen[$Key] = $true
     Add-Overlap $Message
+}
+
+# One shared name of the plugin being scanned, kept until the plugin is done.
+function Add-PluginHit($Kind, $Name, $Message) {
+    foreach ($hit in $script:PluginHits) { if ($hit.Kind -eq $Kind -and $hit.Name -eq $Name) { return } }
+    $script:PluginHits += @{ Kind = $Kind; Name = $Name; Message = $Message }
+}
+
+# The shared names of one kind, shortened: "a, b, c, d and 12 more".
+function Get-SharedNames($Kind) {
+    $names = @($script:PluginHits | Where-Object { $_.Kind -eq $Kind } | ForEach-Object { $_.Name })
+    if ($names.Count -eq 0) { return "" }
+    $text = (@($names | Select-Object -First 4) -join ', ')
+    if ($names.Count -gt 4) { $text += " and $($names.Count - 4) more" }
+    return $text
+}
+
+# Report what was kept for one plugin: name by name when there are few, in one
+# line when there are many, which usually means a second copy of this toolkit.
+function Write-PluginHits($Label, $Key, $Where) {
+    $hits = @($script:PluginHits)
+    $script:PluginHits = @()
+    if ($hits.Count -eq 0) { return }
+    if ($hits.Count -gt $CollapseAbove) {
+        $script:PluginHits = $hits
+        $parts = @()
+        foreach ($pair in @(@("skill", "skills"), @("command", "commands"), @("agent", "agents"))) {
+            $names = Get-SharedNames $pair[0]
+            if ($names) { $parts += "$($pair[1]): $names" }
+        }
+        $script:PluginHits = @()
+        Add-PluginOverlap "$Key|many|" "Plugin $Label shares $($hits.Count) names with this deploy ($($parts -join '; ')).$Where Each of them is offered twice. That many usually means the plugin is another copy of this toolkit: disable or uninstall it, or stop deploying with this script."
+        return
+    }
+    foreach ($hit in $hits) { Add-PluginOverlap "$Key|$($hit.Kind)|$($hit.Name)" $hit.Message }
 }
 
 # First name: value in a Markdown frontmatter, without quotes.
@@ -407,6 +462,25 @@ function Remove-Link($Path) {
     (Get-Item -LiteralPath $Path -Force).Delete()
 }
 
+# Removes something this deploy installed. A link in its place is removed as a
+# link: a recursive delete would empty the folder it points to.
+function Remove-Managed($Path) {
+    if (Test-IsLink $Path) { Remove-Link $Path; return }
+    Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# An install outside this account's profile, with a link where the deploy
+# writes. Following it would write into another place with this run's rights.
+function Get-ForeignLink($Target) {
+    $own = [string]$env:USERPROFILE
+    $mine = $own -and ($Target.TrimEnd('\', '/') + '\').StartsWith($own.TrimEnd('\', '/') + '\', [System.StringComparison]::OrdinalIgnoreCase)
+    if ($mine) { return "" }
+    foreach ($p in @($Target, (Join-Path $Target "agents"), (Join-Path $Target "skills"), (Join-Path $Target "backups"))) {
+        if (Test-IsLink $p) { return $p }
+    }
+    return ""
+}
+
 # True when two files, or two directory trees, hold the same content.
 function Test-SameTree($A, $B) {
     try { return (Test-SameTreeUnsafe $A $B) } catch { return $false }   # unreadable counts as different
@@ -428,15 +502,15 @@ function Test-SameTreeUnsafe($A, $B) {
     return $true
 }
 
-# Report every skill, command or agent under one plugin directory that shares a
-# name with something this repo ships.
-function Find-PluginOverlaps($Root, $Label, $Namespace, $Key, $Where) {
+# Keep every skill, command or agent under one plugin directory that shares a
+# name with something this repo ships. Write-PluginHits reports them.
+function Find-PluginOverlaps($Root, $Label, $Namespace, $Where) {
     $skillsRoot = Join-Path $Root "skills"
     if (Test-Path $skillsRoot) {
         foreach ($d in @(Get-ChildItem -Path $skillsRoot -Directory -ErrorAction SilentlyContinue)) {
             if (-not (Test-Path (Join-Path $d.FullName "SKILL.md"))) { continue }
             if ($script:OurSkillNames -contains $d.Name) {
-                Add-PluginOverlap "$Key|skill|$($d.Name)" "Skill '$($d.Name)' is also provided by plugin $Label (as ${Namespace}:$($d.Name)).$Where Both are listed and either can be picked for the same request: disable the plugin, or remove $(Join-Path $SkillsDst $d.Name)."
+                Add-PluginHit "skill" $d.Name "Skill '$($d.Name)' is also provided by plugin $Label (as ${Namespace}:$($d.Name)).$Where Both are listed and either can be picked for the same request: disable the plugin, or remove $(Join-Path $SkillsDst $d.Name)."
             }
         }
     }
@@ -444,7 +518,7 @@ function Find-PluginOverlaps($Root, $Label, $Namespace, $Key, $Where) {
     if (Test-Path $commandsRoot) {
         foreach ($f in @(Get-ChildItem -Path $commandsRoot -Filter "*.md" -File -ErrorAction SilentlyContinue)) {
             if ($script:OurSkillNames -contains $f.BaseName) {
-                Add-PluginOverlap "$Key|command|$($f.BaseName)" "Command /$($f.BaseName) from plugin $Label has the same name as the '$($f.BaseName)' skill.$Where"
+                Add-PluginHit "command" $f.BaseName "Command /$($f.BaseName) from plugin $Label has the same name as the '$($f.BaseName)' skill.$Where"
             }
         }
     }
@@ -454,7 +528,7 @@ function Find-PluginOverlaps($Root, $Label, $Namespace, $Key, $Where) {
             $n = Get-FrontmatterName $f.FullName
             if (-not $n) { $n = $f.BaseName }
             if ($script:OurAgentNames -contains $n) {
-                Add-PluginOverlap "$Key|agent|$n" "Agent '$n' is also provided by plugin $Label (as ${Namespace}:$n).$Where Both are offered: name the one you mean, or disable the plugin."
+                Add-PluginHit "agent" $n "Agent '$n' is also provided by plugin $Label (as ${Namespace}:$n).$Where Both are offered: name the one you mean, or disable the plugin."
             }
         }
     }
@@ -491,7 +565,7 @@ function Invoke-OverlapCheck {
         if ($state -ne "true") {
             $projects = @($installs | ForEach-Object { [string]$_.projectPath } | Where-Object { $_ } | Sort-Object -Unique)
             if ($projects.Count -gt 0) {
-                $where = " settings.json here does not enable it; it is installed for: $($projects -join ', ')."
+                $where = " settings.json here does not enable it; it is installed for: $($projects -join '; ')."
             } else {
                 $where = " settings.json here does not enable it, so this applies only where a project does."
             }
@@ -513,10 +587,12 @@ function Invoke-OverlapCheck {
         # 2) Another installed plugin that ships one of our names. Plugins
         #    switched off in settings.json are skipped.
         if ($state -eq "false") { continue }
+        $script:PluginHits = @()
         foreach ($install in $installs) {
             $path = [string]$install.installPath
-            if ($path -and (Test-Path $path)) { Find-PluginOverlaps $path $id $plugin $id $where }
+            if ($path -and (Test-Path $path)) { Find-PluginOverlaps $path $id $plugin $where }
         }
+        Write-PluginHits $id $id $where
     }
 
     # Plugins synced from a Claude account live outside installed_plugins.json.
@@ -529,7 +605,9 @@ function Invoke-OverlapCheck {
                     Add-PluginOverlap "synced:$plain|self|" "Plugin $plain is synced from your Claude account AND this script copied the same skills and agents into ${ClaudeDir}: each one is listed twice. Keep one."
                     continue
                 }
-                Find-PluginOverlaps $p.FullName "$plain (synced from your Claude account)" $plain "synced:$plain" ""
+                $script:PluginHits = @()
+                Find-PluginOverlaps $p.FullName "$plain (synced from your Claude account)" $plain ""
+                Write-PluginHits "$plain (synced from your Claude account)" "synced:$plain" ""
             }
         }
     }
@@ -659,6 +737,14 @@ if ($needClone) {
 Write-Ok "Repository synced"
 
 function Invoke-DeployToTarget($TargetDir) {
+$foreignLink = Get-ForeignLink $TargetDir
+if ($foreignLink) {
+    Write-Banner "Target: $TargetDir"
+    Write-Warn "Skipped: $foreignLink is a link, and this install is outside your own profile."
+    Write-Warn "Nothing was deployed there. Run this script as the account that owns it."
+    $script:SkippedTargets += $TargetDir
+    return
+}
 Set-TargetPaths $TargetDir
 $script:ForeignReplaced = @()
 $script:OurSkillNames = @(Get-TopLevelNames $SkillsSrc)
@@ -687,7 +773,7 @@ if ($ForceWipe) {
         foreach ($rel in $managedAgents) {
             if (-not (Test-ManagedPath $rel)) { continue }
             $target = Join-Path $AgentsDst $rel
-            if (Test-Path $target) { Remove-Item $target -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $target) { Remove-Managed $target }
         }
         Get-ChildItem -Path $AgentsDst -Recurse -Directory -ErrorAction SilentlyContinue |
             Sort-Object { $_.FullName.Length } -Descending |
@@ -702,7 +788,7 @@ if ($ForceWipe) {
         foreach ($name in $managedSkills) {
             if (-not (Test-ManagedPath $name -NameOnly)) { continue }
             $target = Join-Path $SkillsDst $name
-            if (Test-Path $target) { Remove-Item $target -Recurse -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $target) { Remove-Managed $target }
         }
     }
 
@@ -758,7 +844,7 @@ if (Test-Path $AgentsDst) {
                 if (-not (Test-ManagedPath $rel)) { continue }
                 $target = Join-Path $AgentsDst $rel
                 if (Test-Path $target) {
-                    Remove-Item $target -Force -ErrorAction SilentlyContinue
+                    Remove-Managed $target
                     Write-Info "Removed stale managed agent: $rel"
                 }
             }
@@ -819,7 +905,7 @@ if (Test-Path $SkillsSrc) {
                 if (-not (Test-ManagedPath $name -NameOnly)) { continue }
                 $target = Join-Path $SkillsDst $name
                 if (Test-Path $target) {
-                    Remove-Item $target -Recurse -Force -ErrorAction SilentlyContinue
+                    Remove-Managed $target
                     Write-Info "Removed retired Nation of Elites skill: $name"
                 }
             }
@@ -1020,6 +1106,8 @@ if ($AllHomes) {
         Write-Warn "-AllHomes found no existing Claude installs; falling back to $(Resolve-ClaudeDir)"
         $targets = @(Resolve-ClaudeDir)
     }
+} elseif ($ClaudeDirOverride) {
+    $targets = @($ClaudeDirOverride | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\', '/') } | Select-Object -Unique)
 } else {
     $targets = @(Resolve-ClaudeDir)
 }
@@ -1140,7 +1228,7 @@ if (Get-Command claude -ErrorAction SilentlyContinue) {
         Write-Info "Could not parse 'claude --version' output; skipping version check."
         $ClaudeVersionStatus = "claude version unparseable (check skipped)"
     } elseif ($verOk) {
-        Write-Ok "Claude Code $verMatch supports the sonnet/opus/haiku 5.5 aliases (>= $MinClaudeVersion)"
+        Write-Ok "Claude Code $verMatch is recent enough for the opus/sonnet/haiku aliases (>= $MinClaudeVersion)"
         $ClaudeVersionStatus = "Claude Code $verMatch OK (>= $MinClaudeVersion)"
     } else {
         Write-Warn "Claude Code $verMatch is older than ${MinClaudeVersion}: 'sonnet'/'opus'/'haiku' aliases (agents and per-call model: haiku) will run on older models until you update (run: claude update)"
@@ -1161,7 +1249,7 @@ if ($providers.Count -eq 0) {
 } else {
     $pinMissing = $false
     if (-not $env:ANTHROPIC_DEFAULT_SONNET_MODEL) {
-        $sonnetId = if ($env:CLAUDE_CODE_USE_BEDROCK) { "anthropic.claude-sonnet-5-5" } else { "claude-sonnet-5-5" }
+        $sonnetId = if ($env:CLAUDE_CODE_USE_BEDROCK) { "global.anthropic.claude-sonnet-5-6" } else { "claude-sonnet-5-6" }
         Write-Warn "Third-party provider detected ($($providers -join ', ')): 'sonnet' stays on an older Sonnet until pinned."
         Write-Info "Add: `$env:ANTHROPIC_DEFAULT_SONNET_MODEL = '$sonnetId'  (persist with: setx ANTHROPIC_DEFAULT_SONNET_MODEL $sonnetId)"
         $pinMissing = $true
@@ -1174,7 +1262,7 @@ if ($providers.Count -eq 0) {
     }
     if ($env:CLAUDE_CODE_USE_FOUNDRY -and -not $env:ANTHROPIC_DEFAULT_OPUS_MODEL) {
         Write-Warn "Foundry detected: 'opus' stays on Opus 4.6 until pinned."
-        Write-Info "Add: `$env:ANTHROPIC_DEFAULT_OPUS_MODEL = 'claude-opus-5-5'  (persist with: setx ANTHROPIC_DEFAULT_OPUS_MODEL claude-opus-5-5)"
+        Write-Info "Add: `$env:ANTHROPIC_DEFAULT_OPUS_MODEL = 'claude-opus-5-6'  (persist with: setx ANTHROPIC_DEFAULT_OPUS_MODEL claude-opus-5-6)"
         $pinMissing = $true
     }
     $ProviderPinStatus = if ($pinMissing) { "WARN: provider ($($providers -join ', ')) missing model pin(s); see warnings above" } else { "provider ($($providers -join ', ')) model pins set" }
@@ -1198,6 +1286,10 @@ Write-Info "Run 'claude doctor' to verify your Claude Code installation."
 Write-Host ""
 
 # Last, so the deploy above always completes.
+if ($script:SkippedTargets.Count -gt 0) {
+    Write-Host "Not deployed (a link in another account's install): $($script:SkippedTargets -join '; ')"
+    exit 4
+}
 if ($Strict -and $script:OverlapTotal -gt 0) {
     Write-Host "-Strict: $($script:OverlapTotal) overlap(s) found"
     exit 3

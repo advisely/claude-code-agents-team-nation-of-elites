@@ -188,6 +188,20 @@ test('only the owner can add an unlisted item, and notifications are not the own
   f.say('approve scope: NICE-IDEA');
   assert.match(f.lock('NICE-IDEA=x').text, /approved by the owner/);
 });
+test('an approval keeps the ID and drops the rest of the sentence', () => {
+  const f = fixture();
+  f.say('approve scope: NICE-IDEA - also, I want each deploy to check for overlaps, plugins, etc.');
+  assert.match(f.lock('NICE-IDEA=x').text, /approved by the owner/);
+  const several = fixture();
+  several.say('approve scope: NICE-IDEA, OTHER-2 and then stop.');
+  assert.match(several.lock('NICE-IDEA=x', 'OTHER-2=y').text, /approved by the owner/);
+  const prose = fixture();
+  prose.say('approve scope: NICE-IDEA - also, SNEAKY-1');
+  assert.match(prose.lock('SNEAKY-1=x').text, /not on the roadmap/);
+  const text = fixture();
+  text.say('approve scope: a darker theme for the cart page.');
+  assert.match(text.lock('a darker theme for the cart page=x').text, /approved by the owner/);
+});
 test('after finish, work stops until the owner speaks', () => {
   const f = started(); f.run('done', 'CART-SHIP', '--proof', 'tests pass');
   assert.match(f.run('finish').text, /Do not pick more work/);

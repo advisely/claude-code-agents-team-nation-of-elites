@@ -265,8 +265,20 @@ function onPrompt(repo, prompt, session) {
   if (/^\s*unlock scope\b/i.test(prompt)) { save(repo, { phase: 'unlocked', approved: [], session }); return null; }
   if (state.phase === 'finished') { rmSync(statePath(repo), { force: true }); return null; }
   const asked = /^\s*approve scope:?\s+([^\n]+)/i.exec(prompt)?.[1];
-  if (asked) save(repo, { ...state, approved: [...new Set([...state.approved, ...asked.split(',').map((s) => s.trim().replace(/[.\s]+$/, '').toLowerCase()).filter(Boolean)])] });
+  if (asked) save(repo, { ...state, approved: [...new Set([...state.approved, ...approvedIds(asked)])] });
   return null;
+}
+/** What an "approve scope:" line approves. Words after an ID are the owner talking, so the ID is kept and the list ends there. */
+function approvedIds(text) {
+  const ids = [];
+  for (const piece of text.split(',').map((s) => s.trim().replace(/[.\s]+$/, ''))) {
+    const [first, ...rest] = piece.split(/\s+/);
+    const id = first.replace(/[.;:!?]+$/, '');
+    if (!(/[A-Z]/.test(id) && /[-\d]/.test(id))) { if (piece) ids.push(piece.toLowerCase()); continue; }
+    ids.push(id.toLowerCase());
+    if (rest.length) break;
+  }
+  return ids;
 }
 /** The real target of an edit: symlinks followed, missing folders kept as typed. Null for a dangling symlink. */
 function canonical(file) {

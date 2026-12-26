@@ -32,6 +32,8 @@ Maintainer checklist for cutting a Nation of Elites release. This repo ships Mar
 | v5.0.0 | 65 role files told the agent to delegate while none had the Agent tool; the implementer roles had no Write/Edit; 55 of 74 roles were never invoked in five weeks of sessions | A role is a line in the brief of a built-in agent. An agent file must set something a brief cannot, and its instructions must match its `tools:` |
 | v5.0.0 | `memory: project` silently adds Write and Edit to an agent whose `tools:` omits them, so a "read-only" reviewer could edit | Say in the agent body that Write/Edit are for the memory directory only, and never describe such an agent as lacking those tools |
 | v5.0.0 | The deploy cloned Anthropic's skills repo, copied nothing because upstream had moved its folders, and printed "installed". A copy that did land duplicated skills Claude already provides, and nothing noticed the `noe` plugin installed beside the copied files | A step reports what it copied, not that it ran. Official skills are opt-in. Every deploy ends with an overlap check, covered by `scripts/test-deploy.sh` and `.ps1` |
+| v5.0.1 | A new regression test for a planted link passed on the old script too: this machine's rsync refuses links owned by another account, so the hole never opened | Run every new regression test against the previous release's script (`DEPLOY_SCRIPT=<old> bash scripts/test-deploy.sh`) and rework any that pass |
+| v5.0.1 | A deploy run as root followed a link in another account's home and deleted a root-owned file | Root never writes into a home it does not own: the deploy runs as that account. A static check of the path is not enough, the account can swap it during the run |
 
 ## Model-Release Alignment Pattern
 

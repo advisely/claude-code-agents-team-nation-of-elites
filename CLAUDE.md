@@ -22,7 +22,7 @@ A skills-first toolkit for Claude Code: the main session coordinates, built-in a
 | File | Domain | When Loaded |
 |------|--------|-------------|
 | [delegation.md](docs/rules/delegation.md) | Coordinator, workers, gates, skills; briefing; model per call | Always (project context) |
-| [orchestration.md](docs/rules/orchestration.md) | Agent Teams, `/loop`, Cowork, official plugins, Opus/Sonnet 5.5 steering | Orchestration & planning |
+| [orchestration.md](docs/rules/orchestration.md) | Agent Teams, `/loop`, Cowork, official plugins, Opus/Sonnet steering | Orchestration & planning |
 | [sdk-compliance.md](docs/rules/sdk-compliance.md) | Model aliases, breaking changes, server tools, provider pinning | SDK & API integration |
 | [skills-integration.md](docs/rules/skills-integration.md) | Skills vs agents, workflow skills, surfaces | Skills usage |
 | [standards.md](docs/rules/standards.md) | Agent frontmatter spec, doc standards, tool use | Agent development |
@@ -59,4 +59,4 @@ Runs in Claude Code (CLI / Desktop / IDE) and Claude Cowork. Skills (35) and sla
 
 ## Setup & Release
 
-Install and usage: [README.md](README.md). Deploy locally with `bash scripts/deploy_agents.sh` (WSL/Linux/macOS) or `scripts/deploy_agents.ps1` (Windows); each deploy ends with an overlap check against plugins, commands and other skills (`--strict` fails on any). Release checklist and lessons learned: [release-process.md](docs/rules/release-process.md). Moving from v4: [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).
+Install and usage: [README.md](README.md). Deploy locally with `bash scripts/deploy_agents.sh` (WSL/Linux/macOS) or `scripts/deploy_agents.ps1` (Windows); each deploy ends with an overlap check against plugins, commands and other skills (`--strict` fails on any), and a root deploy hands another account's install to that account. Release checklist and lessons learned: [release-process.md](docs/rules/release-process.md). Moving from v4: [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).
