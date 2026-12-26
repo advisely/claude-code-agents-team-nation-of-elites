@@ -63,6 +63,20 @@ jobs:
         run: |
           sudo -H git config --global --add safe.directory "$PWD"
           sudo -H /bin/bash scripts/test-deploy.sh
+      - name: Hand-over diagnostics (only after a failure)
+        if: failure()
+        run: |
+          sudo -H /bin/bash -c '
+            W="$(cd "$(mktemp -d /tmp/noe-diag.XXXXXX)" && pwd -P)"; chmod 755 "$W"
+            mkdir -p "$W/home/.claude/commands"; chown -R nobody "$W/home"
+            echo "== accounts"; id; id nobody; id -g nobody; dscl . -read /Users/nobody UniqueID PrimaryGroupID NFSHomeDirectory UserShell
+            echo "== paths"; ls -ldn / /tmp /private /private/tmp "$W" "$W/home" "$W/home/.claude"; ls -lde /private/tmp "$W"
+            echo "== env"; echo "HOME=$HOME TMPDIR=${TMPDIR:-} SUDO_USER=${SUDO_USER:-}"; git --version; command -v sudo perl iconv getfacl
+            echo "== deploy"; bash scripts/deploy_agents.sh --repo-url "$PWD" --repo-dir "$W/cache" --claude-dir "$W/home/.claude" </dev/null; echo "exit $?"
+            echo "== group-writable parent"; mkdir -p "$W/g/home/.claude"; chgrp 20 "$W/g"; chmod 775 "$W/g"; ls -ldn "$W/g"
+            bash scripts/deploy_agents.sh --repo-url "$PWD" --repo-dir "$W/cache2" --claude-dir "$W/g/home/.claude" </dev/null 2>&1 | tail -12; echo "exit ${PIPESTATUS[0]}"
+            rm -rf "$W"
+          '
 
   windows:
     runs-on: windows-latest
