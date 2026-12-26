@@ -565,7 +565,7 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'nothing is deployed there' lacks "$OTHER/open/.claude"
 
   CASE='an install below a directory a group other than root can write to'
-  mkdir -p "$OTHER/shared"; chgrp "$(id -g nobody)" "$OTHER/shared"; chmod 775 "$OTHER/shared"
+  mkdir -p "$OTHER/shared"; chgrp "$(id -gn nobody)" "$OTHER/shared"; chmod 775 "$OTHER/shared"
   deploy "$OTHER/shared/.claude"
   check 'exits 4' code_is 4
   check 'nothing is deployed there' lacks "$OTHER/shared/.claude"
@@ -589,6 +589,16 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'exits 0' code_is 0
   check 'says it clones privately' says 'using a private temporary clone'
   check 'root runs no git there' lacks "$OTHER/cache-home/cache"
+  check 'the install is deployed' has "$H/agents/code-reviewer.md"
+
+  CASE='a repo cache behind a link another account can re-point'
+  mkdir -p "$OTHER/link-home" "$WORK/roots-cache"; chown nobody "$OTHER/link-home"
+  ln -s "$WORK/roots-cache" "$OTHER/link-home/ld"
+  H="$(newhome linked-cache)"
+  OUT="$(bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$OTHER/link-home/ld/cache" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+  check 'exits 0' code_is 0
+  check 'says it clones privately' says 'using a private temporary clone'
+  check 'root runs no git behind the link' lacks "$WORK/roots-cache/cache"
   check 'the install is deployed' has "$H/agents/code-reviewer.md"
 
   CASE='an install owned by a uid with no account'
@@ -753,11 +763,15 @@ check 'CLAUDE_CONFIG_DIR still wins' has "$SYS/chosen/agents/code-reviewer.md"
 # Hand-off cases. Stand-ins on PATH let a case watch, or act, at a fixed point:
 # runuser runs as root after the checks and before the switch, rsync runs as
 # the account inside the handed-over deploy.
-if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
+if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
+   && { command -v runuser >/dev/null 2>&1 || command -v sudo >/dev/null 2>&1; }; then
   O="$(cd "$(mktemp -d /tmp/noe-handoff-test2.XXXXXX)" && pwd -P)"; chmod 755 "$O"
   trap 'rm -rf "$WORK" "${OTHER:-}" "$O"' EXIT
   mkdir -p "$O/drop"; chmod 777 "$O/drop"
-  REAL_RUNUSER="$(command -v runuser)"; REAL_RSYNC="$(command -v rsync)"; REAL_LS="$(command -v ls)"
+  # The command the script switches accounts with, to stand in front of it.
+  RUNNER=runuser; command -v runuser >/dev/null 2>&1 || RUNNER=sudo
+  if [[ "$RUNNER" == runuser ]]; then RUNNER_AS=(runuser -u nobody --); else RUNNER_AS=(sudo -n -u nobody); fi
+  REAL_RUNNER="$(command -v "$RUNNER")"; REAL_RSYNC="$(command -v rsync)"; REAL_LS="$(command -v ls)"
   NGROUP="$(id -g nobody)"
   shim() {  # directory, name, script lines
     write "$1/$2" '#!/bin/sh' "${@:3}"; chmod 755 "$1" "$1/$2"
@@ -766,28 +780,41 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 && command -v runuser >/d
     mkdir -p "$O/$1/.claude"; chown -R nobody "$O/$1"; printf '%s' "$O/$1/.claude"
   }
 
+  if [[ -d /proc/$$/fd ]]; then
   CASE='descriptors open in the root shell'
-  shim "$O/fdbin" runuser "ls -l /proc/\$\$/fd > '$WORK/fds'" "exec $REAL_RUNUSER \"\$@\""
+  shim "$O/fdbin" "$RUNNER" "ls -l /proc/\$\$/fd > '$WORK/fds'" "exec $REAL_RUNNER \"\$@\""
   H="$(account_home fds)"
   PATH="$O/fdbin:$PATH" deploy "$H" 7>"$WORK/canary-7" 23>"$WORK/canary-23"
   check 'exits 0' code_is 0
   check 'the switch was watched' test -s "$WORK/fds"
   check 'none above 2 reaches the handed-over run' test -z "$(grep canary- "$WORK/fds")"
+  else
+    printf '  skip  descriptors open in the root shell: needs /proc to list them\n'
+  fi
 
   CASE='the staged copy'
-  shim "$O/stbin" runuser 'prev=""; src=""' \
+  shim "$O/stbin" "$RUNNER" 'prev=""; src=""' \
     'for a in "$@"; do [ "$prev" = --staged-source ] && src="$a"; prev="$a"; done' \
-    'stage="${src%/src}"' \
+    'stage="${src%/src}"; run="$stage/run"' \
+    "ls -ld \"\$run\" > '$WORK/st-run' 2>/dev/null; ls -l \"\$run/deploy_agents.sh\" > '$WORK/st-script' 2>/dev/null" \
+    "if $REAL_RUNNER ${RUNNER_AS[*]:1} sh -c 'cat \"\$1\" >/dev/null && ! chmod u+w \"\$1\" 2>/dev/null && ! ( true >> \"\$1\" ) 2>/dev/null' sh \"\$run/deploy_agents.sh\"; then echo fixed > '$WORK/st-own'; fi" \
     "ls -ld \"\$stage\" > '$WORK/st-stage'; ls -ld \"\$src\" > '$WORK/st-src'; ls -ld \"\$stage/log\" > '$WORK/st-log' 2>/dev/null" \
     "if setpriv --reuid 54321 --regid $NGROUP --clear-groups cat \"\$src/agents/code-reviewer.md\" >/dev/null 2>&1; then echo read > '$WORK/st-peer'; else echo refused > '$WORK/st-peer'; fi" \
-    "exec $REAL_RUNUSER \"\$@\""
+    "exec $REAL_RUNNER \"\$@\""
   H="$(account_home staged)"
   PATH="$O/stbin:$PATH" deploy "$H"
   check 'exits 0' code_is 0
   check 'the stage is root'\''s and cannot be listed' grep -q '^drwx--x--x.* root ' "$WORK/st-stage"
   check 'the source is the account'\''s alone' grep -q '^dr-x------.* nobody ' "$WORK/st-src"
   check 'the log is root'\''s alone' grep -q '^-rw-------.* root ' "$WORK/st-log"
-  check 'another member of its group cannot read the source' grep -qx refused "$WORK/st-peer"
+  if command -v setpriv >/dev/null 2>&1; then
+    check 'another member of its group cannot read the source' grep -qx refused "$WORK/st-peer"
+  else
+    printf '  skip  the staged copy, another member of the group: needs setpriv\n'
+  fi
+  check 'the script is in a directory of root'\''s' grep -q '^drwxr-x---.* root ' "$WORK/st-run"
+  check 'and is root'\''s file' grep -q '^-rw-r-----.* root ' "$WORK/st-script"
+  check 'the account can read it and cannot change it' grep -qx fixed "$WORK/st-own"
   check 'what is installed has the usual modes' test -n "$(find "$H/agents/code-reviewer.md" -perm 640)"
   check 'and the directories too' test -n "$(find "$H/skills/release-cycle" -maxdepth 0 -perm 750)"
 
@@ -820,19 +847,17 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 && command -v runuser >/d
   shim "$O/slowbin" timeout 'exit 127'
   shim "$O/slowbin" rsync "if [ \"\$(id -u)\" != 0 ]; then echo \$\$ > '$O/drop/slow'; exec sleep 53; fi" "exec $REAL_RSYNC \"\$@\""
   H="$(account_home slow)"; H2="$(newhome after-slow)"; t0=$SECONDS
-  # The bound of the test is resolved before PATH hides timeout.
-  if [[ -n "$BOUND" ]]; then
-    REAL_TIMEOUT="$(command -v timeout)"
-    OUT="$(NOE_TEST=1 NOE_HANDOFF_LIMIT=5 "$REAL_TIMEOUT" -k 5 90 env PATH="$O/slowbin:$PATH" bash "$SCRIPT" \
-      --repo-url "$ROOT" --repo-dir "$WORK/cache" --claude-dir "$H" --claude-dir "$H2" </dev/null 2>&1)"; CODE=$?
-    check 'the install is reported as not deployed' code_is 1
-    check 'says why' says 'reached the time limit of 5 seconds'
-    check 'it does not take much longer' test "$((SECONDS - t0))" -lt 40
-    check 'the handed-over processes are ended' test -s "$O/drop/slow" -a -z "$(ps -p "$(cat "$O/drop/slow" 2>/dev/null || echo 1)" -o pid= 2>/dev/null)"
-    check 'the next install is deployed' has "$H2/agents/code-reviewer.md"
-  else
-    printf '  skip  %s: needs timeout to bound the case itself\n' "$CASE"
-  fi
+  # The bound of the case is resolved before PATH hides timeout; without
+  # timeout the stand-in still ends by itself.
+  BOUND_HERE=""
+  if [[ -n "$BOUND" ]]; then BOUND_HERE="$(command -v timeout) -k 5 90"; fi
+  OUT="$(NOE_TEST=1 NOE_HANDOFF_LIMIT=5 $BOUND_HERE env PATH="$O/slowbin:$PATH" bash "$SCRIPT" \
+    --repo-url "$ROOT" --repo-dir "$WORK/cache" --claude-dir "$H" --claude-dir "$H2" </dev/null 2>&1)"; CODE=$?
+  check 'the install is reported as not deployed' code_is 1
+  check 'says why' says 'reached the time limit of 5 seconds'
+  check 'it does not take much longer' test "$((SECONDS - t0))" -lt 40
+  check 'the handed-over processes are ended' test -s "$O/drop/slow" -a -z "$(ps -p "$(cat "$O/drop/slow" 2>/dev/null || echo 1)" -o pid= 2>/dev/null)"
+  check 'the next install is deployed' has "$H2/agents/code-reviewer.md"
 
   CASE='C1 controls in the output of a handed-over run'
   shim "$O/c1bin" rsync 'if [ "$(id -u)" != 0 ]; then printf '\''C1TEST:\302\233A\233B\342\234\205\302\205C\n'\''; fi' "exec $REAL_RSYNC \"\$@\""
@@ -843,10 +868,14 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 && command -v runuser >/d
   H="$(account_home c1)"
   PATH="$O/c1bin:$PATH" deploy "$H"
   check 'are removed and UTF-8 is kept' test "$(c1_line)" = "$WANT"
-  PATH="$O/noperl:$O/c1bin:$PATH" deploy "$H"
-  check 'the same with iconv only' test "$(c1_line)" = "$WANT"
-  PATH="$O/noperl:$O/noiconv:$O/c1bin:$PATH" deploy "$H"
-  check 'with neither, nothing outside ASCII gets through' test "$(c1_line)" = 'C1TEST:??A?B?????C'
+  if command -v setsid >/dev/null 2>&1 || ! { : </dev/tty; } 2>/dev/null; then
+    PATH="$O/noperl:$O/c1bin:$PATH" deploy "$H"
+    check 'the same with iconv only' test "$(c1_line)" = "$WANT"
+    PATH="$O/noperl:$O/noiconv:$O/c1bin:$PATH" deploy "$H"
+    check 'with neither, nothing outside ASCII gets through' test "$(c1_line)" = 'C1TEST:??A?B?????C'
+  else
+    printf '  skip  %s, without perl: needs setsid, or no terminal\n' "$CASE"
+  fi
 
   CASE='a directory of root that an ACL opens'
   ACLDIR="$O/acl"; mkdir -p "$ACLDIR"
@@ -905,7 +934,7 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 && command -v runuser >/d
   H="$(account_home swap)"; mkdir -p "$H/skills" "$O/victim"; chown nobody "$H/skills"
   write "$O/victim/keep.md" 'root owns this'
   write "$H/.noe-manifest-skills" 'keep.md'; chown nobody "$H/.noe-manifest-skills"
-  shim "$O/swapbin" runuser "rmdir '$H/skills' && ln -s '$O/victim' '$H/skills' && echo swapped > '$WORK/swapped'" "exec $REAL_RUNUSER \"\$@\""
+  shim "$O/swapbin" "$RUNNER" "rmdir '$H/skills' && ln -s '$O/victim' '$H/skills' && echo swapped > '$WORK/swapped'" "exec $REAL_RUNNER \"\$@\""
   PATH="$O/swapbin:$PATH" deploy "$H"
   check 'the swap happened after the checks' test -s "$WORK/swapped"
   check 'the deploy fails' not_code 0
@@ -915,7 +944,7 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 && command -v runuser >/d
   CASE='an install link swapped during a hand-over'
   H="$(account_home swap-target)"; mkdir -p "$O/links" "$O/roots"; chown nobody "$O/links"
   ln -s "$H" "$O/links/claude"; chown -h nobody "$O/links/claude"
-  shim "$O/swapbin2" runuser "rm '$O/links/claude' && ln -s '$O/roots' '$O/links/claude'" "exec $REAL_RUNUSER \"\$@\""
+  shim "$O/swapbin2" "$RUNNER" "rm '$O/links/claude' && ln -s '$O/roots' '$O/links/claude'" "exec $REAL_RUNNER \"\$@\""
   PATH="$O/swapbin2:$PATH" deploy "$O/links/claude"
   check 'exits 0' code_is 0
   check 'the install that was checked is deployed' has "$H/agents/code-reviewer.md"
@@ -939,7 +968,7 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 && command -v runuser >/d
   DEPLOY_CWD="$O/proj" SUDO_USER=nobody dev_deploy "$(newhome retired-roots)"
   check "nor for root's install under sudo" silent "$RETIRED"
 else
-  printf '  skip  hand-off cases of v5.2.0: need root, runuser and the nobody account\n'
+  printf '  skip  hand-off cases of v5.2.0: need root, the nobody account and runuser or sudo\n'
 fi
 
 CASE='the oldest Claude Code that is recent enough'
@@ -1092,6 +1121,213 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'the secret is not shown' silent 'qsecret'
 else
   printf '  skip  root path and hand-over cases: need root, the nobody account and runuser or sudo\n'
+fi
+
+# ── Gaps the reviews of v5.2.0 found ─────────────────────────────────────────
+
+CASE='a plugin whose name only contains ours'
+H="$(newhome plugin-near)"; D="$H/plugins/cache/mkt/noe-tools/1.0.0"
+write "$D/agents/reviewer.md" '---' 'name: code-reviewer' '---'
+write "$H/plugins/installed_plugins.json" "{\"plugins\":{\"noe-tools@mkt\":[{\"installPath\":\"$D\"}]}}"
+write "$H/settings.json" '{"enabledPlugins":{"noe-tools@mkt":true}}'
+deploy "$H" --strict
+check 'is not taken for this toolkit' code_is 0
+
+CASE='retired names the user has agents of their own for'
+H="$(newhome own-agents)"
+write "$H/agents/react-expert.md" '---' 'name: react-expert' '---'
+write "$H/CLAUDE.md" 'ask react-expert, then @agent-qa-engineer'
+dev_deploy "$H"
+check 'their own is not reported, @agent- is' says "$H/CLAUDE.md names 1 $RETIRED: qa-engineer."
+write "$WORK/own-project/.claude/agents/Backend_Developer.md" '---' 'name: backend-developer' '---'
+write "$WORK/own-project/CLAUDE.md" 'ask backend-developer'
+DEPLOY_CWD="$WORK/own-project" dev_deploy "$(newhome own-agents-2)"
+check "nor one of the project's" silent "$RETIRED"
+
+CASE='a large manifest where the deploy is started'
+write "$WORK/big-manifest/.claude-plugin/plugin.json" '{ "name": "noe",' '  "x": "' "$(head -c 70000 /dev/zero | tr '\0' x)" '" }'
+write "$WORK/big-manifest/CLAUDE.md" 'ask the solution-architect'
+DEPLOY_CWD="$WORK/big-manifest" dev_deploy "$(newhome big-manifest-home)"
+check 'is not read' says "$WORK/big-manifest/CLAUDE.md names 1 $RETIRED"
+
+CASE='a clone that fails, with a password in the address'
+OUT="$($BOUND bash "$SCRIPT" --repo-url 'https://user:secretpw@127.0.0.1:1/x?token=qsecret' --repo-dir "$WORK/cache-noclone" \
+  --claude-dir "$(newhome noclone)" </dev/null 2>&1)"; CODE=$?
+check 'fails' not_code 0
+check 'says which address' says 'https://127.0.0.1:1/x is reachable'
+check 'without the password' silent 'secretpw'
+check 'or the query' silent 'qsecret'
+
+if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
+   && { command -v runuser >/dev/null 2>&1 || command -v sudo >/dev/null 2>&1; }; then
+  V="$(cd "$(mktemp -d /tmp/noe-review-test.XXXXXX)" && pwd -P)"; chmod 755 "$V"
+  trap 'rm -rf "$WORK" "${OTHER:-}" "${O:-}" "${R:-}" "$V"' EXIT
+  mkdir -p "$V/drop"; chmod 777 "$V/drop"
+  NUID="$(id -u nobody)"; NGID="$(id -g nobody)"
+  stand_in() {  # directory, name, script lines
+    write "$1/$2" '#!/bin/sh' "${@:3}"; chmod 755 "$1" "$1/$2"
+  }
+  their_home() {  # name → an install that belongs to nobody
+    mkdir -p "$V/$1/.claude"; chown -R nobody "$V/$1"; printf '%s' "$V/$1/.claude"
+  }
+  review_run() {  # arguments of the deploy script; variables are set by the caller
+    OUT="$($BOUND bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$WORK/cache" "$@" </dev/null 2>&1)"; CODE=$?
+  }
+
+  CASE='a find without -gid, as BusyBox has'
+  stand_in "$V/nogid" find 'for a in "$@"; do [ "$a" = -gid ] && { echo "find: unrecognized: -gid" >&2; exit 1; }; done' \
+    "exec $(command -v find) \"\$@\""
+  mkdir -p "$V/grp"; chgrp 1234 "$V/grp"; chmod 775 "$V/grp"
+  PATH="$V/nogid:$PATH" deploy "$V/grp/.claude"
+  check 'a directory another group can write to is refused' code_is 4
+  check 'nothing is written there' lacks "$V/grp/.claude"
+  stand_in "$V/nofind" find "for a in \"\$@\"; do [ \"\$a\" = '$V/grp' ] && exit 1; done" "exec $(command -v find) \"\$@\""
+  chmod 755 "$V/grp"
+  PATH="$V/nofind:$PATH" deploy "$V/grp/.claude"
+  check 'a find that fails counts as open' code_is 4
+
+  CASE='a stage that cannot be removed'
+  stand_in "$V/rmbin" rm 'for last in "$@"; do :; done' \
+    "case \"\$last\" in /tmp/noe-deploy.*) [ -e '$V/drop/rm' ] || echo \"\$last\" > '$V/drop/rm'; [ \"\$last\" != \"\$(cat '$V/drop/rm')\" ] || exit 1;; esac" \
+    "exec $(command -v rm) \"\$@\""
+  H="$(their_home stuck)"; H2="$(newhome after-stuck)"
+  PATH="$V/rmbin:$PATH" deploy "$H" --claude-dir "$H2"
+  check 'the run goes on' code_is 0
+  check 'the next install is deployed' has "$H2/agents/code-reviewer.md"
+  check 'says what is left' says 'remove it by hand'
+  left="$(cat "$V/drop/rm" 2>/dev/null || true)"
+  check 'the source in it was taken back' grep -q '^drwx------.* root ' <<<"$(ls -ld "${left:-/nonexistent}/src" 2>/dev/null)"
+  case "$left" in /tmp/noe-deploy.*) rm -rf "${left:?}";; esac
+
+  CASE='a manifest of another account where root starts a deploy'
+  mkdir -p "$V/proj/.claude-plugin"; chown -R nobody "$V/proj"
+  write "$V/private.json" '{"name": "noe"}'; chmod 600 "$V/private.json"
+  ln -s "$V/private.json" "$V/proj/.claude-plugin/plugin.json"
+  stand_in "$V/grepbin" grep "for a in \"\$@\"; do [ \"\$a\" = '$V/proj/.claude-plugin/plugin.json' ] && echo opened >> '$V/drop/opened'; done" \
+    "exec $(command -v grep) \"\$@\""
+  H="$(newhome root-own)"; write "$H/CLAUDE.md" 'nothing here'
+  DEPLOY_CWD="$V/proj" PATH="$V/grepbin:$PATH" dev_deploy "$H"
+  check 'exits 0' code_is 0
+  check 'root does not open it' lacks "$V/drop/opened"
+
+  # As on macOS, where nobody is 4294967294 and BSD chown refuses the number.
+  CASE='a chown that refuses the number of an account'
+  stand_in "$V/bsdown" chown "for a in \"\$@\"; do case \"\$a\" in $NUID|$NUID:*|*:$NGID) echo 'chown: illegal group name' >&2; exit 1;; esac; done" \
+    "exec $(command -v chown) \"\$@\""
+  stand_in "$V/bsdown" chgrp "for a in \"\$@\"; do [ \"\$a\" = $NGID ] && { echo 'chgrp: illegal group name' >&2; exit 1; }; done" \
+    "exec $(command -v chgrp) \"\$@\""
+  H="$(their_home bsd-ids)"
+  PATH="$V/bsdown:$PATH" deploy "$H"
+  check 'is still handed over, by name' code_is 0
+  check 'the gates are installed' has "$H/agents/code-reviewer.md"
+
+  CASE='a stage that cannot be handed over'
+  stand_in "$V/nochown" chown 'case "$*" in */noe-deploy.*) echo "chown: refused" >&2; exit 1;; esac' "exec $(command -v chown) \"\$@\""
+  H="$(their_home no-chown)"; H2="$(newhome after-no-chown)"
+  PATH="$V/nochown:$PATH" deploy "$H" --claude-dir "$H2"
+  check 'that install is not deployed, exit 4' code_is 4
+  check 'says why' says 'could not be prepared'
+  check 'the next install is deployed' has "$H2/agents/code-reviewer.md"
+
+  # The group of an account's own, as on Ubuntu, and one shared by primary group.
+  CASE='a group-writable install of an account'
+  H="$(their_home upg)"; chgrp -R "$(id -gn nobody)" "$V/upg"; chmod -R 775 "$V/upg"
+  stand_in "$V/upgbin" id '[ "$*" = "-gn nobody" ] && { echo nobody; exit 0; }' "exec $(command -v id) \"\$@\""
+  stand_in "$V/upgbin" getent "[ \"\$*\" = 'group $NGID' ] && { echo 'nobody:x:$NGID:'; exit 0; }" \
+    "[ \"\$*\" = passwd ] && { cat '$V/accounts'; exit 0; }" "exec $(command -v getent || echo false) \"\$@\""
+  write "$V/accounts" "nobody:x:$NUID:$NGID::/nonexistent:/bin/false"
+  PATH="$V/upgbin:$PATH" deploy "$H"
+  check 'a group of its own is accepted' code_is 0
+  write "$V/accounts" "nobody:x:$NUID:$NGID::/nonexistent:/bin/false" "peer:x:4242:$NGID::/nonexistent:/bin/sh"
+  PATH="$V/upgbin:$PATH" deploy "$H"
+  check 'one that another account has as primary group is not' code_is 4
+
+  CASE='files root would run or read that anyone can write to'
+  write "$V/wbin/claude" '#!/bin/sh' "echo ran >> '$V/drop/claude-ran'" 'echo 9.9.9'
+  chmod 755 "$V/wbin"; chmod 777 "$V/wbin/claude"
+  PATH="$V/wbin:$PATH" deploy "$(newhome wfile)"
+  check 'such a claude is not run' lacks "$V/drop/claude-ran"
+  check 'says so' says "Not running claude: $V/wbin/claude"
+  mkdir -p "$V/whome"; write "$V/whome/.gitconfig" '[core]'; chmod 666 "$V/whome/.gitconfig"
+  HOME="$V/whome" review_run --claude-dir "$(newhome wcfg)"
+  check 'such a git settings file is not used' says "git runs without root's global settings"
+
+  CASE='a git too old for GIT_CONFIG_GLOBAL'
+  mkdir -p "$V/theirs/tpl/hooks" "$V/oldhome"
+  write "$V/theirs/tpl/hooks/post-checkout" '#!/bin/sh' "echo ran > '$V/drop/hook'"
+  chmod +x "$V/theirs/tpl/hooks/post-checkout"
+  write "$V/theirs/gitconfig" '[init]' "  templateDir = $V/theirs/tpl"
+  chown -R nobody "$V/theirs"; ln -s "$V/theirs/gitconfig" "$V/oldhome/.gitconfig"
+  stand_in "$V/oldgit" git '[ "$1" = --version ] && { echo "git version 2.25.1"; exit 0; }' \
+    "echo \"\$HOME\" >> '$V/drop/git-home'" 'unset GIT_CONFIG_GLOBAL' "exec $(command -v git) \"\$@\""
+  H="$(newhome old-git)"
+  OUT="$(HOME="$V/oldhome" PATH="$V/oldgit:$PATH" $BOUND bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$WORK/cache-oldgit" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+  check 'exits 0' code_is 0
+  check 'the hook is not run' lacks "$V/drop/hook"
+  check 'git has a private HOME' grep -q '/noe-githome\.' "$V/drop/git-home"
+
+  CASE='GIT_ variables without sudo'
+  OUT="$(GIT_TEMPLATE_DIR="$V/theirs/tpl" $BOUND bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$WORK/cache-su" --claude-dir "$(newhome su-env)" </dev/null 2>&1)"; CODE=$?
+  check 'are dropped too' grep -q 'Run as root: not using .*GIT_TEMPLATE_DIR' <<<"$OUT"
+  check 'the hook is not run' lacks "$V/drop/hook"
+
+  CASE='what a refusal says'
+  mkdir -p "$V/two/mine/.claude" "$V/tmp-theirs"
+  chown 54321 "$V/two"; chown -R nobody "$V/two/mine" "$V/tmp-theirs"
+  deploy "$V/two/mine/.claude"
+  check 'two accounts are named as the reason' says 'two accounts other than root control the path'
+  OUT="$(TMPDIR="$V/tmp-theirs" $BOUND bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$WORK/cache" --claude-dir "$(newhome tmp-said)" </dev/null 2>&1)"; CODE=$?
+  check 'a replaced TMPDIR is said' says "TMPDIR ($V/tmp-theirs) is not root's alone; using /tmp."
+
+  # What rsync prints is what the account's run prints.
+  CASE='output of a handed-over run that does not stop'
+  stand_in "$V/loud" rsync "if [ \"\$(id -u)\" != 0 ]; then head -c 5000000 /dev/zero | tr '\\0' x; exec sleep 40; fi" \
+    "exec $(command -v rsync) \"\$@\""
+  H="$(their_home loud)"; t0=$SECONDS
+  PATH="$V/loud:$PATH" review_run --claude-dir "$H"
+  check 'the run is ended' test "$((SECONDS - t0))" -lt 30
+  check 'is reported as not deployed' code_is 1
+  check 'says why' says 'wrote more than 4 MB of output'
+
+  CASE='bidi controls in the output of a handed-over run'
+  stand_in "$V/bidi" rsync 'if [ "$(id -u)" != 0 ]; then printf '\''BIDI:\342\200\256A\342\201\246B\342\200\223\342\201\251C\n'\''; fi' \
+    "exec $(command -v rsync) \"\$@\""
+  stand_in "$V/noperl" perl 'exit 127'
+  H="$(their_home bidi)"; WANT="BIDI:AB$(printf '\342\200\223')C"
+  bidi_line() { LC_ALL=C grep -a '^BIDI:' <<<"$OUT" | head -n 1; }
+  PATH="$V/bidi:$PATH" deploy "$H"
+  check 'are removed, other text kept' test "$(bidi_line)" = "$WANT"
+  if command -v setsid >/dev/null 2>&1 || ! { : </dev/tty; } 2>/dev/null; then
+    PATH="$V/noperl:$V/bidi:$PATH" deploy "$H"
+    check 'the same with iconv only' test "$(bidi_line)" = "$WANT"
+  else
+    printf '  skip  %s, without perl: needs setsid, or no terminal\n' "$CASE"
+  fi
+
+  CASE='an encoded colon in the mirror address'
+  stand_in "$V/urlbin" rsync "if [ \"\$(id -u)\" != 0 ]; then echo \"\${NOE_OFFICIAL_SKILLS_URL-unset}\" > '$V/drop/url'; fi" \
+    "exec $(command -v rsync) \"\$@\""
+  H="$(their_home url)"
+  NOE_OFFICIAL_SKILLS_URL='ssh://user%3Asecret@127.0.0.1/skills' PATH="$V/urlbin:$PATH" review_run --claude-dir "$H"
+  check 'is held back' grep -qx unset "$V/drop/url"
+
+  # An ACL long enough that a reader which stops early would end the writers.
+  CASE='a long macOS ACL'
+  if ! command -v getfacl >/dev/null 2>&1; then
+    mkdir -p "$V/longacl"
+    awk 'BEGIN { for (i = 0; i < 20000; i++) printf " %d: user:nobody allow add_file,search\n", i }' > "$V/entries"
+    chmod 644 "$V/entries"
+    stand_in "$V/macls" ls 'for last in "$@"; do :; done' \
+      "if [ \"\$last\" = '$V/longacl' ] && [ \"\$1\" = -ld ]; then echo 'drwxr-xr-x+ 2 root wheel 64 x'; exit 0; fi" \
+      "if [ \"\$last\" = '$V/longacl' ] && [ \"\$1\" = -lde ]; then cat '$V/entries'; exit 0; fi" \
+      "exec $(command -v ls) \"\$@\""
+    PATH="$V/macls:$PATH" deploy "$V/longacl/.claude"
+    check 'still refuses' code_is 4
+  else
+    printf '  skip  %s: getfacl is what reads an ACL here\n' "$CASE"
+  fi
+else
+  printf '  skip  root cases of the review: need root, the nobody account and runuser or sudo\n'
 fi
 
 # The official skills come from a small local repository here, never the network.

@@ -236,7 +236,7 @@ test('an approval fails closed on a refusing word, and the reading is told back'
     ['OTHER-2 - dont', ['OTHER-2']], ['OTHER-2 - pas encore', ['OTHER-2']], ['OTHER-2 - _not_ yet', ['OTHER-2']], ['OTHER-2 (declined)', ['OTHER-2']],
     ['OTHER-2, no wait', ['OTHER-2']], ['OTHER-2, not yet', ['OTHER-2']], ['NICE-IDEA, OTHER-2, none of these', ['NICE-IDEA', 'OTHER-2']],
     ['NICE-IDEA, OTHER-2 and OTHER-3 are rejected', ['NICE-IDEA', 'OTHER-2', 'OTHER-3']], ['OTHER-2 and OTHER-3', ['OTHER-2', 'OTHER-3']],
-    ['OTHER-2 OTHER-3', ['OTHER-2', 'OTHER-3']], ['OTHER-2; OTHER-3', ['OTHER-2', 'OTHER-3']], ['OTHER-2 please', ['OTHER-2']]]) {
+    ['OTHER-2 OTHER-3', ['OTHER-2', 'OTHER-3']], ['OTHER-2; OTHER-3', ['OTHER-2', 'OTHER-3']], ['OTHER-2 please', ['OTHER-2']], ['OTHER-2?', ['OTHER-2']], ['NICE-IDEA, OTHER-2 - ok?', ['NICE-IDEA', 'OTHER-2']]]) {
     for (const id of ids) {
       const g = fixture(); g.say(`approve scope: ${line}`);
       assert.match(g.lock(`${id}=y`).text, /not on the roadmap/, `${line} -> ${id}`);

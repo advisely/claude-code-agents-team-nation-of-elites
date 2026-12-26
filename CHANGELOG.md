@@ -81,7 +81,26 @@ that file again.
   another account controls.
 
 ### Fixed: PowerShell deploy
-PS_SECTION
+- Links inside the managed folders are never followed: not by the backup,
+  the copy, the purge of retired files or the removal of empty folders
+  (KI-002). A linked folder under `agents` or `skills` is therefore no longer
+  backed up, listed or validated.
+- A backup that fails for one install no longer stops the others; the run
+  goes on, ends with exit 1 and names the install (KI-003).
+- A repo cache that another account can write to, or one in a `TEMP` outside
+  your profile, is not used: the clone goes to a private folder that is
+  removed when the run ends (KI-004).
+- A link on the way to a target is refused when the run is elevated too,
+  for folders and for the two manifest files. This includes folders that a
+  cloud-sync client replaces by placeholders.
+- "Your own profile" is read from the account's token, not from
+  `USERPROFILE`, so a changed variable cannot widen it. `-ListHomes` lists
+  only what it would deploy to, and `-AllHomes` says what it left out.
+- A repo cache or a home written with short (8.3) names no longer cuts
+  relative paths wrong, which had made identical files look different
+  (found by the Windows runner).
+- An agent of another plugin that shares a name is a note (KI-017), and a
+  `CLAUDE.md` that names retired agents is reported (KI-018), as in Bash.
 
 ### Added
 - **A deploy warns when a `CLAUDE.md` still names retired v4 agents (KI-018)**:

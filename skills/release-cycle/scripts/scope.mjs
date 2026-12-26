@@ -347,6 +347,7 @@ function readApproval(text) {
   const voided = (n) => ({ ids: [], titles: [], refused: pieces.slice(n, n + 1), unread: [] });
   for (const [n, piece] of pieces.entries()) {
     if (/^(?:"[^"]*"|“[^”]*”)$/.test(piece)) { titles.push(piece.slice(1, -1).trim().toLowerCase()); continue; }
+    if (piece.includes('?')) return voided(n); // a question approves nothing
     const words = piece.split(/\s+/);
     if (words.length === 1 && idLike(bare(piece))) { ids.push(bare(piece).toLowerCase()); continue; }
     const lead = piece.match(/^(\S+?)(?::\s+|\s+[-–—]\s+|\s+\()(.*)$/);
