@@ -13,12 +13,6 @@ description: Django best practices, ORM optimization, and REST API patterns for 
 - Structuring Django projects for scalability
 - Following Django and DRF best practices
 
-## Target Agents
-
-- `django-expert` - Primary user for Django-specific development
-- `backend-developer` - General backend development with Django
-- `api-architect` - REST API design using Django REST Framework
-
 ## Core Patterns
 
 ### 1. API View Architecture

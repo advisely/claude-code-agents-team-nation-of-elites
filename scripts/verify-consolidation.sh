@@ -20,13 +20,15 @@ for d in pipeline-full-build pipeline-review; do
   [ -d "skills/$d" ] && { note FAIL "AC1 skills/$d still exists"; fail=1; } || note ok "AC1 skills/$d removed"
 done
 
-# AC2 — no live references to the deleted skills (CHANGELOG, specs/plans, and the
-# gitignored SDD workspace are records of the work, not references from the product)
+# AC2 — no live references to the deleted skills (CHANGELOG, specs/plans, the
+# docs/archive/ history moved out of CHANGELOG in v5.0.0, and the gitignored SDD
+# workspace are records of the work, not references from the product)
 # Scripts count too: deploy_agents.{sh,ps1} probed for a deleted skill path and
 # warned on every correct v4.0.0 install, which an .md-only sweep cannot see.
 refs=$(grep -rln 'pipeline-review\|pipeline-full-build\($\|[^-]\)' \
         --include='*.md' --include='*.json' --include='*.sh' --include='*.ps1' . 2>/dev/null \
         | grep -v node_modules | grep -v CHANGELOG.md | grep -v docs/superpowers/ \
+        | grep -v docs/archive/ \
         | grep -v '\.superpowers/' | grep -v 'scripts/verify-consolidation.sh' || true)
 [ -z "$refs" ] && note ok "AC2 no live refs to deleted skills" \
   || { note FAIL "AC2 live refs remain in: $(echo "$refs" | tr '\n' ' ')"; fail=1; }
@@ -37,6 +39,9 @@ refs=$(grep -rln 'pipeline-review\|pipeline-full-build\($\|[^-]\)' \
 AGENTS=$(grep -rhoE '^name: [a-z0-9-]+' agents/ 2>/dev/null | sed 's/^name: //' | sort -u)
 # Template placeholder tokens used as generic examples in docs, not real names.
 PLACEHOLDERS='skill-name|agent-name|display-name|default-enabled'
+# Claude Code's built-in agent types. v5.0.0 delegates to these by name, so the
+# docs reference them even though no file in agents/ defines them.
+BUILTIN_AGENTS='general-purpose'
 missing=""
 for f in CONTRIBUTING.md docs/rules/skills-integration.md; do
   [ -f "$f" ] || continue
@@ -45,6 +50,7 @@ for f in CONTRIBUTING.md docs/rules/skills-integration.md; do
     grep -qx "$n" <<<"$AGENTS"          && continue
     grep -qE "^($EXTERNAL)$" <<<"$n"    && continue
     grep -qE "^($PLACEHOLDERS)$" <<<"$n" && continue
+    grep -qE "^($BUILTIN_AGENTS)$" <<<"$n" && continue
     missing="$missing $f:$n"
   done
 done

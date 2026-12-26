@@ -8,7 +8,7 @@
 - **Date:** [YYYY-MM-DD]
 - **Artifact type:** [feature spec | bug fix | architecture proposal | ...]
 - **Artifact:** [path(s), PR/diff ref, or inline text below]
-- **Panel:** [chair] (chair), [member], [member], ...
+- **Panel:** [chair lens] (chair), [lens], [lens], ...
 
 ## Question
 [The single question the council must answer.]
@@ -24,12 +24,12 @@ approve / approve-with-changes / reject / needs-info
 [Deadlines, compatibility, budget, compliance, stack limits.]
 
 ## Pre-read digest (optional)
-[Haiku 5.5 sweep output: paths with line ranges, call sites, current behavior, related tests/docs.]
+[Haiku sweep output: paths with line ranges, call sites, current behavior, related tests/docs.]
 ```
 
 ## 2. Pre-Read Dispatch (optional, `model: haiku`)
 
-Dispatch with a read-only agent type (`Explore`, or a roster agent with only Read/Grep/Glob) and per-invocation `model: haiku`.
+Dispatch with the read-only `Explore` agent and per-invocation `model: haiku`.
 
 ```text
 Read-only fact-gathering sweep for a council review. Today is [YYYY-MM-DD].
@@ -40,9 +40,10 @@ Facts only. No judgment, no recommendations. Do not edit, create, or delete file
 
 ## 3. Member Dispatch Lines
 
-Add to every member brief, after the shared brief:
+Open every lens seat's brief with its lens line from [panels.md](panels.md), then the shared brief, then these lines. A gate seat gets no lens line. Dispatch a lens seat as a `general-purpose` agent with the model on the call; dispatch a gate seat as `code-reviewer` or `cyber-sentinel`.
 
 ```text
+[Lens line, e.g. "You review as an SRE: SLO impact, failure and recovery behavior, observability, capacity, and the on-call burden."]
 You are a member of a council of experts reviewing the artifact in the brief.
 Review only that artifact and the question asked. If you see an out-of-scope concern, note it in one line at the end; do not pursue it.
 This is a read-only review: do not edit, create, or delete files. Report findings only.
@@ -51,10 +52,16 @@ Keep working until the review is complete, and only stop to ask when you can't g
 Return findings and evidence in the member report format below. Do not include your reasoning process.
 ```
 
+For a gate seat (`code-reviewer`, `cyber-sentinel`), add:
+
+```text
+Your memory directory is excepted from the read-only rule. Use the member report format below in place of your default report format.
+```
+
 ## 4. Member Report Format
 
 ```markdown
-## [agent-id] report
+## [lens] report
 
 | # | Severity | Ref | Finding | Evidence | Recommendation | Confidence |
 |---|----------|-----|---------|----------|----------------|------------|
@@ -68,8 +75,8 @@ Return findings and evidence in the member report format below. Do not include y
 
 ```text
 Council cross-critique on item [#]: [topic]. Ref: [file:line / section].
-Position A ([agent-id]): [one-paragraph summary].
-Position B ([agent-id]): [one-paragraph summary].
+Position A ([lens]): [one-paragraph summary].
+Position B ([lens]): [one-paragraph summary].
 Reply with: agree with A / agree with B / refine, plus evidence (file:line or section) and a confidence.
 Read-only. Answer this item only.
 ```
@@ -82,20 +89,20 @@ Read-only. Answer this item only.
 | Field | Value |
 |-------|-------|
 | Decision | approve / approve-with-changes / reject / needs-info |
-| Chair | [agent-id] |
-| Panel | [agent-ids] |
+| Chair | [lens] |
+| Panel | [lenses] |
 | Rounds | independent + [critique on N items / no critique] |
 | Findings | Critical [n] / High [n] / Medium [n] / Low [n] |
 
 ## Required Changes (ranked)
-| # | Severity | Ref | Change | Owner role | Raised by |
+| # | Severity | Ref | Change | Owner (files or person) | Raised by |
 |---|----------|-----|--------|------------|-----------|
 
 ## Recommended Changes (non-blocking)
 - [...]
 
 ## Dissent
-- [agent-id]: [position and reason, one line]
+- [lens]: [position and reason, one line]
 
 ## Open Questions
 - [Question, who can answer it, whether it blocks]

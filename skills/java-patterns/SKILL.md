@@ -13,12 +13,6 @@ description: Java Spring Boot patterns, dependency injection, REST APIs, JPA/Hib
 - Enterprise Java application development
 - Following Spring best practices
 
-## Target Agents
-
-- `java-expert` - Primary user for Java development
-- `backend-developer` - Backend development with Java/Spring
-- `api-architect` - REST API design with Spring Boot
-
 ## Core Patterns
 
 ### 1. Layered Architecture

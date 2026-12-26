@@ -13,12 +13,6 @@ description: Algorithmic trading patterns, risk management, order execution, bac
 - Backtesting trading strategies
 - Building fintech applications
 
-## Target Agents
-
-- `financial-systems-expert` - Primary user
-- `backend-developer` - Trading system backend
-- `data-scientist` - Strategy development
-
 ## Core Patterns
 
 ### 1. Order Management System

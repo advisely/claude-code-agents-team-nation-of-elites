@@ -13,12 +13,6 @@ description: Vue.js 3 Composition API patterns, state management with Pinia, and
 - Building reactive user interfaces
 - Following Vue.js best practices
 
-## Target Agents
-
-- `vue-expert` - Primary user for Vue development
-- `frontend-developer` - General frontend development with Vue
-- `nextjs-expert` - When using Nuxt.js (Vue meta-framework)
-
 ## Core Patterns
 
 ### 1. Composition API

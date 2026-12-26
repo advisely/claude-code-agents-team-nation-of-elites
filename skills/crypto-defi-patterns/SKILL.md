@@ -13,12 +13,6 @@ description: Cryptocurrency trading, DeFi protocols, smart contract interaction,
 - Developing crypto wallets
 - Building blockchain applications
 
-## Target Agents
-
-- `crypto-api-developer` - Primary user
-- `backend-developer` - Crypto backend systems
-- `financial-systems-expert` - Crypto trading
-
 ## Core Patterns
 
 ### 1. Web3 Integration with ethers.js

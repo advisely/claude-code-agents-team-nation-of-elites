@@ -13,13 +13,6 @@ description: React architecture, hooks patterns, and performance optimization fo
 - Managing state effectively
 - Following React best practices
 
-## Target Agents
-
-- `react-expert` - Primary user for React development
-- `react-typescript-expert` - Type-safe React development
-- `frontend-developer` - General frontend development with React
-- `nextjs-expert` - Next.js-specific patterns
-
 ## Core Patterns
 
 ### 1. Component Architecture

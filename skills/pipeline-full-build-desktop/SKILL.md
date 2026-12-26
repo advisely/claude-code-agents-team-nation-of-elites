@@ -17,11 +17,7 @@ The core difference from a server release: a cloud deploy ships to infrastructur
 
 ## Target Agents
 
-- `devops-engineer` — Primary pipeline operator
-- `qa-engineer` — Packaged-binary, first-run, offline, and clean-VM validation
 - `cyber-sentinel` — Code signing, notarization, and supply chain verification
-- `chief-operations-orchestrator` — Release coordination
-- `documentation-specialist` — Project and Claude doc updates
 
 ## Configuration
 

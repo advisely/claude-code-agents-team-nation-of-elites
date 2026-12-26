@@ -13,12 +13,6 @@ description: Go (Golang) patterns, concurrency, interfaces, error handling, and 
 - Writing idiomatic Go code
 - Building CLI tools and APIs
 
-## Target Agents
-
-- `go-expert` - Primary user for Go development
-- `backend-developer` - Backend development with Go
-- `api-architect` - API design with Go
-
 ## Core Patterns
 
 ### 1. Struct and Interface Patterns

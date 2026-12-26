@@ -16,9 +16,6 @@ description: OWASP Top 10 security checklist, vulnerability scanning, and securi
 ## Target Agents
 
 - `cyber-sentinel` - Primary user for security analysis
-- `backend-developer` - Secure backend implementation
-- `frontend-developer` - Frontend security practices
-- `devops-engineer` - Infrastructure security
 
 ## OWASP Top 10 (2021) Security Checklist
 

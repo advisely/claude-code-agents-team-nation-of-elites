@@ -1,16 +1,16 @@
 # Skills Integration
 
-## Skills vs Agents: Complementary Systems
+## Skills vs Agents
 
 | Aspect | Agents | Skills |
 |--------|--------|--------|
-| **Role** | Team members (orchestrators & specialists) | Training manuals & toolkits |
+| **What ships** | Two gates: `code-reviewer`, `cyber-sentinel` | 35 skills |
 | **Location** | `~/.claude/agents/` | `~/.claude/skills/` |
-| **Purpose** | Who performs work | What knowledge they access |
-| **Loading** | Task-based spawning | Progressive disclosure (3 levels) |
+| **Purpose** | An independent, restricted context with its own memory | Knowledge and procedures any session or worker can load |
+| **Loading** | Spawned for a review | Progressive disclosure (3 levels) |
 | **Format** | Markdown with YAML frontmatter | `SKILL.md` with bundled resources |
 
-**Key Principle**: Agents USE skills. A Backend Developer (agent) might invoke `django-patterns` (knowledge) or `xlsx` (tool).
+**Key principle:** expertise lives in skills and in the brief, not in agent files. A worker briefed as a Django developer loads `django-patterns`; no Django agent exists. An agent file is justified only when the work needs something a brief cannot set. Rules: [delegation.md](delegation.md).
 
 ## Progressive Disclosure Architecture
 
@@ -18,47 +18,28 @@
 2. **Level 2: Core Instructions** (Loaded when relevant) - Full `SKILL.md` with procedures
 3. **Level 3: Additional Resources** (On-demand) - Referenced files, scripts, templates
 
-## Agent-Skill Mapping
+## Who Loads Which Skill
 
-**Engineering Division:**
-- `backend-developer`, `django-expert`, `laravel-expert` → Framework pattern skills
-- `frontend-developer`, `react-expert`, `vue-expert` → UI framework skills
-- `documentation-specialist` → pdf, docx, pptx skills
+Nothing is preloaded. A skill enters context when the session or a worker invokes it.
 
-**Quality Assurance:**
-- `qa-engineer`, `automated-test-scripter` → pytest-patterns, silent-failure-audit, semgrep-sast skills
-- `visual-regression-specialist` → canvas-design, artifacts-builder skills
-- `code-reviewer` → semgrep-sast, silent-failure-audit, pipeline-quality skills
-
-**SecOps & Infrastructure:**
-- `devops-engineer` → github-actions, kubernetes-deployment, semgrep-sast, pipeline-quality, pipeline-full-build-cloud, pipeline-full-build-desktop skills
-- `cyber-sentinel` → security-audit, silent-failure-audit, semgrep-sast skills
-
-**Content & Localization Wing:**
-- `book-author`, `book-editor`, `publishing-specialist`, `translation-localization-specialist` → humanizer skill
-
-**Business Development Wing:**
-- `proposal-architect`, `social-media-strategist`, `lead-generation-specialist`, `client-success-manager`, `business-development-manager` → humanizer skill
-
-**Orchestrators:**
-- `integration-specialist` → mcp-builder skill for external integrations
-- `chief-operations-orchestrator` → skill-creator for new capability development; council-of-experts for complex or multi-artifact reviews
-
-**Council seats (council-of-experts):**
-- `functional-analyst` → scribe for spec, AC, and traceability questions
-- `code-reviewer` → gate seat when code is in scope
-- `cyber-sentinel` → gate seat when security is in scope
+| Loaded by | Skills |
+|-----------|--------|
+| The main session | Workflow skills (below), and any pattern skill the task calls for |
+| A worker (`general-purpose`) | The skills its brief names, e.g. `react-patterns` with `typescript-patterns` |
+| `code-reviewer` | `semgrep-sast`, `silent-failure-audit` when the brief asks for that pass |
+| `cyber-sentinel` | `security-audit`, `semgrep-sast`, `silent-failure-audit` |
+| Prose deliverables (proposals, books, posts) | `humanizer` |
 
 ## Workflow Skills
 
-35 custom skills ship in `skills/`. The workflow skills run in the main session and orchestrate agents rather than adding knowledge:
+35 custom skills ship in `skills/`. The workflow skills run in the main session and direct the work rather than adding knowledge:
 
 | Skill | Use |
 |-------|-----|
 | `feature-workflow` | 7-phase feature build with quality gates |
 | `quick-fix` | 4-step diagnose, fix, test, output |
 | `pr-ready` | Quality checks, commit, push, PR, optional release |
-| `council-of-experts` | Standard way to convene a panel of experts: 3-5 roster agents chosen by artifact type, independent review, one cross-critique round, ranked verdict. Runs in the main session so the user can steer; an optional Haiku 5.5 pre-read gathers facts only, never a panel seat |
+| `council-of-experts` | Standard way to convene a panel of experts: 3-5 lenses chosen by artifact type, each run as an independent agent, one cross-critique round, ranked verdict. Runs in the main session so the user can steer; an optional `haiku` pre-read gathers facts only, never a panel seat |
 | `release-cycle` | One release from roadmap to production. A hook refuses edits, commits, pushes, tags, and deploys outside the roadmap items locked at the start. Started only by the user; needs Node 18+ and git |
 
 ## Cross-Surface Availability

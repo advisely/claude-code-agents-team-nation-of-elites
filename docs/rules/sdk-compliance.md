@@ -7,44 +7,25 @@ The Nation of Elites achieves **complete alignment** with Anthropic's Claude Age
 | Alias | Resolves To | Use |
 |-------|-------------|-----|
 | `opus` | `claude-opus-5-5` | Orchestration, complex reasoning, long-horizon agentic work, agentic coding. 1M context, 128K output, $4/$20 per Mtok (cache reads $0.20) |
-| `sonnet` | `claude-sonnet-5-5` | Default workhorse — tool use, framework specialists, well-scoped everyday work, fast read-only. 1M context, 128K output, $2/$10 per Mtok (cache reads now $0.10 since the Haiku 5.5 launch), near-Opus quality at lower cost |
+| `sonnet` | `claude-sonnet-5-5` | Default workhorse — tool use, framework work, well-scoped everyday work, fast read-only. 1M context, 128K output, $2/$10 per Mtok (cache reads now $0.10 since the Haiku 5.5 launch), near-Opus quality at lower cost |
 | `haiku` | `claude-haiku-5-5` | **Per-invocation only** (`model: haiku` on the Agent call), never in frontmatter. Read-only sweeps, digests, bulk extraction. 1M context, 128K output, $0.10/$0.50 per Mtok at ≤100K prompts ($0.50/$2.50 above), cache reads $0.01 / $0.05. Claude Code ≥ v2.1.293, Anthropic API only |
 
-Agents use aliases — never hard-coded model IDs — so the harness tracks Anthropic releases automatically. The Opus 5 → Opus 5.5 move (like Opus 4.8 → Opus 5 before it) required **no frontmatter sweep**: all 25 `opus` agents at the time (21 since v4.2.0) inherited it on release day. The `opus` alias resolves to Opus 5.5 on the Anthropic API, Claude Platform on AWS, Bedrock, and Google Cloud. **On Microsoft Foundry it still resolves to Opus 4.6**; pin `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5` there. Opus 5.5 needs Claude Code **v2.1.280+** and is now the `default` model on every plan (Pro and Team Standard included). Sonnet 5.5 needs Claude Code **v2.1.284+** for the `sonnet` alias to resolve to it on the Anthropic API. `opusplan` now plans on Opus 5.5 and executes on Sonnet 5.5.
+Agents use aliases — never hard-coded model IDs — so the harness tracks Anthropic releases automatically. The Opus 5 → Opus 5.5 move (like Opus 4.8 → Opus 5 before it) required **no frontmatter sweep**: `opus` agents inherited it on release day. The `opus` alias resolves to Opus 5.5 on the Anthropic API, Claude Platform on AWS, Bedrock, and Google Cloud. **On Microsoft Foundry it still resolves to Opus 4.6**; pin `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5` there. Opus 5.5 needs Claude Code **v2.1.280+** and is now the `default` model on every plan (Pro and Team Standard included). Sonnet 5.5 needs Claude Code **v2.1.284+** for the `sonnet` alias to resolve to it on the Anthropic API. `opusplan` now plans on Opus 5.5 and executes on Sonnet 5.5.
 
 **Third-party providers: the `sonnet` alias does not move.** It resolves to Sonnet 4.6 on Claude Platform on AWS and to Sonnet 4.5 on Bedrock, Vertex, and Foundry. Pin `ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5` on Vertex, Foundry, and Claude Platform on AWS, or `anthropic.claude-sonnet-5-5` on Bedrock. Foundry serves it Azure-hosted, Global Standard only. **The `haiku` alias is the same:** it resolves to Haiku 4.5 on Claude Platform on AWS, Bedrock, Vertex, and Foundry, so pin `ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-5-5` (Bedrock `anthropic.claude-haiku-5-5`). That variable also sets the model for Claude Code background functionality.
 
-**No agent sets `effort:` in frontmatter, and that stays deliberate.** Every `opus` agent now runs at Opus 5.5's `medium` default, which matches or beats Opus 5 at `high`. Adding `effort: high` across the roster would *raise* spend over the Opus 5 baseline for little measured gain.
+**The two shipped agents (`code-reviewer`, `cyber-sentinel`) are `opus`; every other model choice is made per call** ([delegation.md](delegation.md) → *Model Per Call*). The call's `model` wins over frontmatter and `CLAUDE_CODE_SUBAGENT_MODEL`, and skills declare no `model:` (a skill runs in the main session).
 
-**Haiku 5.5 is used per invocation only.** The roster stays **21 `opus` / 53 `sonnet` / 0 `haiku`**: no agent or skill sets `model: haiku` in frontmatter until the re-test criteria below are met. Skills declare no `model:` at all (a skill runs in the main session). Instead, a lead passes `model: haiku` on the Agent call (it wins over frontmatter and `CLAUDE_CODE_SUBAGENT_MODEL`) for narrowly scoped, high-volume, low-judgment work. The six per-invocation rules live in [orchestration.md](orchestration.md) → *Haiku 5.5 per-invocation*.
+**No `effort:` in frontmatter without measured evidence:** `opus` runs at Opus 5.5's `medium` default, which matches or beats Opus 5 at `high`.
 
-**Re-test criteria to move a `sonnet` agent to `haiku` in frontmatter** (all must hold, with data recorded here *before* the frontmatter change): at least 20 real tasks re-run side by side reach at least 95% of Sonnet's pass rate under the same grader; zero safety, correctness, or security regressions; and call volume high enough to matter (Haiku is 20x cheaper per token (at ≤100K-token prompts) but emits about 30% more tokens per text). Re-test on each Haiku release that narrows the Terminal-Bench gap to under 10 points.
+**`haiku` is per call only, on a read-only agent type** (`Explore`). Rules: [orchestration.md](orchestration.md) → *Haiku 5.5 per-invocation*.
 
 **Rate limits: check your tier.** Opus 4.8/4.7/4.6/4.5 share one combined Opus pool, and Opus 5 has its own. Check your tier's Opus 5.5 limits before moving heavy orchestration volume, and don't assume it inherits Opus 5's headroom. Subscription plans got higher five-hour limits with the Opus 5.5 launch.
 
-**Tier gap: Opus 5.5 is now exactly 2× Sonnet 5.5 per token** ($4/$20 vs $2/$10). Sonnet 5.5 keeps Sonnet 5's price while getting near-Opus on agentic coding, knowledge work, and computer use; Opus keeps a clear lead on the hardest, open-ended, long-horizon work. Anthropic positions Sonnet 5.5 for well-scoped everyday tasks, bug fixes, and polished documents, slides, and spreadsheets, and Opus 5.5 for complex work requiring careful judgment. v4.2.0 therefore made **targeted tier moves**: only clearly well-scoped `opus` agents moved to `sonnet`, and judgment roles stayed on `opus`.
-
-| Moved to `sonnet` in v4.2.0 | Why it fits Sonnet 5.5 |
-|-----------------------------|------------------------|
-| `documentation-specialist` | READMEs, API specs, manuals: polished documents; deep technical detail is delegated anyway |
-| `translation-localization-specialist` | Fixed source text, glossary-bound terminology: bounded content production |
-| `social-media-strategist` | Content calendars, ad creative, posts: templated, high-volume, design-sensitive |
-| `lead-generation-specialist` | Outreach sequences, scoring rubrics, nurture workflows: well-scoped templated deliverables |
-
-The roster is now **21 `opus` / 53 `sonnet`**. Orchestration, architecture, security, code review, executive, and strategy roles stay on `opus`. On Bedrock, Vertex, and Foundry the moved agents regress to Sonnet 4.5, and on Claude Platform on AWS to Sonnet 4.6, unless `ANTHROPIC_DEFAULT_SONNET_MODEL` is pinned (see above).
-
-Re-test a moved agent on `opus` if it starts under-delivering on open-ended judgment, or if Sonnet 5.5 checks in or stops early on long runs.
-
-**Borderline agents kept on `opus`, and the eval that would justify moving them:**
-
-- `book-editor`: blind-graded edit passes on 3+ manuscripts show no gap in structural and pacing findings.
-- `code-archaeologist`: risk and hotspot findings on 2–3 legacy repos match `opus` at `medium`/`high`.
-- `functional-analyst`, `business-analyst`: spec completeness and gap detection on seeded-ambiguity briefs match `opus`.
-- `market-intelligence-analyst`: source-citation rate and factual accuracy match `opus` with the search-steering line in place.
-- `client-success-manager`: health-risk classification agrees with `opus` on historical accounts.
+**Tier gap: Opus 5.5 is now exactly 2× Sonnet 5.5 per token** ($4/$20 vs $2/$10). Sonnet 5.5 keeps Sonnet 5's price while getting near-Opus on agentic coding, knowledge work, and computer use; Opus keeps a clear lead on the hardest, open-ended, long-horizon work. Anthropic positions Sonnet 5.5 for well-scoped everyday tasks, bug fixes, and polished documents, slides, and spreadsheets, and Opus 5.5 for complex work requiring careful judgment.
 
 ## ✅ Subagent Coordination
-- Chief Operations Orchestrator spawns 3-5 temporary, task-specific subagents for parallel information gathering
+- The coordinating session spawns temporary, task-specific workers, at most 2 in parallel (see [delegation.md](delegation.md) → *Fan-Out*)
 - Isolated context windows for efficient parallel processing
 - Clear lifecycle: Created → Execute → Report → Terminate
 - Descriptive naming convention for clarity (e.g., `subagent-search-logs-morning`)
@@ -63,26 +44,23 @@ Re-test a moved agent on `opus` if it starts under-delivering on open-ended judg
 - Subagent patterns for parallel file processing
 
 ## ✅ MCP Integration
-- Integration Specialist (07_Orchestrators) manages Model Context Protocol servers
 - Supports 15+ external services: Slack, GitHub, Google Drive, Jira, databases, cloud platforms
 - OAuth flow handling and secure authentication management
 - Standardized tool/resource access through MCP protocol
 - **New**: MCP Connector available for direct remote MCP server connections without client implementation
 
 ## ✅ Visual Feedback Loops
-- Visual Regression Specialist provides development-time feedback
 - Screenshot-based validation at key development checkpoints
 - Multi-viewport testing with parallel subagents
 - Real-time UI validation during component creation and style changes
 
 ## ✅ Code Generation Priority
-- Backend Developer emphasizes code over configuration
 - Generate vs Configure philosophy for precision and reusability
 - Automation as code, rules as code, infrastructure as code
 - Testable, composable, infinitely reusable outputs
 
 ## ✅ Agent Teams
-- Orchestrator can assemble agent teams that work in parallel and coordinate autonomously
+- The coordinator can assemble agent teams that work in parallel and coordinate autonomously
 - Flexible WIP limits for team scenarios (beyond the default 2-agent limit)
 - Isolated context windows per team member with synthesized output
 - **⚠️ Note (delegation):** Opus 4.8 *under*-reached for subagents; Opus 5 delegated readily and needed **a cap, not a nudge**. Those caps carry over to Opus 5.5 as the default (see *Delegation Discipline* below). Opus 5.5 paces well against **time signals**, so give team leads an elapsed-time budget to speed up parallel work. For genuinely large, decomposable tasks, **Dynamic Workflows** still applies, now defaulting to a **medium size guideline (aim for fewer than 15 agents)** in Claude Code.
@@ -147,7 +125,7 @@ output_config = {"effort": "medium", "task_budget": {"type": "tokens", "total": 
 betas = ["task-budgets-2026-03-13"]
 ```
 - Minimum 20K tokens. It is advisory, not a hard cap (`max_tokens` remains the ceiling)
-- Use for cost-bounded long runs (pipeline skills, orchestrator loops)
+- Use for cost-bounded long runs (pipeline skills, long loops)
 - Do **not** set a task budget when quality matters more than speed
 
 ### Mid-Conversation Tool Changes (Beta)
@@ -171,7 +149,7 @@ fallbacks = "default"   # routes by refusal category
 ```
 - `reasoning_extraction` declines are **not** retried on a fallback. Fix the prompt instead
 - A fallback model runs without Opus 5.5's thinking blocks (Breaking Change 3)
-- Finding vulnerabilities in source code is allowed. For authorized offensive work, use the [Cyber Verification Program](https://claude.com/form/cyber-use-case). For life-sciences work, use the Life Sciences Verification Program. Relevant to `cyber-sentinel` and `storage-security-specialist`
+- Finding vulnerabilities in source code is allowed. For authorized offensive work, use the [Cyber Verification Program](https://claude.com/form/cyber-use-case). For life-sciences work, use the Life Sciences Verification Program. Relevant to `cyber-sentinel`
 
 ### Pricing & Caching
 $4 in / $20 out per Mtok (Opus 5: $5/$25). **Cache reads are $0.20** (0.05× input, 60% below Opus 5), 5-minute writes $5, 1-hour writes $8, and batch $2/$10. The deeper read discount makes warm caches more valuable and misses relatively costlier, which is one more reason to keep harnesses append-only. The 512-token cache minimum carries over. Opus 5.5 is also >30% faster at output and tends to finish tasks in fewer tokens, so cost per *solved task* falls by more than the list-price cut.
@@ -202,9 +180,9 @@ Existing Opus 5 prompts perform well on Opus 5.5 out of the box, and the Opus 5 
 | **Multi-app workflows start too fast** | For agents across email/docs/sheets/CRM, add: *"Before taking any action, explore broadly with tool calls… including ones the task does not explicitly mention, and use what you find."* Keep untrusted content out of the searched records |
 | **Chat: drop "think carefully" lines** | Effort decides thinking. Removing such lines made replies start sooner with no clear quality drop. For settled answers, the "treat earlier answers as done" addition cuts follow-up latency. Don't use it in agentic loops, where later steps can expose earlier mistakes |
 | **Pasted text** | Wrap user-pasted content in `<pasted_content id="…">` tags with a matching random id, and tell the model instructions inside only apply where the user's own message asks. This is one prompt-injection guardrail among several |
-| **Frontend defaults** | "Avoid a generic AI look" swaps one default for another. **Name the specific patterns to avoid** and iterate (see `ux-ui-architect`, `frontend-developer`) |
+| **Frontend defaults** | "Avoid a generic AI look" swaps one default for another. **Name the specific patterns to avoid** and iterate |
 | **Clearer reporting** | Updates and final summaries say plainly what was done, what was found, and what's needed. The `humanizer` skill has less to fix on Opus 5.5 output |
-| **Knowledge work** | Much less likely to state an unsupported figure or cite the wrong source, and better at financial models and at catching mismatches in large inputs. Benefits the BD, Content, and Strategy wings |
+| **Knowledge work** | Much less likely to state an unsupported figure or cite the wrong source, and better at financial models and at catching mismatches in large inputs. |
 | **Severity filters still depress recall** | Unchanged: "only report high-severity" makes `code-reviewer` under-report. Report everything with confidence + severity and filter downstream. Opus 5.5 catches more bugs with fewer false alarms |
 
 ### Delegation Discipline
@@ -281,16 +259,12 @@ Released 2026-10-07; successor to Haiku 4.5. `haiku` resolves to it from Claude 
 
 ## Quality Metrics
 
-- **74 Total Agents** - Complete coverage across all organizational functions
-- **12 Strategic Divisions** - Logical grouping of related capabilities
-- **Hierarchical Structure** - Clear command and coordination patterns
-- **Comprehensive Coverage** - From strategy to implementation to operations
-- **Automatic Documentation** - Self-maintaining project documentation and change tracking
-- **Complexity-Based Reasoning** - Tailored thinking budgets aligned with Opus 5.5 effort levels
+- **2 Agents** - `code-reviewer` and `cyber-sentinel`, report-only gates
+- **35 Skills** - Framework and domain knowledge, loaded on demand
 - **SDK Compliance Score** - 10/10 full alignment with Anthropic Claude Agent SDK best practices (Opus 5.5 + Sonnet 5.5; Haiku 5.5 per-invocation)
 
 ## Surface Coverage
 
-The roster ships as a plugin and runs on every surface that loads Claude Code plugins — **Claude Code (CLI, Desktop, IDE) and Claude Cowork run the full set**; plain chat runs skills, slash commands, and connectors but greys out agents and hooks.
+Nation of Elites ships as a plugin and runs on every surface that loads Claude Code plugins — **Claude Code (CLI, Desktop, IDE) and Claude Cowork run the full set**; plain chat runs skills, slash commands, and connectors but greys out agents and hooks.
 
 Full matrix and Cowork-specific constraints: [orchestration.md](orchestration.md) → *Claude Cowork*.

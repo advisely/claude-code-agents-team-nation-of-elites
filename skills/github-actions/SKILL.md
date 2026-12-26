@@ -13,13 +13,6 @@ description: CI/CD pipeline templates and deployment workflows using GitHub Acti
 - Creating reusable workflow templates
 - Optimizing build and deployment processes
 
-## Target Agents
-
-- `devops-engineer` - Primary user for CI/CD setup
-- `backend-developer` - Backend testing and deployment
-- `frontend-developer` - Frontend build and deployment
-- `chief-operations-orchestrator` - Overall workflow coordination
-
 ## Core Workflow Templates
 
 ### 1. Node.js CI/CD Pipeline

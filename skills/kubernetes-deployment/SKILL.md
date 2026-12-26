@@ -13,12 +13,6 @@ description: Kubernetes deployment patterns, service mesh, autoscaling, configur
 - Managing Kubernetes configurations
 - Production k8s best practices
 
-## Target Agents
-
-- `devops-engineer` - Primary user
-- `cloud-architect` - K8s architecture
-- `backend-developer` - Application deployment
-
 ## Core Patterns
 
 ### 1. Deployment Configuration

@@ -12,12 +12,6 @@ description: Ant Design React UI patterns, enterprise components, theming, and p
 - Creating admin dashboards
 - Following Ant Design best practices
 
-## Target Agents
-
-- `antd-ui-developer` - Primary user
-- `react-typescript-expert` - Type-safe Ant Design
-- `frontend-developer` - Enterprise UI development
-
 ## Core Patterns
 
 ### 1. Form Patterns

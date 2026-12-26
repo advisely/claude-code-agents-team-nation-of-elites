@@ -316,25 +316,22 @@ grep -rn "\[.*\]\(.*\)" --include="*.md" | grep -v "http"
 - ✅ Isolate context per subagent
 - ✅ Return only relevant excerpts
 - ❌ Don't share full context between subagents
-- ❌ Don't exceed 5 parallel subagents
+- ❌ Don't run more than 2 workers in parallel (read-only sweeps may run beside one)
 - ❌ Don't use subagents for simple tasks
 
 ## Integration with Agent Workflow
 
-### Chief Operations Orchestrator
-- Uses file structure to understand project
-- Spawns subagents for parallel analysis
-- Manages context through compaction
+### Coordinating Session
+- Uses file structure to understand the project
+- Briefs workers with goal, scope, and what is already ruled out; at most 2 in parallel, read-only sweeps aside
+- Verifies results itself and manages context through compaction
 
-### Specialized Agents
-- Access only relevant directories
+### Workers
+- Access only the files and directories in their scope
 - Use grep/tail/head for efficiency
-- Report summaries, not full content
+- Report short summaries with file paths and what was not verified, not full content
 
-### Documentation Agents
-- Maintain /docs structure
-- Update with summaries only
-- Archive completed work
+Full rules: [delegation.md](rules/delegation.md).
 
 ## Examples
 

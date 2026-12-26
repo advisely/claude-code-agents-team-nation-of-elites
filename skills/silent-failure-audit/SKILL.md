@@ -17,9 +17,6 @@ description: Detect silent failures in status, health, detection, and initializa
 
 - `code-reviewer` - Primary user during PR reviews (silent failure checklist)
 - `cyber-sentinel` - Security implications of silent failures
-- `chief-operations-orchestrator` - Quality gate enforcement (truth audit)
-- `qa-test-planner` - Environment-diversity test planning
-- `automated-test-scripter` - Implementing env-variation tests
 
 ## The Problem
 
@@ -297,7 +294,7 @@ async startServer(): Promise<void> {
 
 ---
 
-## Quality Gate: Truth Audit (for chief-operations-orchestrator)
+## Quality Gate: Truth Audit
 
 After ANY feature touching status/health/detection/initialization, require:
 
@@ -314,7 +311,7 @@ After ANY feature touching status/health/detection/initialization, require:
 
 ---
 
-## Environment-Diversity Test Cases (for qa-test-planner)
+## Environment-Diversity Test Cases
 
 When planning tests for detection/status code, include these scenarios:
 

@@ -34,9 +34,22 @@
     removes agents or skills you authored yourself, nor Anthropic's official
     skills. Every destructive step backs up to ~/.claude/backups first.
 
+.PARAMETER WithOfficialSkills
+    Also install Anthropic's official skills (pdf, docx, pptx, xlsx, ...) that
+    are missing from the target. Off by default: Claude already provides them
+    on most setups, and a second copy lists each one twice. They come from
+    github.com/anthropics/skills, or $env:NOE_OFFICIAL_SKILLS_URL for a mirror.
+
+.PARAMETER Strict
+    Exit with code 3 when the overlap check finds anything. Every deploy runs
+    the check: this repo also installed as a plugin, a same-named skill, agent
+    or command from another plugin or from you, and any same-named file this
+    deploy had to replace (backed up first). Without -Strict these are warnings.
+
 .EXAMPLE
     .\deploy_agents.ps1
     .\deploy_agents.ps1 -ForceWipe
+    .\deploy_agents.ps1 -Strict
     .\deploy_agents.ps1 -RepoUrl "https://github.com/myorg/my-fork.git"
 #>
 
@@ -46,7 +59,9 @@ param(
     [string]$ClaudeDirOverride = "",
     [switch]$AllHomes,
     [switch]$ListHomes,
-    [switch]$ForceWipe
+    [switch]$ForceWipe,
+    [switch]$WithOfficialSkills,
+    [switch]$Strict
 )
 
 $ErrorActionPreference = "Stop"
@@ -315,6 +330,224 @@ function Read-Manifest($Path) {
         Where-Object { $_ })
 }
 
+# --- Overlap check ---
+# A deploy that copies cleanly can still leave a mess: the same skill listed
+# twice, or two things answering to one name. This looks for every overlap that
+# can be seen on disk and names what to do about it. It warns; it deletes
+# nothing, because none of it is this deploy's to delete.
+$script:OurSkillNames   = @()   # skills this repo ships
+$script:OurAgentNames   = @()   # agent name: values this repo ships
+$script:ForeignReplaced = @()   # same-named files this run replaced
+$script:OverlapSeen     = @{}   # plugin|kind|name already reported for this target
+$script:OverlapCount    = 0     # this target
+$script:OverlapTotal    = 0     # every target of this run
+
+function Add-Overlap($Message) {
+    Write-Warn $Message
+    $script:OverlapCount++
+}
+
+# Once per plugin, kind and name, however many versions or scopes are installed.
+function Add-PluginOverlap($Key, $Message) {
+    if ($script:OverlapSeen.ContainsKey($Key)) { return }
+    $script:OverlapSeen[$Key] = $true
+    Add-Overlap $Message
+}
+
+# First name: value in a Markdown frontmatter, without quotes.
+function Get-FrontmatterName($File) {
+    $hit = Select-String -Path $File -Pattern '^name:\s*(.+?)\s*$' -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($hit) { return $hit.Matches[0].Groups[1].Value.Trim().Trim('"', "'") }
+    return ""
+}
+
+# $null when the file is absent or cannot be parsed. Claude Code writes UTF-8
+# without a BOM, which Windows PowerShell 5.1 reads as ANSI unless told.
+function Read-JsonFile($Path) {
+    if (-not (Test-Path $Path)) { return $null }
+    try { return (Get-Content -Path $Path -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json) } catch { return $null }
+}
+
+# "true", "false", or "" when settings.json does not give the plugin a boolean.
+function Get-PluginEnabledState($Settings, $Id) {
+    if (-not $Settings -or -not $Settings.enabledPlugins) { return "" }
+    $prop = $Settings.enabledPlugins.PSObject.Properties |
+        Where-Object { $_.Name -eq $Id } | Select-Object -First 1
+    if (-not $prop -or $prop.Value -isnot [bool]) { return "" }
+    if ($prop.Value) { return "true" }
+    return "false"
+}
+
+# A junction or symbolic link. Copying onto one writes into whatever it points to.
+function Test-IsLink($Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    return [bool]($item -and ($item.LinkType -eq 'Junction' -or $item.LinkType -eq 'SymbolicLink'))
+}
+
+# Removes the link itself. What it points to is not touched.
+function Remove-Link($Path) {
+    (Get-Item -LiteralPath $Path -Force).Delete()
+}
+
+# True when two files, or two directory trees, hold the same content.
+function Test-SameTree($A, $B) {
+    try { return (Test-SameTreeUnsafe $A $B) } catch { return $false }   # unreadable counts as different
+}
+
+function Test-SameTreeUnsafe($A, $B) {
+    $aFile = Test-Path $A -PathType Leaf
+    $bFile = Test-Path $B -PathType Leaf
+    if ($aFile -or $bFile) {
+        if (-not ($aFile -and $bFile)) { return $false }
+        return (Get-FileHash -Path $A).Hash -eq (Get-FileHash -Path $B).Hash
+    }
+    $fa = @(Get-RelativeFiles $A)
+    $fb = @(Get-RelativeFiles $B)
+    if (($fa -join "`n") -ne ($fb -join "`n")) { return $false }
+    foreach ($rel in $fa) {
+        if ((Get-FileHash -Path (Join-Path $A $rel)).Hash -ne (Get-FileHash -Path (Join-Path $B $rel)).Hash) { return $false }
+    }
+    return $true
+}
+
+# Report every skill, command or agent under one plugin directory that shares a
+# name with something this repo ships.
+function Find-PluginOverlaps($Root, $Label, $Namespace, $Key, $Where) {
+    $skillsRoot = Join-Path $Root "skills"
+    if (Test-Path $skillsRoot) {
+        foreach ($d in @(Get-ChildItem -Path $skillsRoot -Directory -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path (Join-Path $d.FullName "SKILL.md"))) { continue }
+            if ($script:OurSkillNames -contains $d.Name) {
+                Add-PluginOverlap "$Key|skill|$($d.Name)" "Skill '$($d.Name)' is also provided by plugin $Label (as ${Namespace}:$($d.Name)).$Where Both are listed and either can be picked for the same request: disable the plugin, or remove $(Join-Path $SkillsDst $d.Name)."
+            }
+        }
+    }
+    $commandsRoot = Join-Path $Root "commands"
+    if (Test-Path $commandsRoot) {
+        foreach ($f in @(Get-ChildItem -Path $commandsRoot -Filter "*.md" -File -ErrorAction SilentlyContinue)) {
+            if ($script:OurSkillNames -contains $f.BaseName) {
+                Add-PluginOverlap "$Key|command|$($f.BaseName)" "Command /$($f.BaseName) from plugin $Label has the same name as the '$($f.BaseName)' skill.$Where"
+            }
+        }
+    }
+    $agentsRoot = Join-Path $Root "agents"
+    if (Test-Path $agentsRoot) {
+        foreach ($f in @(Get-ChildItem -Path $agentsRoot -Filter "*.md" -File -ErrorAction SilentlyContinue)) {
+            $n = Get-FrontmatterName $f.FullName
+            if (-not $n) { $n = $f.BaseName }
+            if ($script:OurAgentNames -contains $n) {
+                Add-PluginOverlap "$Key|agent|$n" "Agent '$n' is also provided by plugin $Label (as ${Namespace}:$n).$Where Both are offered: name the one you mean, or disable the plugin."
+            }
+        }
+    }
+}
+
+function Invoke-OverlapCheck {
+    Write-Banner "Overlap Check - Plugins, Commands, Other Skills"
+    $script:OverlapCount = 0
+    $script:OverlapSeen  = @{}
+    $pluginsDir    = Join-Path $ClaudeDir "plugins"
+    $installedPath = Join-Path $pluginsDir "installed_plugins.json"
+    $settings      = Read-JsonFile (Join-Path $ClaudeDir "settings.json")
+    $installed     = Read-JsonFile $installedPath
+
+    # 0) Same-named files this run had to replace.
+    foreach ($line in $script:ForeignReplaced) { Add-Overlap "Replaced $line." }
+
+    $own = ""
+    $manifest = Read-JsonFile (Join-Path (Join-Path $RepoDir ".claude-plugin") "plugin.json")
+    if ($manifest -and $manifest.name) { $own = [string]$manifest.name }
+
+    $entries = @()
+    if ($installed -and $installed.plugins) {
+        $entries = @($installed.plugins.PSObject.Properties)
+    } elseif (Test-Path $installedPath) {
+        Add-Overlap "Could not read $installedPath, so installed plugins were NOT checked for overlaps."
+    }
+    foreach ($entry in $entries) {
+        $id       = $entry.Name
+        $plugin   = ($id -split '@')[0]
+        $state    = Get-PluginEnabledState $settings $id
+        $installs = @($entry.Value)
+        $where    = ""
+        if ($state -ne "true") {
+            $projects = @($installs | ForEach-Object { [string]$_.projectPath } | Where-Object { $_ } | Sort-Object -Unique)
+            if ($projects.Count -gt 0) {
+                $where = " settings.json here does not enable it; it is installed for: $($projects -join ', ')."
+            } else {
+                $where = " settings.json here does not enable it, so this applies only where a project does."
+            }
+        }
+
+        # 1) This repo installed as a plugin as well. Then every skill and both
+        #    agents exist twice: once from the plugin, once from this copy.
+        if ($own -and $plugin -eq $own) {
+            if ($state -eq "false") {
+                Write-Info "Plugin $id is installed but disabled in settings.json: no duplicate listing"
+            } elseif ($state -eq "true") {
+                Add-Overlap "Plugin $id is enabled AND this script copied the same skills and agents into ${ClaudeDir}: each one is listed twice. Keep one: run '/plugin uninstall $id', or stop deploying with this script."
+            } else {
+                Add-Overlap "Plugin $id is installed AND this script copied the same skills and agents into ${ClaudeDir}.$where Wherever the plugin is enabled, each one is listed twice. Keep one: run '/plugin uninstall $id' there, or stop deploying with this script."
+            }
+            continue
+        }
+
+        # 2) Another installed plugin that ships one of our names. Plugins
+        #    switched off in settings.json are skipped.
+        if ($state -eq "false") { continue }
+        foreach ($install in $installs) {
+            $path = [string]$install.installPath
+            if ($path -and (Test-Path $path)) { Find-PluginOverlaps $path $id $plugin $id $where }
+        }
+    }
+
+    # Plugins synced from a Claude account live outside installed_plugins.json.
+    $synced = Join-Path $pluginsDir "synced"
+    if (Test-Path $synced) {
+        foreach ($account in @(Get-ChildItem -Path $synced -Directory -ErrorAction SilentlyContinue)) {
+            foreach ($p in @(Get-ChildItem -Path $account.FullName -Directory -ErrorAction SilentlyContinue)) {
+                $plain = $p.Name -replace '~.*$', ''
+                if ($own -and $plain -eq $own) {
+                    Add-PluginOverlap "synced:$plain|self|" "Plugin $plain is synced from your Claude account AND this script copied the same skills and agents into ${ClaudeDir}: each one is listed twice. Keep one."
+                    continue
+                }
+                Find-PluginOverlaps $p.FullName "$plain (synced from your Claude account)" $plain "synced:$plain" ""
+            }
+        }
+    }
+
+    # 3) Your own slash commands with a skill's name: /name becomes ambiguous.
+    $commands = Join-Path $ClaudeDir "commands"
+    if (Test-Path $commands) {
+        foreach ($f in @(Get-ChildItem -Path $commands -Filter "*.md" -File -ErrorAction SilentlyContinue)) {
+            if ($script:OurSkillNames -contains $f.BaseName) {
+                Add-Overlap "Command $($f.FullName) has the same name as the '$($f.BaseName)' skill, so /$($f.BaseName) is ambiguous. Rename or remove one."
+            }
+        }
+    }
+
+    # 4) Another skill directory that declares one of our names.
+    if (Test-Path $SkillsDst) {
+        foreach ($d in @(Get-ChildItem -Path $SkillsDst -Directory -ErrorAction SilentlyContinue)) {
+            if ($script:OurSkillNames -contains $d.Name) { continue }
+            $skillFile = Join-Path $d.FullName "SKILL.md"
+            if (-not (Test-Path $skillFile)) { continue }
+            $n = Get-FrontmatterName $skillFile
+            if ($n -and ($script:OurSkillNames -contains $n)) {
+                Add-Overlap "Skill directory $($d.FullName) declares 'name: $n', the same as this deploy's '$n' skill."
+            }
+        }
+    }
+
+    if ($script:OverlapCount -eq 0) {
+        Write-Ok "No overlaps: nothing else on this install shares a name with what was deployed"
+    } else {
+        Write-Warn "$($script:OverlapCount) overlap(s) to review above. Nothing was deleted on their account."
+    }
+    $script:OverlapTotal += $script:OverlapCount
+}
+
 # --- Pre-flight ---
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     Write-Error "Git is required. Install from https://git-scm.com/downloads/win"
@@ -410,6 +643,10 @@ Write-Ok "Repository synced"
 
 function Invoke-DeployToTarget($TargetDir) {
 Set-TargetPaths $TargetDir
+$script:ForeignReplaced = @()
+$script:OurSkillNames = @(Get-TopLevelNames $SkillsSrc)
+$script:OurAgentNames = @(Get-ChildItem -Path $AgentsSrc -Recurse -Filter "*.md" -File -ErrorAction SilentlyContinue |
+    ForEach-Object { Get-FrontmatterName $_.FullName } | Where-Object { $_ })
 Write-Banner "Target: $script:ClaudeDir"
 
 # --- 2. Sanitize (data-safe) ---
@@ -467,13 +704,14 @@ if (-not (Test-Path $AgentsSrc)) {
 }
 
 $newAgentList = Get-RelativeFiles $AgentsSrc
-
-# First run under manifest-scoped deploys. We adopt ONLY the files this repo
-# currently ships - never the whole existing tree. An unrecognised agent is
-# assumed to be yours, so it is left in place rather than purged.
-if (-not (Test-Path $ManifestAgents)) {
-    Write-Info "No deploy manifest yet - adopting only Nation of Elites files; anything else is left untouched"
-    Write-Manifest $ManifestAgents $newAgentList
+# What an earlier deploy installed. With no manifest, nothing here counts as
+# ours: an unrecognised agent is assumed to be yours and is left in place. The
+# manifest is written only after the copy, so a deploy that stops halfway never
+# claims a file it did not install.
+$recordedAgents = Read-Manifest $ManifestAgents
+if (-not $recordedAgents) {
+    $recordedAgents = @()
+    Write-Info "No deploy manifest yet - installing only Nation of Elites files; anything else is left untouched"
 }
 
 # Agents retired before manifest tracking existed. Removed unconditionally
@@ -513,6 +751,27 @@ if (Test-Path $AgentsDst) {
     }
 }
 
+# A file already at one of our paths that no earlier deploy recorded is someone
+# else's. Keep a copy before replacing it, and report it.
+foreach ($rel in $newAgentList) {
+    $existing = Join-Path $AgentsDst $rel
+    if (Test-IsLink $existing) {
+        # A link is removed as a link, so nothing is written through it.
+        Remove-Link $existing
+        $script:ForeignReplaced += "agent file $rel, which was a link (the link was replaced; what it pointed to was left as it was)"
+        continue
+    }
+    if (-not (Test-Path $existing)) { continue }
+    $isDirectory = Test-Path $existing -PathType Container
+    if (-not $isDirectory) {
+        if ($recordedAgents -contains $rel) { continue }
+        if (Test-SameTree (Join-Path $AgentsSrc $rel) $existing) { continue }
+    }
+    Backup-Path $existing ("agent-replaced-" + (Split-Path $rel -Leaf))
+    if ($isDirectory) { Remove-Item $existing -Recurse -Force }   # a directory where the file goes
+    $script:ForeignReplaced += "agent file $rel, which no earlier deploy installed (your copy is in $BackupRoot)"
+}
+
 Write-Info "Copying agents to $AgentsDst"
 # /E copies subdirectories including empty ones but, unlike /MIR, never deletes
 # anything already in the destination. Removal is the manifest's job above.
@@ -548,6 +807,30 @@ if (Test-Path $SkillsSrc) {
         }
     }
 
+    # A skill already at one of our names that no earlier deploy recorded is
+    # someone else's: yours, or another tool's. An identical copy is adopted
+    # silently. A different one is backed up, replaced whole, and reported.
+    $recordedSkills = $previousSkills
+    if (-not $recordedSkills) { $recordedSkills = @() }
+    foreach ($name in $newSkillList) {
+        if ($name -match '[\\/]') { continue }
+        $existing = Join-Path $SkillsDst $name
+        if (Test-IsLink $existing) {
+            # A link is removed as a link, so nothing is written through it.
+            Remove-Link $existing
+            $script:ForeignReplaced += "skill '$name', which was a link (the link was replaced; what it pointed to was left as it was)"
+            continue
+        }
+        if (-not (Test-Path $existing)) { continue }
+        if (Test-Path $existing -PathType Container) {
+            if ($recordedSkills -contains $name) { continue }
+            if (Test-SameTree (Join-Path $SkillsSrc $name) $existing) { continue }
+        }
+        Backup-Path $existing "skill-replaced-$name"
+        Remove-Item $existing -Recurse -Force -ErrorAction SilentlyContinue
+        $script:ForeignReplaced += "skill '$name', which no earlier deploy installed (your copy is in $BackupRoot)"
+    }
+
     Write-Info "Installing custom Nation of Elites skills"
     if (-not (Test-Path $SkillsDst)) {
         New-Item -ItemType Directory -Force -Path $SkillsDst | Out-Null
@@ -559,43 +842,60 @@ if (Test-Path $SkillsSrc) {
     Write-Info "No custom skills found (optional)"
 }
 
-# Install Anthropic official skills if not already present
-$pdfSkill = Join-Path $SkillsDst "pdf"
-$docxSkill = Join-Path $SkillsDst "docx"
-if (-not (Test-Path $pdfSkill) -and -not (Test-Path $docxSkill)) {
-    Write-Info "Installing Anthropic official skills..."
-    $tempSkills = Join-Path $env:TEMP "anthropic-skills-$PID"
-    try {
-        git clone --depth 1 https://github.com/anthropics/skills.git $tempSkills 2>$null
-        if (-not (Test-Path $SkillsDst)) {
-            New-Item -ItemType Directory -Force -Path $SkillsDst | Out-Null
-        }
-
-        # Document skills
-        $docSkills = Join-Path $tempSkills "document-skills"
-        if (Test-Path $docSkills) {
-            Copy-Item -Path (Join-Path $docSkills "*") -Destination $SkillsDst -Recurse -Force -ErrorAction SilentlyContinue
-        }
-
-        # Other useful skills
-        foreach ($skill in @("mcp-builder", "webapp-testing", "skill-creator", "artifacts-builder", "canvas-design")) {
-            $skillPath = Join-Path $tempSkills $skill
-            if (Test-Path $skillPath) {
-                Copy-Item -Path $skillPath -Destination (Join-Path $SkillsDst $skill) -Recurse -Force -ErrorAction SilentlyContinue
-            }
-        }
-        Write-Ok "Anthropic skills installed"
-    } catch {
-        Write-Warn "Failed to clone Anthropic skills (network issue?). Skipping."
-        Write-Info "Install manually later: git clone https://github.com/anthropics/skills.git $SkillsDst"
-    } finally {
-        if (Test-Path $tempSkills) { Remove-Item $tempSkills -Recurse -Force -ErrorAction SilentlyContinue }
-    }
+# Anthropic's official skills are opt-in. Claude Code, Cowork and the Claude
+# apps already provide them on most setups (built in or as a plugin), so a
+# second copy under .claude\skills lists each one twice.
+if (-not $WithOfficialSkills) {
+    Write-Info "Official Anthropic skills not installed (default): Claude already provides them on most setups."
+    Write-Info "To add copies under $SkillsDst, re-run with -WithOfficialSkills"
 } else {
-    Write-Ok "Anthropic skills already installed (skipping)"
+    Write-Info "Installing Anthropic official skills (-WithOfficialSkills)..."
+    $officialUrl = if ($env:NOE_OFFICIAL_SKILLS_URL) { $env:NOE_OFFICIAL_SKILLS_URL } else { "https://github.com/anthropics/skills.git" }
+    $tempSkills = Join-Path $env:TEMP "anthropic-skills-$PID"
+    $added = 0
+    $kept = 0
+    # git reports progress on stderr, which would abort the script when called directly.
+    $clone = Invoke-Native git @("clone", "--depth", "1", $officialUrl, $tempSkills) -Quiet
+    if ($clone.ExitCode -ne 0 -or -not (Test-Path $tempSkills)) {
+        Write-Warn "Could not clone Anthropic's skills (network issue?). No official skills were installed."
+    } else {
+        try {
+            if (-not (Test-Path $SkillsDst)) {
+                New-Item -ItemType Directory -Force -Path $SkillsDst | Out-Null
+            }
+            foreach ($skill in @("pdf", "docx", "pptx", "xlsx", "mcp-builder", "webapp-testing", "skill-creator", "web-artifacts-builder", "canvas-design")) {
+                # Upstream keeps skills under skills\<name>; older layouts are tried too.
+                $src = $null
+                foreach ($cand in @(
+                    (Join-Path (Join-Path $tempSkills "skills") $skill),
+                    (Join-Path (Join-Path $tempSkills "document-skills") $skill),
+                    (Join-Path $tempSkills $skill))) {
+                    if (Test-Path (Join-Path $cand "SKILL.md")) { $src = $cand; break }
+                }
+                $target = Join-Path $SkillsDst $skill
+                if (-not $src) {
+                    Write-Warn "Official skill '$skill' not found in the upstream repo - skipped"
+                } elseif (Test-Path $target) {
+                    $kept++   # never overwrite a copy that is already there
+                } else {
+                    Copy-Item -Path $src -Destination $target -Recurse -Force
+                    $added++
+                }
+            }
+            if (($added + $kept) -eq 0) {
+                Write-Warn "No official skills were installed: the upstream repo layout was not recognised"
+            } else {
+                Write-Ok "Official Anthropic skills: $added installed, $kept already present and left as they were"
+            }
+        } catch {
+            Write-Warn "Copying official skills stopped after $added installed: $($_.Exception.Message)"
+        }
+    }
+    if (Test-Path $tempSkills) { Remove-Item $tempSkills -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-# --- Validate this target ---
+# --- Overlap check, then validate this target ---
+    Invoke-OverlapCheck
     Invoke-ValidateTarget
 }
 
@@ -605,31 +905,52 @@ Write-Banner "Validating Installation"
 
 $failed = $false
 
-# Canonical orchestrator
-$orchestrator = Join-Path (Join-Path $AgentsDst "07_Orchestrators") "Chief_Operations_Orchestrator.md"
-if (Test-Path $orchestrator) {
-    Write-Ok "Chief Operations Orchestrator present (canonical)"
-} else {
-    Write-Warn "Missing: Chief Operations Orchestrator at $orchestrator"
-    $failed = $true
+# Both gate agents present. v5.0.0 retired the role roster; these two are the
+# only agents the repo ships, flat under agents\.
+foreach ($gate in @("code-reviewer", "cyber-sentinel")) {
+    $gatePath = Join-Path $AgentsDst "$gate.md"
+    if (Test-Path $gatePath) {
+        Write-Ok "Gate agent present: $gate"
+    } else {
+        Write-Warn "Missing gate agent at $gatePath"
+        $failed = $true
+    }
 }
 
-# No deprecated orchestrator
-$deprecated = Get-ChildItem -Path $AgentsDst -Recurse -Filter "*.md" | Select-String -Pattern "chief-operations-orchestrator-deprecated" -ErrorAction SilentlyContinue
-if ($deprecated) {
-    Write-Warn "Found deprecated orchestrator entries"
-    $failed = $true
+# Retired roster left behind. The purge is manifest-scoped, so role files from
+# an install that predates manifests, or copied in by hand, are not ours to
+# delete. Warn only: someone may have kept a role on purpose. Every v4 division
+# directory was named NN_Something.
+$staleRoster = @(Get-ChildItem -Path $AgentsDst -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^\d\d_' } | ForEach-Object { $_.Name })
+if ($staleRoster.Count -gt 0) {
+    Write-Warn "Found pre-v5 role directories under ${AgentsDst}: $($staleRoster -join ', ')"
+    Write-Warn "This deploy did not install them, so it left them alone. Remove them by hand unless you kept them on purpose (see MIGRATION_GUIDE.md)."
 } else {
-    Write-Ok "No deprecated orchestrator references found"
+    Write-Ok "No stale leftovers: retired role roster not found"
 }
 
-# Agent count
+# One definition per gate. A leftover v4 Code_Reviewer.md or Cyber_Sentinel.md
+# declares the same name: as the new file, and Claude Code may load the old one.
+# That is a broken install, so it fails.
+foreach ($gate in @("code-reviewer", "cyber-sentinel")) {
+    $defs = @(Get-ChildItem -Path $AgentsDst -Recurse -Filter "*.md" -ErrorAction SilentlyContinue |
+        Select-String -Pattern "^name:\s*$gate\s*$" -List -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.Path })
+    if ($defs.Count -gt 1) {
+        Write-Warn "More than one file defines '$gate'; Claude Code may load the old one. Keep $(Join-Path $AgentsDst "$gate.md") and remove the rest:"
+        $defs | ForEach-Object { Write-Warn "    $_" }
+        $failed = $true
+    }
+}
+
+# Agent count. The repo ships 2; anything above that is yours.
 $agentFiles = Get-ChildItem -Path $AgentsDst -Recurse -Filter "*.md" | Measure-Object
 $count = $agentFiles.Count
-if ($count -ge 25) {
-    Write-Ok "Agent count: $count files deployed"
+if ($count -ge 2) {
+    Write-Ok "Agent definitions installed: $count (2 shipped by Nation of Elites)"
 } else {
-    Write-Warn "Low agent count: $count (verify deployment)"
+    Write-Warn "Fewer than 2 agent definitions found: $count (verify deployment)"
 }
 
 # Skills count
@@ -847,7 +1168,18 @@ Write-Info "Agents deployed to: $AgentsDst"
 Write-Info "Skills deployed to: $SkillsDst"
 Write-Info "Claude Code version: $ClaudeVersionStatus"
 Write-Info "Provider model pins: $ProviderPinStatus"
+if ($script:OverlapTotal -eq 0) {
+    Write-Info "Overlap check: clean"
+} else {
+    Write-Warn "Overlap check: $($script:OverlapTotal) overlap(s) reported above"
+}
 Write-Host ""
 Write-Info "Works with both Claude Code CLI and VS Code extension."
 Write-Info "Run 'claude doctor' to verify your Claude Code installation."
 Write-Host ""
+
+# Last, so the deploy above always completes.
+if ($Strict -and $script:OverlapTotal -gt 0) {
+    Write-Host "-Strict: $($script:OverlapTotal) overlap(s) found"
+    exit 3
+}

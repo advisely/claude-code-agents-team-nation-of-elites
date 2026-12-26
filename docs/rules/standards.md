@@ -5,11 +5,13 @@
 This multi-agent system follows these key principles:
 
 - **Agent Metadata** - All agents include proper name, description, and tools configuration
-- **Context Awareness** - Agents understand their role within the larger system
-- **Delegation Patterns** - Clear handoff mechanisms between specialized agents
+- **Context Awareness** - Agents have a defined job: an independent, report-only gate
+- **Delegation Patterns** - The coordinator briefs workers and gates (see [delegation.md](delegation.md))
 - **Tool Integration** - Proper use of Claude Code CLI tools (Read, Grep, Glob, Bash, Write, Edit)
 
 ## Compliant Agent Structure (Mar 2026 Official Spec)
+
+The repo ships two agents, `code-reviewer` and `cyber-sentinel`. A new agent file is justified only when the work needs something a brief cannot set (see [delegation.md](delegation.md) → *When a New Agent File Is Justified*).
 
 ```yaml
 ---
@@ -61,34 +63,24 @@ hooks:
 ---
 
 # Agent Title
-Mission, Workflow, Output Format, Heuristics, Thinking Policy, Delegation Cues
+Mission, Workflow, Output Format, Heuristics
 ```
 
 ### Field Priority Guidelines
 
 | Field | When to Add |
 |-------|-------------|
-| `memory: project` | Agents that benefit from cross-session learning (reviewers, analysts, orchestrators) |
-| `skills: [...]` | Framework specialists with matching skills |
-| `permissionMode: acceptEdits` | Code-writing agents (developers, experts) |
+| `memory: project` | Agents that benefit from cross-session learning (reviewers, gates) |
+| `skills: [...]` | Agents that need a skill in context from the first turn |
+| `permissionMode: acceptEdits` | Code-writing agents |
 | `permissionMode: plan` | Read-only research/analysis agents |
-| `model: sonnet` | Default for specialists, developers, well-scoped templated deliverables, and fast read-only work (resolves to `claude-sonnet-5-5` — 1M context, near-Opus quality). On Bedrock, Vertex, Foundry, and Claude Platform on AWS the alias does not move, so pin `ANTHROPIC_DEFAULT_SONNET_MODEL` |
-| `model: opus` | Orchestrators, architects, security & code review, executive/strategy, and judgment-heavy BD/Content roles (resolves to `claude-opus-5-5`). Templated content and outreach production runs on `sonnet` since v4.2.0 — see [sdk-compliance.md](sdk-compliance.md) |
+| `model: sonnet` | Well-scoped execution and fast read-only work (resolves to `claude-sonnet-5-5` — 1M context, near-Opus quality). On Bedrock, Vertex, Foundry, and Claude Platform on AWS the alias does not move, so pin `ANTHROPIC_DEFAULT_SONNET_MODEL` |
+| `model: opus` | Judgment, architecture, security and code review (resolves to `claude-opus-5-5`). Both shipped gates use it — see [sdk-compliance.md](sdk-compliance.md) |
 | `model: haiku` | Not in frontmatter; per-invocation only (see [sdk-compliance.md](sdk-compliance.md)). Pass `model: haiku` on the Agent call for read-only sweeps, digests, and bulk extraction. No `effort:` frontmatter either, without measured evidence |
 | `maxTurns: N` | Agents with potentially unbounded loops (cost control) |
 | `isolation: worktree` | Agents doing parallel implementation work |
 | `mcpServers: {...}` | Agents needing scoped MCP server access |
 | `effort: <level>` | Usually **omit**. `opus` and `sonnet` agents then run at the Claude Code default, `medium`. Opus 5.5 at `medium` matches or beats Opus 5 at `high`, and Sonnet 5.5 at `medium` beat Sonnet 5 at `high` on most agentic coding evals. Set it only on measured evidence: `low` for routine or latency-sensitive agents, `xhigh`/`max` only where evals show a gain (Opus 5.5 thinks more per turn than Opus 5 at the same level) |
-
-## Automatic Documentation Updates
-
-Key agents automatically maintain project documentation without manual intervention:
-- **Backend/Frontend Developers**: Update CLAUDE.md, PLAN.md, CHANGELOG.md after implementation
-- **Code Reviewer**: Updates quality status, security findings, and review completion
-- **DevOps Engineer**: Updates CI/CD configuration, infrastructure status, and deployment milestones
-- **Chief Operations Orchestrator**: Updates team assignments, decisions, and orchestration phases
-
-Standard documentation files: `CLAUDE.md` (project config), `PLAN.md` (plan-of-record), `CHANGELOG.md` (version history).
 
 ## Modular Rule Files (Best Practice)
 
@@ -131,7 +123,7 @@ What belongs in an agent's Markdown body under Opus 5.5:
 
 - **Do not instruct agents to verify their own work** (carried over from Opus 5). The model self-verifies, and "add a final verification step" or "double-check before responding" produced over-verification. Re-test before re-adding any.
 - **Do not instruct agents to delegate more.** Where an agent fans out, state a **ceiling** instead (see [orchestration.md](orchestration.md) → *Delegation Discipline*).
-- **Never ask an agent to write out its internal reasoning.** Opus 5.5 can decline that as `reasoning_extraction`. The standard *Thinking Policy* wording ("internal scratchpad… surface only concise rationale bullets… no raw chain-of-thought") is compliant. Keep it that way.
+- **Never ask an agent to write out its internal reasoning.** Opus 5.5 can decline that as `reasoning_extraction`.
 - **Drop "think carefully / step by step" lines.** Effort decides thinking depth. Such lines add latency without a clear quality gain.
 - **Name concrete anti-patterns rather than vague ones.** Opus 5.5 responds best to specific lists ("no cream backgrounds, no pill buttons") over general ones ("avoid a generic look").
 - **Agents working across connected apps** (CRM, email, docs) should explore relevant sources before acting.
