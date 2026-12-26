@@ -47,13 +47,13 @@ The project's CLAUDE.md, release checklist and scripts win over this skill; tell
 `SCOPE` below means `node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs"`, run inside the project repo. While this skill is active, a hook refuses file edits, commits, pushes, tags and deploys that fall outside the lock.
 
 1. Run `SCOPE status`. If a scope is active, resume it. Do not start a new one. If it prints `HOOK NOT RUNNING`, tell the owner first.
-2. Read the roadmap's open rows and the project's `KNOWN_ISSUES.md`, if it has one. A known issue enters the scope like any other item: as a roadmap row, or with the owner's `approve scope: <its ID>`. Tell the owner which known issues touch the items you lock, and which High ones are left out and why. Order: the owner's priorities above, then the project's own priority order. If it has none: unfinished work, QA defects, foundations and their fixes, then improvements. Close a milestone before opening another.
+2. Read the roadmap's open rows and the project's `KNOWN_ISSUES.md`, if it has one. A known issue enters the scope like any other item: as a roadmap row, or with the owner's `approve scope: <its ID>`; the file itself cannot be the roadmap. The lock reads only `KNOWN_ISSUES.md` at the repo root: if the project keeps such a list elsewhere, tell the owner. Tell the owner which known issues touch the items you lock, and which High ones are left out and why. Order: the owner's priorities above, then the project's own priority order. If it has none: unfinished work, QA defects, foundations and their fixes, then improvements. Close a milestone before opening another.
 3. Lock them in that order:
    `SCOPE lock --roadmap <file> --item "ID=what ships" --shared "CHANGELOG.md,package.json"`
    - It accepts only open rows from the committed roadmap, and refuses done, frozen and deferred ones.
    - If the gate lacks an audit tool that applies (section 4), lock `AUDIT-TOOLS=which tools` as its own item. It needs no roadmap row.
    - Passing over an earlier open row needs `--skip "ID=reason"`.
-   - `--shared` is for release files every item touches: changelog, version files, help and docs.
+   - `--shared` is for release files every item touches: changelog, version files, help and docs. Add `CLAUDE.md` when it does not yet link to `KNOWN_ISSUES.md`.
 4. Send the owner the lock output, the acceptance criteria per item, what is out of scope, and a rough ETA. Continue without waiting unless a decision is missing.
 
 If nothing is open, have the council propose three ranked items, then stop. A proposal is not a locked item.
@@ -135,8 +135,10 @@ Every row in table 1 is a locked item. Write "unknown" rather than estimate.
 4. Record what stays open in `KNOWN_ISSUES.md` at the repo root. Create the file if it is missing. The lock always lets you write it.
    - One row for each item the cycle noticed and did not fix: review findings left open, checks that could not be run, risks accepted, work blocked, other work noticed. Each row has an ID (`KI-001`, counting up), area, severity (High, Medium, Low), the issue, and where it was found.
    - Delete the rows this cycle fixed. The changelog keeps the history.
-   - Leave out secrets. In a public repo, also leave out machine paths, account names and other projects.
-   - CLAUDE.md must link to the file. If it does not, add one line; lock CLAUDE.md as a shared file for that.
-5. Run `SCOPE finish`. It refuses while an item is open, a change is out of scope, or `KNOWN_ISSUES.md` was not changed in this cycle. If nothing at all stays open, run `SCOPE finish --nothing-open` and say so in the report. After it, report and stop. Do not pick more work.
+   - Leave out secrets, customer data and internal hosts. In a public repo, also leave out machine paths, account names and other projects.
+   - Never write an unfixed vulnerability in exploitable detail (file and line, input, steps). In a public repo, or when you cannot confirm the repo is private, write only `KI-0NN | Security | severity | details given to the owner privately`, and give the owner the details in the final report. A Critical or High security finding left unfixed is the owner's decision before you push.
+   - CLAUDE.md must link to the file. If it does not, add one line (CLAUDE.md is a shared file for that, see section 1; if it was not locked, `SCOPE widen` an item with it and say why).
+   - Commit and push the file before the next step. After `finish`, nothing can be committed.
+5. Run `SCOPE finish`. It refuses while an item is open, a change is out of scope, or `KNOWN_ISSUES.md` is not a committed file whose content changed in this cycle. If this cycle leaves nothing new open and no item is blocked, run `SCOPE finish --nothing-open` and say so in the report; that form is not pre-approved, so the owner is asked. After it, report and stop. Do not pick more work.
 
 **Final report, per item:** what changed, who can use it and where, the proof (test, browser, production), and anything NOT verified. Then: fixes, rows passed over, widenings with their reasons, open risks, and other work noticed. Every open item in the report names its row in `KNOWN_ISSUES.md`.

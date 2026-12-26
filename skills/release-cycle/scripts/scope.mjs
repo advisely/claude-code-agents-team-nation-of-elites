@@ -85,10 +85,20 @@ const matches = (file, globs) => globs.some((g) => globToRegExp(g).test(file));
 /** Where a cycle records what it noticed and did not fix. Always in scope, so that it can be written under any lock. */
 const ISSUES = 'KNOWN_ISSUES.md';
 const allowedGlobs = (state) => [ISSUES, ...(state.roadmaps ?? []), ...(state.shared ?? []), ...(state.items ?? []).flatMap((i) => i.paths ?? [])];
-/** True when KNOWN_ISSUES.md differs from the lock's base: committed, staged, edited or newly created. */
-function issuesChanged(repo, state) {
-  try { git(repo.root, 'diff', '--quiet', state.base, '--', ISSUES); } catch { return true; }
-  return git(repo.root, 'status', '--porcelain', '--', ISSUES) !== '';
+/** The blob id of KNOWN_ISSUES.md at a commit, when it is a regular file there; otherwise ''. */
+function issuesBlob(repo, rev) {
+  let row = '';
+  try { row = git(repo.root, 'ls-tree', rev, '--', ISSUES); } catch { return ''; }
+  const [mode = '', type, id] = row.split(/\s+/);
+  return type === 'blob' && mode.startsWith('100') ? id : '';
+}
+/** Why KNOWN_ISSUES.md does not yet hold this cycle's record, or '' when it does: a regular file, committed, with new content. */
+function issuesGap(repo, state) {
+  const now = issuesBlob(repo, 'HEAD');
+  if (!now) return `${ISSUES} is not a committed regular file at the repo root (create it if it is missing; if git ignores it, stop ignoring it)`;
+  if (git(repo.root, 'status', '--porcelain', '--', ISSUES)) return `${ISSUES} has changes that are not committed`;
+  if (now === issuesBlob(repo, state.base)) return `${ISSUES} has the same content as when the scope was locked`;
+  return '';
 }
 
 function checkGlobs(repo, raw) {
@@ -187,6 +197,7 @@ const commands = {
     const ids = picked.map(([id]) => id);
     if (new Set(ids).size !== ids.length) refuse('The same item is listed twice.');
     const roadmaps = (o.roadmap ?? []).map((p) => below(repo.root, resolve(real(process.cwd()), p)) ?? refuse(`${p} is outside this repo.`));
+    if (roadmaps.includes(ISSUES)) refuse(`${ISSUES} is written by the cycles themselves, so it cannot be the roadmap. A known issue needs a roadmap row, or the owner's: approve scope: <its ID>`);
     const entries = roadmaps.flatMap((p) => readRoadmap(repo, p));
     const rows = [];
     const items = picked.map(([id, title]) => {
@@ -256,11 +267,12 @@ const commands = {
     const open = state.items.filter((i) => !['done', 'blocked'].includes(i.status));
     if (open.length) refuse(`Still open: ${open.map((i) => `${i.id} (${i.status})`).join(', ')}. Mark each one done or blocked.`);
     const summary = commands.audit(repo, state);
-    if (!o.nothingOpen && !issuesChanged(repo, state)) {
-      refuse(`${ISSUES} was not changed in this cycle. Give every item the cycle noticed and did not fix a row there (create the file if it is missing), or run finish --nothing-open if nothing stays open.`);
-    }
+    const blocked = state.items.filter((i) => i.status === 'blocked').map((i) => i.id);
+    if (o.nothingOpen && blocked.length) refuse(`${blocked.join(', ')} is blocked, and blocked work stays open: it needs a row in ${ISSUES}. Run finish without --nothing-open.`);
+    const gap = o.nothingOpen ? '' : issuesGap(repo, state);
+    if (gap) refuse(`${gap}. Give every item this cycle noticed and did not fix a row there and commit it, then run finish. If this cycle leaves nothing new open, run finish --nothing-open.`);
     save(repo, { ...state, phase: 'finished', approved: [] });
-    const left = o.nothingOpen ? `Nothing stays open, by your word: ${ISSUES} was not required.\n` : '';
+    const left = o.nothingOpen ? `Nothing new stays open, by your word: ${ISSUES} was not required.\n` : '';
     return `${summary}\n${describe({ ...state, phase: 'finished' })}\n${left}Cycle finished. Report and stop. Do not pick more work.`;
   },
 };

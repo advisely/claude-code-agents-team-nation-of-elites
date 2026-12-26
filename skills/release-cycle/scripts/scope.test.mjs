@@ -216,20 +216,42 @@ test('an approval keeps the ID and drops the rest of the sentence', () => {
 });
 test('a cycle does not finish until what stays open is recorded', () => {
   const f = started(); f.run('done', 'CART-SHIP', '--proof', 'tests pass');
-  assert.match(f.run('finish').text, /KNOWN_ISSUES\.md was not changed in this cycle/);
+  assert.match(f.run('finish').text, /KNOWN_ISSUES\.md is not a committed regular file/);
   assert.equal(f.edit('KNOWN_ISSUES.md'), null, 'the file can be written under any lock');
   f.put('KNOWN_ISSUES.md', '| KI-001 | cart | Low | rounding of the fee | this cycle |\n');
+  assert.match(f.run('finish').text, /not a committed regular file/, 'written but not committed');
+  f.git('add', 'KNOWN_ISSUES.md'); f.git('commit', '-qm', 'record what stays open');
   const done = f.run('finish');
   assert.match(done.text, /Do not pick more work/);
-  assert.doesNotMatch(done.text, /Nothing stays open/);
-  // An existing file counts only when this cycle changed it, committed or not.
-  const kept = fixture(); kept.put('KNOWN_ISSUES.md', 'old row\n'); kept.git('add', '-A'); kept.git('commit', '-qm', 'issues');
-  assert.ok(kept.lock('CART-SHIP=fee').ok); kept.run('start', 'CART-SHIP', '--paths', 'src/cart.js'); kept.run('done', 'CART-SHIP', '--proof', 'tests pass');
-  assert.match(kept.run('finish').text, /was not changed in this cycle/);
-  kept.put('KNOWN_ISSUES.md', 'old row\nnew row\n'); kept.git('add', 'KNOWN_ISSUES.md'); kept.git('commit', '-qm', 'record what stays open');
-  assert.match(kept.run('finish').text, /Do not pick more work/);
+  assert.doesNotMatch(done.text, /Nothing new stays open/);
+});
+test('an old record, an uncommitted one or a deleted one does not count', () => {
+  const kept = () => {
+    const f = fixture(); f.put('KNOWN_ISSUES.md', 'old row\n'); f.git('add', '-A'); f.git('commit', '-qm', 'issues');
+    assert.ok(f.lock('CART-SHIP=fee').ok); f.run('start', 'CART-SHIP', '--paths', 'src/cart.js'); f.run('done', 'CART-SHIP', '--proof', 'tests pass');
+    return f;
+  };
+  const f = kept();
+  assert.match(f.run('finish').text, /same content as when the scope was locked/);
+  f.put('KNOWN_ISSUES.md', 'old row\nnew row\n');
+  assert.match(f.run('finish').text, /changes that are not committed/);
+  f.git('add', 'KNOWN_ISSUES.md'); f.git('commit', '-qm', 'record what stays open');
+  assert.match(f.run('finish').text, /Do not pick more work/);
+  const gone = kept(); gone.git('rm', '-q', 'KNOWN_ISSUES.md'); gone.git('commit', '-qm', 'drop the list');
+  assert.match(gone.run('finish').text, /not a committed regular file/);
+  // A file that was already edited before the lock gives no free pass.
+  const dirty = fixture(); dirty.put('KNOWN_ISSUES.md', 'old row\n'); dirty.git('add', '-A'); dirty.git('commit', '-qm', 'issues');
+  dirty.put('KNOWN_ISSUES.md', 'old row\nedited before the lock\n');
+  assert.ok(dirty.lock('CART-SHIP=fee').ok); dirty.run('start', 'CART-SHIP', '--paths', 'src/cart.js'); dirty.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  assert.match(dirty.run('finish').text, /changes that are not committed/);
+});
+test('nothing open is the owner\'s to hear, and not for blocked work or a roadmap of known issues', () => {
   const none = started(); none.run('done', 'CART-SHIP', '--proof', 'tests pass');
-  assert.match(none.run('finish', '--nothing-open').text, /Nothing stays open, by your word/);
+  assert.match(none.run('finish', '--nothing-open').text, /Nothing new stays open, by your word/);
+  const blocked = started(); blocked.run('block', 'CART-SHIP', '--why', 'needs the vendor');
+  assert.match(blocked.run('finish', '--nothing-open').text, /blocked work stays open/);
+  const f = fixture(); f.put('KNOWN_ISSUES.md', '| KI-001 | cart | Low | open | v1 |\n'); f.git('add', '-A'); f.git('commit', '-qm', 'issues');
+  assert.match(f.run('lock', '--roadmap', 'KNOWN_ISSUES.md', '--item', 'KI-001=x').text, /cannot be the roadmap/);
 });
 test('after finish, work stops until the owner speaks', () => {
   const f = started(); f.run('done', 'CART-SHIP', '--proof', 'tests pass');
