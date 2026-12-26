@@ -1921,7 +1921,7 @@ deploy_as_owner() {  # target, what controlling_user printed for it
   local own_group=false
   if setsid --wait true >/dev/null 2>&1; then wrap+=(setsid --wait)
   elif command -v setsid >/dev/null 2>&1; then wrap+=(setsid)
-  elif command -v perl >/dev/null 2>&1; then wrap+=(perl -MPOSIX -e 'defined(POSIX::setsid()) or exit 125; exec @ARGV; exit 127' --)
+  elif perl -MPOSIX -e 1 >/dev/null 2>&1; then wrap+=(perl -MPOSIX -e 'defined(POSIX::setsid()) or exit 125; exec @ARGV; exit 127' --)
   elif { : </dev/tty; } 2>/dev/null; then
     cleanup_temp_stage
     warn "Not deployed: this run cannot start the deploy for $who away from root's terminal (it needs setsid or perl)."

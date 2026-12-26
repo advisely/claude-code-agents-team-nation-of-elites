@@ -67,6 +67,14 @@ that file again.
   An untracked file from before the lock does not block `git commit -a`,
   which cannot take it.
 
+### Fixed: both deploy scripts
+- **A different `--repo-url` (`-RepoUrl`) was silently ignored when a repo
+  cache from an earlier deploy existed**: the cache was updated from the
+  address it was first cloned from, and that source was deployed again. A
+  cache whose origin is not the address given is now replaced, with a
+  warning. Found by deploying this release from a branch onto a machine
+  that still had the v5.1.0 cache; v5.1.0 has the defect too.
+
 ### Fixed: Bash deploy
 - Answering "y" to the first official plugin no longer ends the script
   before the summary and the `--strict` check (KI-001).
