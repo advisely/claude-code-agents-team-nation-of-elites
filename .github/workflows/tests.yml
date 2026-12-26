@@ -23,9 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Static checks
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
@@ -44,13 +45,15 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Tools on this runner
         run: |
           sw_vers
           /bin/bash --version | head -1
+          bash --version | head -1
           for t in setsid timeout runuser setpriv perl python3 node; do printf '%s: ' "$t"; command -v "$t" || echo missing; done
       - name: Scope lock tests
         run: node --test skills/release-cycle/scripts/scope.test.mjs
@@ -65,9 +68,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Scope lock tests
         run: node --test skills/release-cycle/scripts/scope.test.mjs
       - name: Deploy tests, Windows PowerShell 5.1, elevated

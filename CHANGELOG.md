@@ -5,6 +5,132 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-26] - The Known Issues Are Closed (v5.2.0)
+
+Every row that `KNOWN_ISSUES.md` held after v5.1.0 (KI-001 to KI-024) is
+fixed, tested or reviewed in this release. What it found and left open is in
+that file again.
+
+### Changed behaviour to know about
+- **`approve scope:` fails closed (KI-014).** One ID per comma, alone, is the
+  sure form: `approve scope: V-1, V-2`. Words after an ID and ` - `, `:` or
+  `(` are still yours and end the list, but the ID counts only when those
+  words go on (`V-2 - also ...`); `V-2 - declined` approves nothing. A
+  refusing word (`except`, `not`, `but`, `without`, `unless`, ...) or a
+  sentence about an ID sets the whole line aside, earlier IDs included:
+  `V-1, all except V-2` and `V-2, no wait` approve nothing. A free-text title
+  is approved only as that exact text; one that holds a refusing word goes
+  in double quotes. The lock tells Claude how it read the line (IDs, titles,
+  what voided it, what it did not read), and Claude repeats that to you. An
+  approval sent as the first message after a finished cycle is no longer
+  lost.
+- **`finish` refuses while a file inside the scope is uncommitted (KI-022)**,
+  because nothing can be committed after it. A staged change counts, and so
+  does a file that was already changed at the lock once the cycle changes it
+  again. `finish --leave-uncommitted` leaves them on your word and lists
+  them.
+- **An agent that another plugin also provides is a note, not an overlap
+  (KI-017).** Plugin agents are called with their prefix
+  (`feature-dev:code-reviewer`), so they do not clash with the gate. The
+  deploy lists them, counts 0 for them, and `--strict` no longer fails on
+  them. Still counted: this toolkit's own plugin beside the copied files, a
+  same-name agent file that is not from a plugin, and every skill and command
+  overlap.
+- **The deploy is stricter as root.** It refuses a target, cache, `HOME` or
+  `TMPDIR` that does not exist yet below a directory open to other accounts
+  (even a sticky one such as `/tmp`), a `..` after a part that does not
+  exist, a path with a control character, and a path that two accounts
+  control or that an ACL opens. An install that was accepted before, such as
+  a home that a shared group can write to, can now be refused with exit 4.
+- **A handed-over run prints its output when it ends**, not live.
+- **The oldest Claude Code accepted is 2.1.354**, the first whose `opus` and
+  `sonnet` resolve to Opus 5.6 and Sonnet 5.6.
+- **The plugin hook that printed "consider running /pr-ready" after every
+  edit is gone (KI-016).**
+
+### Fixed: `release-cycle` lock
+- The hook is registered for the Monitor tool, which the script already
+  checked (KI-021).
+- Quotes do not shield an ID from refusing words around it, and a comma
+  inside quotes does not split a piece (found by the automated checks of
+  this release's commits).
+- A command that stages and commits in one go (`git commit -am`) is refused
+  while a file outside the scope is changed, also when that file was already
+  changed at the lock; it used to slip into the commit (found in review).
+
+### Fixed: Bash deploy
+- Answering "y" to the first official plugin no longer ends the script
+  before the summary and the `--strict` check (KI-001).
+- The hand-over has its own 30-minute limit where `timeout` is missing,
+  reads only regular files, and ends the whole process group when the run
+  ends or is cut off (KI-007).
+- POSIX and macOS ACLs count in the owner check; one that cannot be read is
+  treated as unsafe (KI-008). Descriptors above 2 are closed before the
+  switch (KI-009). The staged source is readable by the account only, with
+  modes set while root owns it and ownership changed last (KI-010). Root
+  does not probe through another account's links (KI-011). C1 control
+  characters are stripped without breaking UTF-8 (KI-012).
+- From the review of the v5.0.1 fixes that no reviewer had read (KI-020):
+  the path rules above; `GIT_*` variables are dropped under `sudo` and
+  root's git ignores a settings file another account controls; a mirror or
+  proxy address with a query, a fragment or an `@` is not passed to another
+  account's run; when the mirror is held back, official skills are not
+  installed there (a token
+  inside a URL path cannot be recognised: do not use such a mirror URL for a
+  root deploy); `claude` and `semgrep` are not run as root from a place
+  another account controls.
+
+### Fixed: PowerShell deploy
+PS_SECTION
+
+### Added
+- **A deploy warns when a `CLAUDE.md` still names retired v4 agents (KI-018)**:
+  the install's own file and, for your own install, the one where the deploy
+  was started. It names the file and up to five names and points to
+  MIGRATION_GUIDE.md. It changes nothing. The names are in
+  `scripts/retired-agents.txt`.
+- **`pr-ready`, `quick-fix`, `feature-workflow` and the three pipelines
+  record what stays open in `KNOWN_ISSUES.md` (KI-019)**, with the same
+  rules as `release-cycle`. The full-build pipelines no longer carry review
+  follow-ups to `PLAN.md`.
+- **`SECURITY.md` (KI-023)**: report a vulnerability through GitHub's
+  private vulnerability reporting, which is now switched on for the repo.
+- **CI (KI-006, KI-002, KI-005)**: `.github/workflows/tests.yml` runs the
+  lock tests and the deploy suites on GitHub's Linux, macOS and Windows
+  runners, the Bash suite also as root and the PowerShell suite as a real
+  administrator under Windows PowerShell 5.1 and PowerShell 7. It starts
+  only when a script, a test or the workflow changes, or by hand.
+- Tests for `--all-homes` discovery, the target chosen under `sudo`, and
+  links swapped during a hand-over (KI-013).
+
+### Model notes (KI-015)
+- `docs/rules/orchestration.md` and `docs/rules/sdk-compliance.md` are
+  rewritten for Opus 5.6 and Sonnet 5.6. A behaviour claim stays only if
+  Anthropic's 5.6 pages document it or a probe here showed it; each says
+  which. Removed, among others: the Sonnet "reviewer sprawl" note and the
+  Opus "a progress update ends the turn" note as model behaviour (the rule
+  to check the checklist stays). The two files are about 9 KB smaller.
+- Measured on 2026-12-26 with Claude Code 2.1.358 (13 short headless runs):
+  the three aliases; thinking stays on with `MAX_THINKING_TOKENS=0` on both
+  models; a request to print reasoning is refused on both; two small Sonnet
+  tasks showed no questions and no unasked files. Not measured: long tasks,
+  Opus delegation, effort comparisons.
+
+### Tests
+TEST_SECTION
+
+### Files
+`skills/release-cycle/scripts/scope.mjs`, `skills/release-cycle/scripts/scope.test.mjs`,
+`skills/release-cycle/SKILL.md`, `skills/pr-ready/SKILL.md`,
+`skills/quick-fix/SKILL.md`, `skills/feature-workflow/SKILL.md`,
+`skills/pipeline-quality/SKILL.md`, `skills/pipeline-full-build-cloud/SKILL.md`,
+`skills/pipeline-full-build-desktop/SKILL.md`, `scripts/deploy_agents.sh`,
+`scripts/deploy_agents.ps1`, `scripts/test-deploy.sh`, `scripts/test-deploy.ps1`,
+`scripts/retired-agents.txt` (new), `.github/workflows/tests.yml` (new),
+`SECURITY.md` (new), `hooks/hooks.json` (removed), `docs/rules/orchestration.md`,
+`docs/rules/sdk-compliance.md`, `docs/rules/release-process.md`, `KNOWN_ISSUES.md`,
+`CLAUDE.md`, `SKILLS.md`, `README.md`, `.claude-plugin/plugin.json`.
+
 ## [2026-12-26] - Known Issues Are Part of Every Release Cycle (v5.1.0)
 
 No change to the agents or the deploy scripts.
