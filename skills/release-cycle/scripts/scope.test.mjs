@@ -195,7 +195,8 @@ test('an approval keeps the ID and drops the rest of the sentence', () => {
   const several = fixture();
   several.say('approve scope: NICE-IDEA, OTHER-2: and then stop.');
   assert.match(several.lock('NICE-IDEA=x', 'OTHER-2=y').text, /approved by the owner/);
-  for (const line of ['NICE-IDEA, OTHER-2 rejected', 'OTHER-2 is not approved', 'OTHER-2? not sure']) {
+  for (const line of ['NICE-IDEA, OTHER-2 rejected', 'OTHER-2 is not approved', 'OTHER-2? not sure', 'OTHER-2 - rejected',
+    'OTHER-2: no', 'OTHER-2 (not approved)', "OTHER-2 - don't"]) {
     const refused = fixture();
     refused.say(`approve scope: ${line}`);
     assert.match(refused.lock('OTHER-2=y').text, /not on the roadmap/, line);
@@ -203,6 +204,9 @@ test('an approval keeps the ID and drops the rest of the sentence', () => {
   const title = fixture();
   title.say('approve scope: A-B testing for the cart page');
   assert.match(title.lock('A-B testing for the cart page=x').text, /approved by the owner/);
+  const marked = fixture();
+  marked.say('approve scope: E2E: run the suite on staging');
+  assert.match(marked.lock('E2E: run the suite on staging=x').text, /approved by the owner/);
   const prose = fixture();
   prose.say('approve scope: NICE-IDEA - also, SNEAKY-1');
   assert.match(prose.lock('SNEAKY-1=x').text, /not on the roadmap/);

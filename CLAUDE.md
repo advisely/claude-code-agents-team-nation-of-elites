@@ -14,7 +14,8 @@ A skills-first toolkit for Claude Code: the main session coordinates, built-in a
 |-------|------|---------|
 | Identity & Voice | `CLAUDE.md` (this file) | Project identity, rule index — keep it a pointer file |
 | Facts & Canon | `docs/rules/*.md` | Delegation rules, SDK rules, skill maps, release process |
-| Working Notes | `PLAN.md`, `CHANGELOG.md` | Current plan, decisions, session context |
+| Working Notes | `CHANGELOG.md` | What shipped, release by release |
+| Open Items | [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) | Leftovers no release has fixed yet — read it when planning a release, update it when closing one |
 | History | `docs/archive/` | The v4 role roster and its rules — read on demand, not current |
 
 ## Rule Files (load on-demand)
@@ -59,4 +60,4 @@ Runs in Claude Code (CLI / Desktop / IDE) and Claude Cowork. Skills (35) and sla
 
 ## Setup & Release
 
-Install and usage: [README.md](README.md). Deploy locally with `bash scripts/deploy_agents.sh` (WSL/Linux/macOS) or `scripts/deploy_agents.ps1` (Windows); each deploy ends with an overlap check against plugins, commands and other skills (`--strict` fails on any), and a root deploy hands another account's install to that account. Release checklist and lessons learned: [release-process.md](docs/rules/release-process.md). Moving from v4: [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).
+Install and usage: [README.md](README.md). Deploy locally with `bash scripts/deploy_agents.sh` (WSL/Linux/macOS) or `scripts/deploy_agents.ps1` (Windows); each deploy ends with an overlap check against plugins, commands and other skills (`--strict` fails on any), and a root deploy hands another account's install to that account. Release checklist and lessons learned: [release-process.md](docs/rules/release-process.md). **Every open item or leftover a session does not fix is recorded in [KNOWN_ISSUES.md](KNOWN_ISSUES.md)** before the session ends, and each new release takes rows from it. Moving from v4: [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).

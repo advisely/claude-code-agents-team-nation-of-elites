@@ -16,8 +16,8 @@
     Explicit Claude install to deploy to. Always wins. Use this on machines with
     more than one account, or when running elevated as a different user.
     Give several to deploy to each of them in one run. Through -Command:
-    -ClaudeDirOverride 'C:\a\.claude','D:\b\.claude' (with -File the list
-    arrives as one string).
+    -ClaudeDirOverride 'C:\a\.claude','D:\b\.claude'; exit $LASTEXITCODE
+    (with -File the list arrives as one string; the exit keeps the exit code).
     Precedence: -ClaudeDirOverride, then $env:CLAUDE_CONFIG_DIR, then
     $env:USERPROFILE\.claude.
 
@@ -472,26 +472,23 @@ function Remove-Managed($Path) {
     Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# A target as one absolute path, for the checks and for every write alike
+# (PowerShell and .NET resolve a relative path against different folders).
+function Get-FullTarget($Target) {
+    return [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Target)).TrimEnd('\')
+}
+
 # An elevated run writes with rights that the owner of another install does
 # not have, so something planted there (a link, a crafted manifest) could reach
-# files outside it. Such an install is not deployed: one outside this account's
-# profile that belongs to someone else, or that has a link where the deploy
-# writes. Returns the reason, or "" to go ahead.
+# files outside it, and no check of the folder closes that for good. So an
+# elevated run deploys only inside this account's own profile. Returns the
+# reason to skip a target, or "" to go ahead.
 function Get-SkipReason($Target) {
     if (-not $script:Elevated) { return "" }
-    $full = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Target)).TrimEnd('\')
+    $full = Get-FullTarget $Target
     $own = [string]$env:USERPROFILE
     if ($own -and ($full + '\').StartsWith([System.IO.Path]::GetFullPath($own).TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return "" }
-    $trusted = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-32-544', 'S-1-5-18')
-    $top = $full   # a new install is judged by the folder it will be created in
-    while ($top -and -not (Test-Path -LiteralPath $top) -and (Split-Path $top -Parent)) { $top = Split-Path $top -Parent }
-    foreach ($p in @($top, (Join-Path $full "agents"), (Join-Path $full "skills"), (Join-Path $full "backups"))) {
-        if (Test-IsLink $p) { return "$p is a link" }
-        if (-not (Test-Path -LiteralPath $p)) { continue }
-        try { $owner = (Get-Acl -LiteralPath $p).GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch { return "the owner of $p cannot be read" }
-        if ($trusted -notcontains $owner) { return "$p belongs to another account" }
-    }
-    return ""
+    return "this run is elevated and $full is outside your own profile"
 }
 
 # True when two files, or two directory trees, hold the same content.
@@ -748,10 +745,11 @@ if ($needClone) {
 Write-Ok "Repository synced"
 
 function Invoke-DeployToTarget($TargetDir) {
+$TargetDir = Get-FullTarget $TargetDir
 $skipReason = Get-SkipReason $TargetDir
 if ($skipReason) {
     Write-Banner "Target: $TargetDir"
-    Write-Warn "Skipped: $skipReason, and this run is elevated."
+    Write-Warn "Skipped: $skipReason."
     Write-Warn "Nothing was deployed there. Run this script as the account that owns it, without elevation."
     $script:SkippedTargets += $TargetDir
     return
@@ -1113,7 +1111,17 @@ if ($failed) {
 # --- Target selection & deploy loop ---
 $targets = @()
 if ($AllHomes) {
-    $targets = @(Get-ClaudeHomes | Where-Object { Test-RealInstall $_ })
+    $homes = @(Get-ClaudeHomes)
+    if ($script:Elevated) {
+        # Not even looked at: a link there could lead anywhere, such as a network share.
+        $outside = @($homes | Where-Object { Get-SkipReason $_ })
+        $homes = @($homes | Where-Object { -not (Get-SkipReason $_) })
+        if ($outside.Count -gt 0) {
+            Write-Warn "This run is elevated: $($outside.Count) install location(s) outside your own profile were not looked at."
+            Write-Warn "Run this script as each of those accounts, without elevation."
+        }
+    }
+    $targets = @($homes | Where-Object { Test-RealInstall $_ })
     if (-not $targets) {
         Write-Warn "-AllHomes found no existing Claude installs; falling back to $(Resolve-ClaudeDir)"
         $targets = @(Resolve-ClaudeDir)
@@ -1128,7 +1136,7 @@ if ($AllHomes) {
 # deploy that "succeeded" against an install nobody actually runs.
 Write-Info "Deploying to $($targets.Count) install(s):"
 foreach ($t in $targets) {
-    $note = if (Test-RealInstall $t) { "" } else { "   (new - no Claude history here)" }
+    $note = if (Get-SkipReason $t) { "   (will be skipped)" } elseif (Test-RealInstall $t) { "" } else { "   (new - no Claude history here)" }
     Write-Host ("    {0}{1}" -f $t, $note)
 }
 

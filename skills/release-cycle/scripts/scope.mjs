@@ -270,16 +270,20 @@ function onPrompt(repo, prompt, session) {
 }
 /**
  * What an "approve scope:" line approves. An ID set off from more words by " - ", ":" or "(" is approved and ends the
- * list: the rest is the owner talking. Every other piece is kept whole, so it matches a free-text item or an ID given
- * alone, and a sentence about an ID ("V-2 rejected") approves nothing.
+ * list: the rest is the owner talking. Every piece is also kept whole, so it matches a free-text item ("E2E: run the
+ * suite") or an ID given alone, and a sentence about an ID with no such mark ("V-2 rejected") approves nothing. Words
+ * after the mark that refuse ("V-2 - not yet") approve nothing either; that list is a rule of thumb, not a parser.
  */
+const REFUSAL = /\b(no|not|never|none|except|without|reject\w*|den(y|ied|ies)|skip\w*|hold|wait|later|cancel\w*|drop\w*|remove\w*)\b|n['’]t\b/i;
 function approvedIds(text) {
   const ids = [];
   const idLike = (word) => /[A-Z]/.test(word) && /[-\d]/.test(word);
   for (const piece of text.split(',').map((s) => s.trim().replace(/[.;!\s]+$/, ''))) {
     const lead = piece.match(/^(\S+?)(?::\s+|\s+[-–—]\s+|\s+\()/);
-    if (lead && idLike(lead[1])) { ids.push(lead[1].toLowerCase()); break; }
     if (piece) ids.push(piece.toLowerCase());
+    if (!lead || !idLike(lead[1])) continue;
+    if (!REFUSAL.test(piece.slice(lead[0].length))) ids.push(lead[1].toLowerCase());
+    break;
   }
   return ids;
 }

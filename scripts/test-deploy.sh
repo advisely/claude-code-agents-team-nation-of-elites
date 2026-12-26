@@ -481,6 +481,30 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'nothing is written through the link' one_entry "$OTHER/victim"
   check 'nothing there changed owner' test -z "$(find "$OTHER/victim" -user nobody)"
 
+  CASE='a proxy setting that holds a password'
+  https_proxy='http://user:secretpw@127.0.0.1:9' HTTP_PROXY='other:secretpw@127.0.0.1:9' http_proxy='http://secrettoken@127.0.0.1:9' \
+    NOE_OFFICIAL_SKILLS_URL='ssh://git@127.0.0.1/skills' deploy "$OTHER/home/.claude"
+  check 'exits 0' code_is 0
+  check 'says it was not passed on' says 'https_proxy holds a password or token; not passed'
+  check 'also without a scheme' says 'HTTP_PROXY holds a password or token; not passed'
+  check 'also a token alone' says 'http_proxy holds a password or token; not passed'
+  check 'the token is not shown' silent 'secrettoken'
+  check 'a user name alone is passed on' silent 'NOE_OFFICIAL_SKILLS_URL holds'
+  check 'the password is not shown' silent 'secretpw'
+
+  CASE='a HOME whose git settings belong to another account'
+  mkdir -p "$OTHER/hostile/tpl/hooks"
+  write "$OTHER/hostile/tpl/hooks/post-checkout" '#!/bin/sh' "echo ran > '$WORK/hook-ran'"
+  chmod +x "$OTHER/hostile/tpl/hooks/post-checkout"
+  write "$OTHER/hostile/.gitconfig" '[init]' "  templateDir = $OTHER/hostile/tpl"
+  chown -R nobody "$OTHER/hostile"
+  H="$(newhome hostile-home)"
+  OUT="$(HOME="$OTHER/hostile" bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$WORK/cache-hostile" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+  check 'exits 0' code_is 0
+  check 'says which home it uses' says "using root's own home"
+  check 'the hook of that account is not run' lacks "$WORK/hook-ran"
+  check 'the install is deployed' has "$H/agents/code-reviewer.md"
+
   CASE='a failed install does not stop the next one'
   H2="$(newhome after-failure)"
   deploy "$OTHER/evil/.claude" --claude-dir "$H2"
@@ -502,12 +526,50 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'is deployed as that account' says 'deployed as nobody'
   check 'root still owns nothing there' test -z "$(find "$OTHER/home" -user root)"
 
+  CASE='a link of root to a link of another account that leads back to a directory of root'
+  mkdir -p "$WORK/roots-own"
+  ln -s "$WORK/roots-own" "$OTHER/home2/hop"; chown -h nobody "$OTHER/home2/hop"
+  ln -s "$OTHER/home2/hop" "$WORK/chain-link"
+  deploy "$WORK/chain-link"
+  check 'root does not deploy there itself' not_code 0
+  check 'is handed to that account' says 'deployed as nobody'
+  check 'nothing is written in the directory of root' lacks "$WORK/roots-own/agents"
+
+  CASE='an install of root with a skills link into the files of another account'
+  H="$(newhome root-linked-skills)"
+  mkdir -p "$OTHER/home2/their-skills"; chown nobody "$OTHER/home2/their-skills"
+  ln -s "$OTHER/home2/their-skills" "$H/skills"
+  deploy "$H"
+  check 'exits 4' code_is 4
+  check 'says which place' says "$H/skills is a link to, or holds, files that are not root's alone"
+  check 'says nothing was deployed' says 'Nothing Was Deployed'
+  check 'nothing is written through the link' test -z "$(ls -A "$OTHER/home2/their-skills")"
+  check 'no agents are installed' lacks "$H/agents/code-reviewer.md"
+
   CASE='an install below a directory any account can write to'
   mkdir -p "$OTHER/open"; chmod 777 "$OTHER/open"
   deploy "$OTHER/open/.claude"
   check 'exits 4' code_is 4
-  check 'says why' says 'any account can write to'
+  check 'says why' says 'accounts other than root can write to'
   check 'nothing is deployed there' lacks "$OTHER/open/.claude"
+
+  CASE='an install below a directory a group other than root can write to'
+  mkdir -p "$OTHER/shared"; chgrp "$(id -g nobody)" "$OTHER/shared"; chmod 775 "$OTHER/shared"
+  deploy "$OTHER/shared/.claude"
+  check 'exits 4' code_is 4
+  check 'nothing is deployed there' lacks "$OTHER/shared/.claude"
+
+  CASE='the hand-over flag used by root itself'
+  H="$(newhome staged-as-root)"
+  OUT="$(bash "$SCRIPT" --staged-source "$ROOT" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+  check 'exits 1' code_is 1
+  check 'nothing is deployed' lacks "$H/agents"
+
+  CASE='a temporary directory another account controls'
+  H="$(newhome foreign-tmp)"
+  OUT="$(TMPDIR="$OTHER/home2/tmp-not-there" bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$OTHER/home2/cache" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+  check 'exits 0, using /tmp instead' code_is 0
+  check 'the install is deployed' has "$H/agents/code-reviewer.md"
 
   CASE='a repo cache another account can reach'
   mkdir -p "$OTHER/cache-home"; chown nobody "$OTHER/cache-home"

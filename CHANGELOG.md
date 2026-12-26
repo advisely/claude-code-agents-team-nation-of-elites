@@ -18,23 +18,30 @@ v5.0.0 release reported as open.
   run deleted a root-owned file through a linked `skills` directory; the test
   for it fails on the v5.0.0 script. Files end up owned by the account, so the
   `chown -R` afterwards is gone.
-  - The owner is found on the path as typed and on the path with its links
-    resolved, and in `agents`, `skills` and `backups`: a relative path, or a
-    link of root's that leads into a user's home, is handed over too.
+  - The owner is found on the path as typed and on every path its links lead
+    through: a relative path, or a link of root's that leads into a user's
+    home, is handed over too. An install of root's whose `agents`, `skills` or
+    `backups` leads into another account's files is not deployed (exit 4).
   - That run gets a root-owned copy of the source it can read but not change, a
     clean environment (nothing exported in root's shell reaches it), `/` as its
-    directory, its own session without root's terminal, and a 30-minute limit.
+    directory, its own session without root's terminal, and a 30-minute limit
+    where `timeout` is installed.
+    A proxy setting that holds a password is not passed on.
   - An install that cannot be handed over (no way to switch account, or below a
-    directory any account can write to) is not deployed. The other installs
-    still are, and the run ends with exit code 4. The same goes for an install
-    whose deploy fails (exit 1).
-  - A repo cache that another account can reach (`sudo` that keeps the caller's
-    `HOME`) is not used by root: the run clones into a private directory.
+    directory of root's that other accounts can write to, such as a Windows
+    drive seen from WSL) is not deployed. The other installs still are, and the
+    run ends with exit code 4. The same goes for an install whose deploy fails
+    (exit 1).
+  - A repo cache that another account can reach is not used by root: the run
+    clones into a private directory. With a `HOME` that another account
+    controls (`sudo` that keeps the caller's `HOME`), root runs git and the
+    other tools with its own home, so that account's `.gitconfig` is not read;
+    the same goes for a `TMPDIR` of that kind.
 - **Windows:** a manifest entry behind a linked folder is ignored, a link where
   a retired skill or agent was is removed as a link (a recursive delete emptied
-  the folder it pointed to). An elevated run skips an install outside your own
-  profile that belongs to another account, or that has a link where the deploy
-  writes (exit 4): Windows has no hand-over, so run the script as that account.
+  the folder it pointed to). An elevated run deploys only inside your own
+  profile and skips any other install (exit 4): Windows has no hand-over, so
+  run the script as that account, without elevation.
 - **macOS / BSD tools:** the Bash deploy no longer uses `find -printf`, `stat -c`
   or `getent`. With them it copied files but recorded an empty manifest, or
   stopped under `sudo`.
@@ -50,8 +57,9 @@ v5.0.0 release reported as open.
   imported (a deploy may run as root).
 - **`release-cycle` approval:** `approve scope: V5.0.0 - also, ...` approved the
   ID "V5.0.0 - also". An ID set off by ` - `, `:` or `(` is now approved and
-  ends the list; any other wording is kept whole, so a sentence about an ID
-  ("V-2 rejected") approves nothing.
+  ends the list, unless the words after it refuse ("V-2 - not yet"); any other
+  wording is kept whole, so a sentence about an ID ("V-2 rejected") approves
+  nothing.
 - **Model wording:** docs, badges and the deploy preflight said 5.5 while `opus`
   and `sonnet` resolve to Opus 5.6 and Sonnet 5.6 (released 2026-12-21).
   `sdk-compliance.md` has a section on what differs, taken from Anthropic's
@@ -61,11 +69,15 @@ v5.0.0 release reported as open.
   They now name related skills.
 
 ### Added
+- **`KNOWN_ISSUES.md`:** every open item or leftover a release or session does
+  not fix gets a row there (20 rows to start with, from the v5.0.0 and v5.0.1
+  reviews). `CLAUDE.md` points to it, and the release checklist reads it when a
+  release is planned (step 0) and updates it when one closes (step 11).
 - `--claude-dir` can be repeated (PowerShell: `-ClaudeDirOverride 'dir1','dir2'`
   through `-Command`) to deploy to several installs in one run; the overlap
   total covers all of them. `--all-homes` and `--claude-dir` together are
   refused.
-- `scripts/test-deploy.sh` (105 → 179 checks) and `scripts/test-deploy.ps1`
+- `scripts/test-deploy.sh` (105 → 204 checks) and `scripts/test-deploy.ps1`
   (147 checks): tools without the GNU options, another account's install and
   what reaches it, linked directories, mixed line endings, several installs in
   one run, the collapsed report.
@@ -75,7 +87,7 @@ v5.0.0 release reported as open.
 - No run on a real Mac: the portability fix is tested with tools that refuse the
   GNU options, and on Bash 3.2 in a container.
 - Windows has no hand-over to the owning account: an elevated run does not
-  deploy to another account's install at all. That rule is tested with a
+  deploy outside its own profile at all. That rule is tested with a
   switch that makes a normal run act as elevated, not from an elevated session
   with a second account.
 - The hand-over leaves root's terminal through `setsid`, or `perl` where there

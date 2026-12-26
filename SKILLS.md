@@ -725,9 +725,10 @@ Before installing a skill:
 - Role roster retired: the main session coordinates, built-in agents work with a role stated in the brief, `code-reviewer` and `cyber-sentinel` stay as report-only gates
 - `council-of-experts` seats lenses instead of roster agents; no skill added or removed (35 custom skills)
 - Every deploy ends with an overlap check against plugins, commands and other skills; official Anthropic skills are copied only on request
-- v5.0.1: a root deploy hands another account's install to that account; macOS-safe deploy; quieter overlap report
+- v5.0.1: a root deploy hands another account's install to that account; macOS-safe deploy; quieter overlap report; open leftovers are kept in `KNOWN_ISSUES.md`
 
 ### Next
+- Work down [KNOWN_ISSUES.md](KNOWN_ISSUES.md) release by release
 - Agent Teams integration in skill workflows (experimental: `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`)
 - Skills marketplace and community submissions
 - Skill composition (skills that use other skills)

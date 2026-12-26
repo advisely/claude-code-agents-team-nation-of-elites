@@ -489,12 +489,11 @@ try {
             Check "is still skipped" ($script:code -eq 4)
             Check "nothing is written through the link" (@(Get-ChildItem $victim -Recurse -Force).Count -eq 1)
 
-            $script:case = "an elevated run and an install of your own outside your profile"
+            $script:case = "an elevated run and an install with no link outside your profile"
             $mine = Join-Path $pub "mine"
             Deploy $mine
-            Check "exits 0" ($script:code -eq 0)
-            Check "is deployed" (Has (Join-Path $mine "agents\code-reviewer.md"))
-            Check "is listed as deployed" (Says "Deployed: ")
+            Check "is skipped too" ($script:code -eq 4)
+            Check "nothing is created there" (-not (Has $mine))
 
             $script:case = "a run that is not elevated and a linked skills folder outside your profile"
             $env:NOE_ASSUME_ELEVATED = $null
@@ -504,6 +503,7 @@ try {
             New-Item -ItemType Junction -Path (Join-Path $own2 "skills") -Value $real | Out-Null
             Deploy $own2
             Check "exits 0" ($script:code -eq 0)
+            Check "is listed as deployed" (Says "Deployed: ")
             Check "the skills land behind the link" (Has (Join-Path $real "release-cycle\SKILL.md"))
             (Get-Item -LiteralPath (Join-Path $own2 "skills") -Force).Delete()
         } finally {

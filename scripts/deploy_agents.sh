@@ -124,6 +124,13 @@ uid_of() {  # numeric owner of the path itself (a link is not followed), or noth
   if [[ "$STAT_FLAVOR" == gnu ]]; then stat -c %u "$1" 2>/dev/null || true
   else stat -f %u "$1" 2>/dev/null || true; fi
 }
+name_of_uid() {  # account name for a uid, or nothing (BusyBox id takes names only)
+  local name
+  name="$(id -un "$1" 2>/dev/null || true)"
+  if [[ -z "$name" ]] && command -v getent >/dev/null 2>&1; then name="$(getent passwd "$1" 2>/dev/null | cut -d: -f1 || true)"; fi
+  if [[ -z "$name" && -r /etc/passwd ]]; then name="$(awk -F: -v uid="$1" '$3 == uid { print $1; exit }' /etc/passwd || true)"; fi
+  printf '%s' "$name"
+}
 gid_of() {  # numeric group of the path itself, or nothing
   if [[ "$STAT_FLAVOR" == gnu ]]; then stat -c %g "$1" 2>/dev/null || true
   else stat -f %g "$1" 2>/dev/null || true; fi
@@ -131,10 +138,9 @@ gid_of() {  # numeric group of the path itself, or nothing
 
 # What a run leaves behind when it stops early: the copy made for a hand-off,
 # its log, and a private repo cache.
-STAGE_DIR=""; STAGE_LOG=""; PRIVATE_CACHE=""
+STAGE_DIR=""; PRIVATE_CACHE=""
 cleanup_temp() {
   if [[ -n "$STAGE_DIR" ]]; then rm -rf "$STAGE_DIR"; fi
-  if [[ -n "$STAGE_LOG" ]]; then rm -f "$STAGE_LOG"; fi
   if [[ -n "$PRIVATE_CACHE" ]]; then rm -rf "$PRIVATE_CACHE"; fi
   return 0
 }
@@ -344,7 +350,7 @@ clone_or_update_repo() {
   local shared
   shared="$(controlling_user "$REPO_DIR")"
   if [[ -n "$shared" ]]; then
-    warn "The repo cache $REPO_DIR is not root's alone (${shared#UNSAFE:}); using a private temporary clone for this run."
+    warn "The repo cache $REPO_DIR is not root's alone (${shared##*:}); using a private temporary clone for this run."
     PRIVATE_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/noe-cache.XXXXXX")"
     REPO_DIR="$PRIVATE_CACHE/repo"
     AGENTS_SRC="$REPO_DIR/agents"
@@ -1220,16 +1226,42 @@ physical_path() {
   printf '%s%s' "${path%/}" "$rest"
 }
 
+# Every path met while the links in an absolute path are resolved one at a
+# time, the path itself first, so that a link in the middle of a chain is seen
+# too. Prints LOOP after 40 links.
+paths_through_links() {
+  local path="$1" hops=0 prefix rest comp link
+  while [[ "$hops" -lt 40 ]]; do
+    printf '%s\n' "$path"
+    prefix=""; rest="${path#/}"; link=""
+    while [[ -n "$rest" ]]; do
+      comp="${rest%%/*}"
+      if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+      if [[ -z "$comp" ]]; then continue; fi
+      prefix="$prefix/$comp"
+      if [[ -L "$prefix" ]]; then link="$(readlink "$prefix" || true)"; break; fi
+    done
+    if [[ -z "$link" ]]; then return 0; fi
+    if [[ "$link" != /* ]]; then link="$(dirname "$prefix")/$link"; fi
+    path="$link${rest:+/$rest}"
+    hops=$((hops + 1))
+  done
+  printf 'LOOP\n'
+}
+
 # The first component of an absolute path, from the path itself up to /, that
-# root does not own. Printed as it is, or as UNSAFE:<dir> for a directory that
-# any account may write to (and that is not sticky, like /tmp).
+# root does not own, printed as <uid>:<gid>:<dir>. The owner is read once,
+# here, so that a later swap of that directory cannot change who the deploy
+# runs as. A directory of root's that other accounts may write to (any account,
+# or a group other than root's) and that is not sticky like /tmp is printed as
+# UNSAFE:<dir>.
 foreign_component() {
   local dir="$1" uid
   while [[ -n "$dir" && "$dir" != "/" && "$dir" != "." ]]; do
     if [[ -e "$dir" || -L "$dir" ]]; then
       uid="$(uid_of "$dir")"
-      if [[ -n "$uid" && "$uid" != 0 ]]; then printf '%s' "$dir"; return 0; fi
-      if [[ -d "$dir" && ! -L "$dir" && -n "$(find "$dir" -maxdepth 0 -perm -0002 ! -perm -1000 2>/dev/null)" ]]; then
+      if [[ -n "$uid" && "$uid" != 0 ]]; then printf '%s:%s:%s' "$uid" "$(gid_of "$dir")" "$dir"; return 0; fi
+      if [[ -d "$dir" && ! -L "$dir" && -n "$(find "$dir" -maxdepth 0 \( -perm -0002 -o \( -perm -0020 ! -gid 0 \) \) ! -perm -1000 2>/dev/null)" ]]; then
         printf 'UNSAFE:%s' "$dir"; return 0
       fi
     fi
@@ -1242,18 +1274,22 @@ foreign_component() {
 # root. Whoever owns a directory on the way can swap what is below it, so both
 # the path as typed and the path with its links resolved are walked, and so
 # are the places inside an install that the deploy writes to.
-controlling_user() {  # directory → the component that decides, or nothing
+controlling_user() {  # directory → what foreign_component prints, or nothing
   [[ "$(id -u)" -eq 0 ]] || return 0
-  local abs="$1" cand hit sub
+  local abs="$1" path hit sub
   [[ "$abs" == /* ]] || abs="$PWD/$abs"
-  local -a cands=("$abs" "$(physical_path "$abs")")
-  for sub in agents skills backups; do
-    if [[ -e "$abs/$sub" || -L "$abs/$sub" ]]; then cands+=("$abs/$sub" "$(physical_path "$abs/$sub")"); fi
-  done
-  for cand in "${cands[@]}"; do
-    [[ -n "$cand" ]] || continue
-    hit="$(foreign_component "$cand")"
+  while IFS= read -r path; do
+    if [[ "$path" == LOOP ]]; then printf 'UNSAFE:%s' "$abs"; return 0; fi
+    hit="$(foreign_component "$path")"
     if [[ -n "$hit" ]]; then printf '%s' "$hit"; return 0; fi
+  done < <(paths_through_links "$abs")
+  # The install is root's. A place inside it that is not cannot be handed
+  # over, and root does not write through it: printed as INSIDE:<place>.
+  for sub in agents skills backups; do
+    [[ -e "$abs/$sub" || -L "$abs/$sub" ]] || continue
+    while IFS= read -r path; do
+      if [[ "$path" == LOOP || -n "$(foreign_component "$path")" ]]; then printf 'INSIDE:%s' "$abs/$sub"; return 0; fi
+    done < <(paths_through_links "$abs/$sub")
   done
   return 0
 }
@@ -1267,7 +1303,7 @@ note_failure() { if [[ "$RUN_FAILURE" -eq 0 ]]; then RUN_FAILURE="$1"; fi; }
 # starts the deploy as that account: clean environment, an empty HOME, the
 # current directory at /, no terminal. A failure is recorded and the run goes
 # on to the next install.
-deploy_as_owner() {  # target, the path component that decides who owns it
+deploy_as_owner() {  # target, what controlling_user printed for it
   local target="$1" anchor="$2" uid gid name code=0 n="" real
   [[ "$target" == /* ]] || target="$PWD/$target"
   # The account gets the path with its links resolved: it may not be able to
@@ -1275,34 +1311,46 @@ deploy_as_owner() {  # target, the path component that decides who owns it
   real="$(physical_path "$target")"
   if [[ -n "$real" ]]; then target="$real"; fi
 
+  if [[ "$anchor" == INSIDE:* ]]; then
+    banner "🎯 Target: $target"
+    warn "Not deployed: ${anchor#INSIDE:} is a link to, or holds, files that are not root's alone, while the install is root's."
+    warn "Root does not write through it. Make it a plain directory of root's, or run this script as the account that uses that install."
+    note_failure 4; return 0
+  fi
   if [[ "$anchor" == UNSAFE:* ]]; then
     banner "🎯 Target: $target"
-    warn "Not deployed: any account can write to ${anchor#UNSAFE:}, so a root run cannot trust what is below it."
+    warn "Not deployed: accounts other than root can write to ${anchor#UNSAFE:}, so a root run cannot trust what is below it."
     warn "Run this script as the account that uses that install."
     note_failure 4; return 0
   fi
 
-  uid="$(uid_of "$anchor")"; gid="$(gid_of "$anchor")"; name="$(owner_of "$anchor")"
+  uid="${anchor%%:*}"; gid="${anchor#*:}"; gid="${gid%%:*}"
+  if ! [[ "$uid" =~ ^[0-9]+$ && "$gid" =~ ^[0-9]+$ ]] || [[ "$uid" -eq 0 ]]; then
+    banner "🎯 Target: $target"
+    warn "Not deployed: the owner of $target could not be read."
+    note_failure 4; return 0
+  fi
+  name="$(name_of_uid "$uid")"
   if [[ -z "$name" || "$(id -u "$name" 2>/dev/null || true)" != "$uid" ]]; then name=""; fi
   # The group the deploy will run with: the account's own, or for a uid with
   # no account the directory's group (never root's).
   if [[ -n "$name" ]]; then gid="$(id -g "$name")"; elif [[ -z "$gid" || "$gid" == 0 ]]; then gid="$uid"; fi
   local who="${name:-uid $uid}"
-  banner "🎯 Target: $target (deployed as $who, its owner)"
 
   local -a runner=()
   if [[ -n "$name" ]] && command -v runuser >/dev/null 2>&1; then runner=(runuser -u "$name" --)
   elif [[ -n "$name" ]] && command -v sudo >/dev/null 2>&1; then runner=(sudo -n -u "$name" --)
-  elif [[ -n "$uid" && -n "$gid" ]] && command -v setpriv >/dev/null 2>&1; then runner=(setpriv --reuid "$uid" --regid "$gid" --clear-groups --)
+  elif setpriv --reuid "$uid" --regid "$gid" --clear-groups true >/dev/null 2>&1; then runner=(setpriv --reuid "$uid" --regid "$gid" --clear-groups --)
   fi
   if [[ ${#runner[@]} -eq 0 || ! -f "$SELF" || ! -s "$SELF" ]]; then
+    banner "🎯 Target: $target"
     warn "Not deployed: this run cannot switch to $who, which owns $target (it needs runuser, sudo or setpriv, and the script started from a file)."
     warn "Run this script as that account. In a container: as that uid, for example docker run --user ${uid:-<uid>}."
     note_failure 4; return 0
   fi
 
-  STAGE_DIR="$(mktemp -d /tmp/noe-deploy.XXXXXX 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/noe-deploy.XXXXXX")"
-  STAGE_LOG="$(mktemp "${TMPDIR:-/tmp}/noe-deploy-log.XXXXXX")"
+  banner "🎯 Target: $target (deployed as $who, its owner)"
+  STAGE_DIR="$(mktemp -d /tmp/noe-deploy.XXXXXX)"   # /tmp: the account has to reach it
   local stage="$STAGE_DIR"
   mkdir -p "$stage/src" "$stage/home"
   cp -R "$AGENTS_SRC" "$stage/src/agents"
@@ -1321,9 +1369,19 @@ deploy_as_owner() {  # target, the path component that decides who owns it
   if [[ "$WITH_OFFICIAL_SKILLS" == true ]]; then args+=(--with-official-skills); fi
   # Nothing of root's environment reaches the account except these.
   local -a envs=(PATH="$PATH" HOME="$stage/home" USER="${name:-$uid}" LOGNAME="${name:-$uid}" TMPDIR=/tmp TERM=dumb)
-  local var
+  local var rest
   for var in LANG LC_ALL NOE_OFFICIAL_SKILLS_URL http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
-    if [[ -n "${!var:-}" ]]; then envs+=("$var=${!var}"); fi
+    [[ -n "${!var:-}" ]] || continue
+    # These values are command-line arguments, which every account can read.
+    # A user name, password or token in the address: only a bare user name in
+    # an ssh address of the skills repository is let through.
+    rest="${!var#*://}"; rest="${rest%%/*}"
+    if [[ "$rest" == *@* ]]; then
+      if [[ "$var" != NOE_OFFICIAL_SKILLS_URL || "${rest%%@*}" == *:* || ( "${!var}" == *://* && "${!var}" != ssh://* ) ]]; then
+        warn "$var holds a password or token; not passed to the deploy run as $who."; continue
+      fi
+    fi
+    envs+=("$var=${!var}")
   done
   # A new session, so the account's processes cannot reach root's terminal,
   # and a time limit, so one install cannot hold up the rest.
@@ -1337,20 +1395,23 @@ deploy_as_owner() {  # target, the path component that decides who owns it
     warn "Run this script as that account."
     note_failure 4; return 0
   fi
-  if command -v timeout >/dev/null 2>&1; then wrap+=(timeout 1800); fi
+  if timeout -k 1 5 true >/dev/null 2>&1; then wrap+=(timeout -k 30 1800)
+  elif command -v timeout >/dev/null 2>&1; then wrap+=(timeout 1800); fi
 
   # Its output comes back through a pipe, without control characters, and is
   # kept so that the overlap count can be read from it.
-  ( cd / && ${wrap[@]+"${wrap[@]}"} "${runner[@]}" env -i "${envs[@]}" bash "$stage/deploy_agents.sh" "${args[@]}" </dev/null 2>&1 ) \
-    | LC_ALL=C tr -d '\000-\010\013-\037\177' | tee "$STAGE_LOG" | { grep -v '^NOE-OVERLAPS: ' || true; } || code=$?
+  # The environment is emptied while still root, so the first process under
+  # the account never holds root's variables.
+  ( cd / && env -i PATH="$PATH" TERM=dumb ${wrap[@]+"${wrap[@]}"} "${runner[@]}" env -i "${envs[@]}" bash "$stage/deploy_agents.sh" "${args[@]}" </dev/null 2>&1 ) \
+    | LC_ALL=C tr -d '\000-\010\013-\037\177' | tee "$stage/log" | { grep -v '^NOE-OVERLAPS: ' || true; } || code=$?
 
-  n="$(grep -Eo '^NOE-OVERLAPS: [0-9]{1,6}$' "$STAGE_LOG" 2>/dev/null | tail -n 1 | sed 's/^NOE-OVERLAPS: //' || true)"
+  n="$(grep -Eo '^NOE-OVERLAPS: [0-9]{1,6}$' "$stage/log" 2>/dev/null | tail -n 1 | sed 's/^NOE-OVERLAPS: //' || true)"
   cleanup_temp_stage
   if [[ -n "$n" ]]; then OVERLAP_TOTAL=$((OVERLAP_TOTAL + 10#$n)); fi
   if [[ "$code" -eq 0 && -z "$n" ]]; then code=1; fi   # it ended without doing the work
   if [[ "$code" -ne 0 ]]; then
     warn "Not deployed: the deploy to $target, run as $who, stopped with exit code $code."
-    warn "If files there belong to root from an older deploy, check the path and hand them back first: chown -Rh ${name:-$uid} '$target'"
+    warn "If files there belong to root from an older deploy, hand them back to that account first."
     if [[ "$code" -eq 2 ]]; then note_failure 2; else note_failure 1; fi
     return 0
   fi
@@ -1360,14 +1421,17 @@ deploy_as_owner() {  # target, the path component that decides who owns it
 
 cleanup_temp_stage() {
   if [[ -n "$STAGE_DIR" ]]; then rm -rf "$STAGE_DIR"; STAGE_DIR=""; fi
-  if [[ -n "$STAGE_LOG" ]]; then rm -f "$STAGE_LOG"; STAGE_LOG=""; fi
   return 0
 }
 
 main() {
+  # Root's temporary files go where no other account can swap them.
+  if [[ "$(id -u)" -eq 0 && -n "${TMPDIR:-}" && -n "$(controlling_user "$TMPDIR")" ]]; then export TMPDIR=/tmp; fi
+
   # One install, handed over by a root run: the source is already here, and
   # the machine-wide checks belong to the run that handed it over.
   if [[ -n "$STAGED_SOURCE" ]]; then
+    if [[ "$(id -u)" -eq 0 ]]; then echo "--staged-source is never run as root" >&2; exit 1; fi
     if [[ ${#CLAUDE_DIR_ARGS[@]} -ne 1 || ! -d "$STAGED_SOURCE/agents" ]]; then
       echo "--staged-source is used by the script itself, with one --claude-dir" >&2; exit 1
     fi
@@ -1385,12 +1449,24 @@ main() {
     exit 0
   fi
 
-  banner "🍳 Mise en Place — Prepping the Kitchen"
-  clone_or_update_repo
-
   local -a targets=()
   while IFS= read -r t; do [[ -n "$t" ]] && targets+=("$t"); done < <(select_targets)
   if [[ ${#targets[@]} -eq 0 ]]; then echo "No install to deploy to." >&2; exit 1; fi
+
+  # Root with a HOME that another account controls (a sudo that keeps HOME):
+  # the installs above were chosen with it, but what root runs from here on
+  # (git, semgrep, claude) reads its settings from HOME, and a .gitconfig can
+  # name programs to run. They get root's own home instead.
+  if [[ "$(id -u)" -eq 0 ]]; then
+    if [[ -n "${XDG_CONFIG_HOME:-}" && -n "$(controlling_user "$XDG_CONFIG_HOME")" ]]; then unset XDG_CONFIG_HOME; fi
+    if [[ -n "$(controlling_user "$HOME")" ]]; then
+      warn "HOME ($HOME) is not root's alone; using root's own home for git and the other tools this run starts."
+      HOME="$(home_of root)"; export HOME="${HOME:-/root}"
+    fi
+  fi
+
+  banner "🍳 Mise en Place — Prepping the Kitchen"
+  clone_or_update_repo
 
   # Say plainly where this is going. The failure mode this guards against is a
   # deploy that "succeeded" against an install nobody actually runs.
@@ -1412,7 +1488,7 @@ main() {
   check_provider_pins
   configure_official_plugins
 
-  banner "🍽️ Dinner Is Served — Installation Complete"
+  if [[ ${#DEPLOYED[@]} -gt 0 ]]; then banner "🍽️ Dinner Is Served — Installation Complete"; else banner "Nothing Was Deployed"; fi
   for t in ${DEPLOYED[@]+"${DEPLOYED[@]}"}; do success "Deployed: $t"; done
   info "Claude Code version: ${CLAUDE_VERSION_STATUS:-not checked}"
   info "Provider model pins: ${PROVIDER_PIN_STATUS:-not checked}"
