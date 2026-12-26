@@ -40,7 +40,7 @@ Nothing is preloaded. A skill enters context when the session or a worker invoke
 | `quick-fix` | 4-step diagnose, fix, test, output |
 | `pr-ready` | Quality checks, commit, push, PR, optional release |
 | `council-of-experts` | Standard way to convene a panel of experts: 3-5 lenses chosen by artifact type, each run as an independent agent, one cross-critique round, ranked verdict. Runs in the main session so the user can steer; an optional `haiku` pre-read gathers facts only, never a panel seat |
-| `release-cycle` | One release from roadmap to production. A hook refuses edits, commits, pushes, tags, and deploys outside the roadmap items locked at the start. Started only by the user; needs Node 18+ and git |
+| `release-cycle` | One release from roadmap to production. A hook refuses edits, commits, pushes, tags, and deploys outside the roadmap items locked at the start, and the cycle does not finish until what stays open is in `KNOWN_ISSUES.md`. Started only by the user; needs Node 18+ and git |
 
 ## Cross-Surface Availability
 

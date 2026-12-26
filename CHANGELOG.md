@@ -5,6 +5,47 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-26] - Known Issues Are Part of Every Release Cycle (v5.1.0)
+
+No change to the agents or the deploy scripts.
+
+### Added
+- **`release-cycle` records what stays open.** At the start of a cycle the skill
+  reads the project's `KNOWN_ISSUES.md` beside the roadmap; a known issue
+  enters the scope as a roadmap row or with `approve scope: <its ID>`. At the
+  close, every item the cycle noticed and did not fix gets a row there (the
+  file is created if missing), fixed rows are deleted, and CLAUDE.md links to
+  the file.
+- **The lock checks it.** `finish` refuses until `KNOWN_ISSUES.md` is a
+  committed regular file at the repo root whose content changed in the cycle.
+  An old file, an uncommitted edit, a deleted file or a link does not count.
+  `finish --nothing-open` closes a cycle that leaves nothing new open and
+  prints that it was closed on that word; it is refused while an item is
+  blocked or the file has uncommitted changes, and it is not pre-approved, so
+  the owner may be asked.
+  `KNOWN_ISSUES.md` is always inside the lock, so it can be written whatever
+  the locked paths are, and it cannot be used as the roadmap.
+- **What may not go into the file.** No secrets, customer data or internal
+  hosts; in a public repo no machine paths, account names or other projects;
+  and never an unfixed vulnerability in exploitable detail. Such a row says
+  "details given to the owner privately", and a Critical or High one left
+  unfixed stops the cycle before the push until the owner decides.
+
+### Changed
+- `KNOWN_ISSUES.md`: row KI-019 (the skill did not do this for other projects)
+  is fixed and replaced by a narrower one: the other workflow skills still do
+  not write the file.
+- One existing lock test now closes its cycle with `finish --nothing-open`,
+  because a plain `finish` needs the file. Lock tests: 26 → 29.
+- `KNOWN_ISSUES.md`: four rows added from the v5.1.0 reviews (KI-021 to
+  KI-024).
+
+### Files
+`skills/release-cycle/SKILL.md`, `skills/release-cycle/scripts/scope.mjs`,
+`skills/release-cycle/scripts/scope.test.mjs`, `KNOWN_ISSUES.md`, `CLAUDE.md`,
+`SKILLS.md`, `README.md`, `docs/rules/release-process.md`,
+`docs/rules/skills-integration.md`, `.claude-plugin/plugin.json`.
+
 ## [2026-12-26] - Deploy Hardening and Leftovers from v5.0.0 (v5.0.1)
 
 No change to the agents or to what the skills do. This release closes what the

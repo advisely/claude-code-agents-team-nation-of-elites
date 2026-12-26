@@ -347,6 +347,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - A skill-scoped hook denies file edits outside the active item, and commits, pushes, tags, and deploys that contain out-of-scope files
   - Items run one at a time in priority order and close only with proof; other problems are reported, not fixed
   - Only the user can change the scope, by sending `approve scope: <ID>` or `unlock scope`
+  - Does not finish a cycle until what stays open is recorded in `KNOWN_ISSUES.md`, or you are told that nothing is (v5.1.0)
   - Covers model routing by alias, build and verify order, audit tools, cleanup, status tables, and stop conditions
   - Starting it authorizes commit, merge, push, deploy, and tag for the locked items once the gate passes; edit section 4 to change that
   - Works in Bash, Git Bash, and PowerShell; needs Node 18+ and git. Tests: `node --test skills/release-cycle/scripts/scope.test.mjs`
@@ -726,6 +727,9 @@ Before installing a skill:
 - `council-of-experts` seats lenses instead of roster agents; no skill added or removed (35 custom skills)
 - Every deploy ends with an overlap check against plugins, commands and other skills; official Anthropic skills are copied only on request
 - v5.0.1: a root deploy hands another account's install to that account; macOS-safe deploy; quieter overlap report; open leftovers are kept in `KNOWN_ISSUES.md`
+
+### ✅ v5.1 (Released)
+- `release-cycle` reads `KNOWN_ISSUES.md` when a release is planned and does not finish a cycle until what stays open is recorded there (`finish --nothing-open` when nothing is)
 
 ### Next
 - Work down [KNOWN_ISSUES.md](KNOWN_ISSUES.md) release by release
