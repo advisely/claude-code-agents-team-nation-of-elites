@@ -214,9 +214,26 @@ test('an approval keeps the ID and drops the rest of the sentence', () => {
   text.say('approve scope: a darker theme for the cart page.');
   assert.match(text.lock('a darker theme for the cart page=x').text, /approved by the owner/);
 });
+test('a cycle does not finish until what stays open is recorded', () => {
+  const f = started(); f.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  assert.match(f.run('finish').text, /KNOWN_ISSUES\.md was not changed in this cycle/);
+  assert.equal(f.edit('KNOWN_ISSUES.md'), null, 'the file can be written under any lock');
+  f.put('KNOWN_ISSUES.md', '| KI-001 | cart | Low | rounding of the fee | this cycle |\n');
+  const done = f.run('finish');
+  assert.match(done.text, /Do not pick more work/);
+  assert.doesNotMatch(done.text, /Nothing stays open/);
+  // An existing file counts only when this cycle changed it, committed or not.
+  const kept = fixture(); kept.put('KNOWN_ISSUES.md', 'old row\n'); kept.git('add', '-A'); kept.git('commit', '-qm', 'issues');
+  assert.ok(kept.lock('CART-SHIP=fee').ok); kept.run('start', 'CART-SHIP', '--paths', 'src/cart.js'); kept.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  assert.match(kept.run('finish').text, /was not changed in this cycle/);
+  kept.put('KNOWN_ISSUES.md', 'old row\nnew row\n'); kept.git('add', 'KNOWN_ISSUES.md'); kept.git('commit', '-qm', 'record what stays open');
+  assert.match(kept.run('finish').text, /Do not pick more work/);
+  const none = started(); none.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  assert.match(none.run('finish', '--nothing-open').text, /Nothing stays open, by your word/);
+});
 test('after finish, work stops until the owner speaks', () => {
   const f = started(); f.run('done', 'CART-SHIP', '--proof', 'tests pass');
-  assert.match(f.run('finish').text, /Do not pick more work/);
+  assert.match(f.run('finish', '--nothing-open').text, /Do not pick more work/);
   assert.match(f.edit('src/cart.js'), /finished/);
   assert.match(f.lock('SEARCH-CASE=x').text, /finished/);
   f.say('<task-notification>done'); assert.match(f.edit('src/cart.js'), /finished/);

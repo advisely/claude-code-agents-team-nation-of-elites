@@ -11,7 +11,7 @@ Take work from concept to production with skills loaded on demand and roles writ
 [![Agents](https://img.shields.io/badge/agents-2-blueviolet?style=for-the-badge&logo=robot&logoColor=white)](docs/rules/delegation.md)
 [![Skills](https://img.shields.io/badge/skills-35-green?style=for-the-badge&logo=bookopen&logoColor=white)](SKILLS.md)
 [![License](https://img.shields.io/badge/license-MIT-orange?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE.md)
-[![Version](https://img.shields.io/badge/version-5.0.1-red?style=for-the-badge&logo=semanticrelease&logoColor=white)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-5.1.0-red?style=for-the-badge&logo=semanticrelease&logoColor=white)](CHANGELOG.md)
 [![Opus](https://img.shields.io/badge/Claude_Opus-5.6-9B59B6?style=for-the-badge&logo=anthropic&logoColor=white)](https://platform.claude.com/docs/en/models/opus-5-6/overview)
 [![Sonnet](https://img.shields.io/badge/Claude_Sonnet-5.6-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://platform.claude.com/docs/en/models/sonnet-5-6/overview)
 [![Haiku](https://img.shields.io/badge/Claude_Haiku-5.5-2E86C1?style=for-the-badge&logo=anthropic&logoColor=white)](https://www.anthropic.com/claude-haiku-5-5)
@@ -459,7 +459,7 @@ If you find this project useful:
 
 <div align="center">
 
-**Nation of Elites v5.0.1** -- Claude Opus 5.6 + Sonnet 5.6 + Haiku 5.5 | 2 Agents | 35 Skills | Council of Experts | Claude Code + Cowork | Dynamic Workflows | /loop Recurring Tasks | Task Budgets | Adaptive Thinking | Official Plugins | Agent Teams | Semgrep SAST
+**Nation of Elites v5.1.0** -- Claude Opus 5.6 + Sonnet 5.6 + Haiku 5.5 | 2 Agents | 35 Skills | Council of Experts | Claude Code + Cowork | Dynamic Workflows | /loop Recurring Tasks | Task Budgets | Adaptive Thinking | Official Plugins | Agent Teams | Semgrep SAST
 
 *[Yassine Boumiza](https://boumiza.com)*
 

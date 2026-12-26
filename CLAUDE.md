@@ -52,7 +52,7 @@ Details, breaking changes, and re-test criteria: [sdk-compliance.md](docs/rules/
 
 ## Skills & Plugins
 
-**35 custom skills** with 3-level progressive disclosure. Anthropic's official skills come with Claude; the deploy copies them only with `--with-official-skills`. `council-of-experts` is the standard way to convene a panel of expert lenses; `release-cycle` runs one release from the roadmap with a scope lock against drift; `pipeline-quality` is the single pre-merge gate; `pipeline-full-build-cloud` / `-desktop` are standalone release chains. See [SKILLS.md](SKILLS.md) and [skills-integration.md](docs/rules/skills-integration.md); official plugin integrations are in [orchestration.md](docs/rules/orchestration.md).
+**35 custom skills** with 3-level progressive disclosure. Anthropic's official skills come with Claude; the deploy copies them only with `--with-official-skills`. `council-of-experts` is the standard way to convene a panel of expert lenses; `release-cycle` runs one release from the roadmap with a scope lock against drift, and does not close until what stays open is in `KNOWN_ISSUES.md`; `pipeline-quality` is the single pre-merge gate; `pipeline-full-build-cloud` / `-desktop` are standalone release chains. See [SKILLS.md](SKILLS.md) and [skills-integration.md](docs/rules/skills-integration.md); official plugin integrations are in [orchestration.md](docs/rules/orchestration.md).
 
 ## Surfaces
 

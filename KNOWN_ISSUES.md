@@ -8,6 +8,7 @@ that they are picked up release by release and do not pile up unseen.
 - When a release closes, everything it noticed and left unfixed gets a row here:
   review findings not fixed, checks that could not be run, risks accepted.
 - When a release is planned, read this file first and take rows into its scope.
+- The `release-cycle` lock does not finish a cycle until this file was changed in it, or the owner is told that nothing stays open.
 - A fixed row is deleted in the release that fixes it. The CHANGELOG keeps the history.
 - Nothing private goes here: no machine paths, account names or other projects.
 
@@ -36,5 +37,5 @@ result or a blocked run; Low = cosmetic, rare, or needs an unusual setup.
 | KI-016 | Hooks | Low | `hooks/hooks.json` prints "consider running /pr-ready" after every Write and Edit. | v5.0.0 |
 | KI-017 | Names | Low | The gate agent `code-reviewer` has the same name as agents in some official plugins. The overlap check reports it at each deploy; the name is kept for now. | v5.0.0 |
 | KI-018 | Migration | Low | A project that copied the v4 role names into its own CLAUDE.md still names retired agents. [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) explains the change; the deploy does not look for it. | v5.0.0 |
-| KI-019 | `release-cycle` skill | Low | Recording leftovers in a known-issues file is a rule of this repo. The skill does not yet do it for the projects it runs in. | v5.0.1 |
+| KI-019 | Workflow skills | Low | Only `release-cycle` records leftovers in `KNOWN_ISSUES.md`. `pr-ready`, `quick-fix`, `feature-workflow` and the `pipeline-*` skills do not; the two full-build pipelines still carry follow-ups to a `PLAN.md`. | v5.1.0 |
 | KI-020 | Deploy scripts | Medium | The fixes made after the second review round of v5.0.1 (root's `HOME` and `TMPDIR`, link chains, passwords in proxy settings, the Windows own-profile rule) are covered by tests that fail on the earlier script, but no reviewer has read them: a release gets two review rounds. Review them first in the next release that touches the deploy scripts. | v5.0.1 |

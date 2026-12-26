@@ -82,7 +82,14 @@ function globToRegExp(glob) {
   return new RegExp(`^${out}$`);
 }
 const matches = (file, globs) => globs.some((g) => globToRegExp(g).test(file));
-const allowedGlobs = (state) => [...(state.roadmaps ?? []), ...(state.shared ?? []), ...(state.items ?? []).flatMap((i) => i.paths ?? [])];
+/** Where a cycle records what it noticed and did not fix. Always in scope, so that it can be written under any lock. */
+const ISSUES = 'KNOWN_ISSUES.md';
+const allowedGlobs = (state) => [ISSUES, ...(state.roadmaps ?? []), ...(state.shared ?? []), ...(state.items ?? []).flatMap((i) => i.paths ?? [])];
+/** True when KNOWN_ISSUES.md differs from the lock's base: committed, staged, edited or newly created. */
+function issuesChanged(repo, state) {
+  try { git(repo.root, 'diff', '--quiet', state.base, '--', ISSUES); } catch { return true; }
+  return git(repo.root, 'status', '--porcelain', '--', ISSUES) !== '';
+}
 
 function checkGlobs(repo, raw) {
   const globs = raw.flatMap((v) => v.split(',')).map((v) => v.trim().replaceAll('\\', '/').replace(/^\.\//, '')).filter(Boolean)
@@ -149,6 +156,7 @@ function options(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (!argv[i].startsWith('--')) out._.push(argv[i]);
     else if (argv[i] === '--dry-run') out.dryRun = true;
+    else if (argv[i] === '--nothing-open') out.nothingOpen = true;
     else (out[argv[i].slice(2)] ??= []).push(argv[++i] ?? '');
   }
   return out;
@@ -243,13 +251,17 @@ const commands = {
     if (recorded.length) refuse(`Out of scope, staged or committed since the lock:\n  ${recorded.join('\n  ')}\n${fixHint}`);
     return `In scope: every staged or committed file belongs to a locked item.${loose.length ? `\nWARNING, uncommitted and out of scope (yours to undo, or another session's):\n  ${loose.join('\n  ')}` : ''}`;
   },
-  finish(repo, state) {
+  finish(repo, state, o = {}) {
     needActive(state);
     const open = state.items.filter((i) => !['done', 'blocked'].includes(i.status));
     if (open.length) refuse(`Still open: ${open.map((i) => `${i.id} (${i.status})`).join(', ')}. Mark each one done or blocked.`);
     const summary = commands.audit(repo, state);
+    if (!o.nothingOpen && !issuesChanged(repo, state)) {
+      refuse(`${ISSUES} was not changed in this cycle. Give every item the cycle noticed and did not fix a row there (create the file if it is missing), or run finish --nothing-open if nothing stays open.`);
+    }
     save(repo, { ...state, phase: 'finished', approved: [] });
-    return `${summary}\n${describe({ ...state, phase: 'finished' })}\nCycle finished. Report and stop. Do not pick more work.`;
+    const left = o.nothingOpen ? `Nothing stays open, by your word: ${ISSUES} was not required.\n` : '';
+    return `${summary}\n${describe({ ...state, phase: 'finished' })}\n${left}Cycle finished. Report and stop. Do not pick more work.`;
   },
 };
 
