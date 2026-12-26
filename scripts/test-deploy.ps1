@@ -128,6 +128,24 @@ try {
     Check "your own agent is kept" (Has (Join-Path $h "agents\mine.md"))
     Check "your own skill is kept" (Has (Join-Path $h "skills\my-skill\SKILL.md"))
 
+    $script:case = "a manifest that points outside the install"
+    $h = New-Home "bad-manifest"
+    Write-File (Join-Path $h "keep-me.md") @("not ours")
+    Write-File (Join-Path $h "agents\old\Stale.md") @("---", "name: stale", "---")
+    Write-File (Join-Path $h ".noe-manifest-agents") @("..\keep-me.md", (Join-Path $h "keep-me.md"), "old\Stale.md")
+    Write-File (Join-Path $h ".noe-manifest-skills") @("..", "..\agents")
+    Deploy $h
+    Check "exits 0" ($script:code -eq 0)
+    Check "a path with .. is not followed" (Has (Join-Path $h "keep-me.md"))
+    Check "the install itself survives" (Has (Join-Path $h "agents\code-reviewer.md"))
+    Check "says which entries it ignored" (Says "Ignoring manifest entry")
+    Check "a real stale entry is still removed" (-not (Has (Join-Path $h "agents\old\Stale.md")))
+    Write-File (Join-Path $h ".noe-manifest-agents") @("..\keep-me.md")
+    Write-File (Join-Path $h ".noe-manifest-skills") @("..")
+    Deploy $h @("-ForceWipe")
+    Check "a forced refresh exits 0" ($script:code -eq 0)
+    Check "and follows neither" ((Has (Join-Path $h "keep-me.md")) -and (Has (Join-Path $h "agents")))
+
     $script:case = "v4 files with no manifest"
     $h = New-Home "premanifest"
     Write-File (Join-Path $h "agents\05_SecOps_and_Infrastructure_Division\Cyber_Sentinel.md") @("---", "name: cyber-sentinel", "---")

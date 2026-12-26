@@ -101,6 +101,12 @@ skills. Moving from v4: [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).
   it without a backup. The manifest is now written only after the copy.
 - `deploy_agents.ps1`: cloning the official skills aborted on Windows PowerShell 5.1
   as soon as git wrote its progress line.
+- A manifest line is no longer trusted as a path. An entry that is absolute,
+  contains `..`, or (in the Bash script) leads through a linked sub-directory is
+  skipped and reported, in the stale purge and in `--force-wipe` / `-ForceWipe`.
+  Before, such a line could delete a file outside the install.
+- The official skills are cloned into a private temporary directory with an
+  unpredictable name.
 - The official-skills step cloned `anthropics/skills`, copied nothing because
   upstream moved its folders under `skills/`, and still printed "Anthropic skills
   installed". It now reads the current layout, says how many skills it copied, and
