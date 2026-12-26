@@ -2000,11 +2000,12 @@ main() {
   local norm
   if [[ "$(id -u)" -eq 0 ]]; then
     # GIT_* variables carried over from another account (sudo -E, su without
-    # -) could point root's git at files and programs of that account. No root
-    # run takes them.
+    # -) could point root's git at files and programs of that account, and the
+    # PERL ones could make root's perl load that account's code. No root run
+    # takes them.
     local var dropped="" how="as root"
     [[ -z "${SUDO_USER:-}" ]] || how="through sudo"
-    for var in $(compgen -v GIT_ || true); do
+    for var in $(compgen -v GIT_ || true) $(compgen -v PERL || true); do
       unset "$var"; dropped="$dropped $var"
     done
     [[ -z "$dropped" ]] || info "Run $how: not using$dropped"
