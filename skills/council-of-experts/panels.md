@@ -9,7 +9,7 @@ Default panels. Chair first, then 2-4 members. Total panel size 3-5. Every name 
 | Architecture proposal / ADR | Architecture | Cloud and infrastructure, API contract, `cyber-sentinel`, Performance | Swap Cloud and infrastructure for Data model on data-heavy designs |
 | Security-sensitive change | `cyber-sentinel` | `code-reviewer`, Data protection, Cloud and infrastructure | Swap in Payments and ledgers for money movement |
 | API / contract change | API contract | Requirements (scribe), Stack, `code-reviewer`, Integration | Name GraphQL in the Stack lens for GraphQL schemas |
-| Data / ML change | ML strategy | ML engineering, Data pipeline, Statistics, Data model | Add `cyber-sentinel` when PII or training-data provenance is in scope |
+| Data / ML change | ML strategy | ML engineering, Data pipeline, Statistics, Data model | Swap Statistics for `cyber-sentinel` when PII or training-data provenance is in scope |
 | Mobile | Architecture | Mobile platform, iOS, Android, UX | Drop the platform not in scope |
 | UI / UX | UX | Accessibility, Stack (frontend), Visual regression | Name the framework in the Stack lens when known |
 | BD proposal / pricing | Commercial | Proposal, Market, Client success, Pricing model | Drop Pricing model when there is none |
@@ -18,7 +18,7 @@ Default panels. Chair first, then 2-4 members. Total panel size 3-5. Every name 
 
 ## Lens Catalogue
 
-Open the seat's brief with the lens line, word for word, then the shared brief.
+Open a lens seat's brief with the lens line, word for word, then the shared brief. The two gate agents have no lens line: they get the shared brief and the member lines only.
 
 | Lens | Brief line |
 |------|------------|

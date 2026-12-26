@@ -641,16 +641,37 @@ validate_install() {
   # 2) Retired roster left behind. The purge is manifest-scoped, so role files
   #    from an install that predates manifests, or copied in by hand, are not
   #    ours to delete. Warn only: someone may have kept a role on purpose.
-  if [[ -d "$AGENTS_DST/07_Orchestrators" || -d "$AGENTS_DST/03_Engineering_Division" ]]; then
-    warn "Found pre-v5 role directories under $AGENTS_DST. This deploy did not install them, so it left them alone."
-    warn "Remove them by hand unless you kept them on purpose (see MIGRATION_GUIDE.md)."
+  #    Every v4 division directory was named NN_Something.
+  local -a _leftover=()
+  local _d
+  while IFS= read -r _d; do
+    [[ -n "$_d" ]] && _leftover+=("$(basename "$_d")")
+  done < <(find "$AGENTS_DST" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9]_*' 2>/dev/null || true)
+  if [[ ${#_leftover[@]} -gt 0 ]]; then
+    warn "Found pre-v5 role directories under $AGENTS_DST: ${_leftover[*]}"
+    warn "This deploy did not install them, so it left them alone. Remove them by hand unless you kept them on purpose (see MIGRATION_GUIDE.md)."
   else
     success "No stale leftovers: retired role roster not found"
   fi
 
+  # 2b) One definition per gate. A leftover v4 Code_Reviewer.md or
+  #     Cyber_Sentinel.md declares the same name: as the new file, and Claude
+  #     Code may load the old one. That is a broken install, so it fails.
+  local _defs _ndefs
+  for _gate in code-reviewer cyber-sentinel; do
+    _defs="$(grep -rlE "^name:[[:space:]]*${_gate}[[:space:]]*$" "$AGENTS_DST" 2>/dev/null || true)"
+    _ndefs=0
+    [[ -n "$_defs" ]] && _ndefs="$(printf '%s\n' "$_defs" | wc -l | tr -d ' ')"
+    if [[ "$_ndefs" -gt 1 ]]; then
+      warn "More than one file defines '$_gate'; Claude Code may load the old one. Keep $AGENTS_DST/$_gate.md and remove the rest:"
+      printf '%s\n' "$_defs" | sed 's/^/      /' >&2
+      missing=1
+    fi
+  done
+
   # 3) Count sanity. The repo ships 2; anything above that is yours.
   local count
-  count=$(grep -R "^name:\s" "$AGENTS_DST" | wc -l | tr -d ' ')
+  count=$({ grep -R "^name:\s" "$AGENTS_DST" 2>/dev/null || true; } | wc -l | tr -d ' ')
   if [[ "$count" -ge 2 ]]; then
     success "Agent definitions installed: $count (2 shipped by Nation of Elites)"
   else

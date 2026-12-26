@@ -48,11 +48,19 @@ skills. Moving from v4: [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).
   and a 35-line lens catalogue. The gate seats are still `code-reviewer` and
   `cyber-sentinel`. A model named by the user or the calling skill wins.
 - `scripts/deploy_agents.sh`, `scripts/deploy_agents.ps1`: validation checks for the
-  two gate agents and for leftover v4 roster directories, instead of the orchestrator
-  file and a 25-agent floor. The first v5 deploy removes the retired files it
-  installed earlier (manifest-scoped, backed up under `~/.claude/backups`).
+  two gate agents instead of the orchestrator file and a 25-agent floor. It warns on
+  leftover v4 division directories (they are not the deploy's to delete) and fails
+  when a gate name is defined by more than one file, since Claude Code may then load
+  the old definition. The first v5 deploy removes the retired files it installed
+  earlier (manifest-scoped, backed up under `~/.claude/backups`).
+- `scripts/deploy_agents.sh`: the agent count no longer aborts the script under
+  `set -e` when the install has no agent definitions.
 - `scripts/verify-consolidation.sh`: `general-purpose` is a valid name in the checked
-  docs.
+  docs, and `docs/archive/` counts as history like `CHANGELOG.md`.
+- `pipeline-quality`: `code-reviewer` runs the review lens of Step 10 only. The
+  invoking session runs the simplification lens and Step 11.
+- Both gates rate findings outside the change, so a pre-existing Critical or High in
+  touched code still reaches the zero-debt gate with a severity.
 - `CLAUDE.md`, `README.md`, `SKILLS.md`, `CONTRIBUTING.md`, `MIGRATION_GUIDE.md`,
   `docs/rules/*`, `docs/CONTEXT_ENGINEERING.md`, both plugin manifests: rewritten for
   the new model.

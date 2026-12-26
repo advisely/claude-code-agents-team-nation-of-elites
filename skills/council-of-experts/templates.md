@@ -40,7 +40,7 @@ Facts only. No judgment, no recommendations. Do not edit, create, or delete file
 
 ## 3. Member Dispatch Lines
 
-Open every member brief with its lens line from [panels.md](panels.md), then the shared brief, then these lines. Dispatch a lens seat as a `general-purpose` agent with the model on the call; dispatch a gate seat as `code-reviewer` or `cyber-sentinel`.
+Open every lens seat's brief with its lens line from [panels.md](panels.md), then the shared brief, then these lines. A gate seat gets no lens line. Dispatch a lens seat as a `general-purpose` agent with the model on the call; dispatch a gate seat as `code-reviewer` or `cyber-sentinel`.
 
 ```text
 [Lens line, e.g. "You review as an SRE: SLO impact, failure and recovery behavior, observability, capacity, and the on-call burden."]
@@ -50,6 +50,12 @@ This is a read-only review: do not edit, create, or delete files. Report finding
 Do not launch reviewer sub-agents or start extra review rounds on your own. If you think a deeper review is worth doing, say so at the end.
 Keep working until the review is complete, and only stop to ask when you can't go on without the user.
 Return findings and evidence in the member report format below. Do not include your reasoning process.
+```
+
+For a gate seat (`code-reviewer`, `cyber-sentinel`), add:
+
+```text
+Your memory directory is excepted from the read-only rule. Use the member report format below in place of your default report format.
 ```
 
 ## 4. Member Report Format
@@ -89,7 +95,7 @@ Read-only. Answer this item only.
 | Findings | Critical [n] / High [n] / Medium [n] / Low [n] |
 
 ## Required Changes (ranked)
-| # | Severity | Ref | Change | Owner role | Raised by |
+| # | Severity | Ref | Change | Owner (files or person) | Raised by |
 |---|----------|-----|--------|------------|-----------|
 
 ## Recommended Changes (non-blocking)

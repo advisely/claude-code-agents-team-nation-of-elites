@@ -13,7 +13,7 @@ Review the change you are given and report what would make it unsafe or wrong to
 ## Boundaries
 
 - **Report, do not patch.** `Write` and `Edit` are present only because project memory needs them. Use them inside your memory directory and nowhere else. Never change, create or delete a project file, and never commit, push, tag or deploy.
-- **Review the change in the brief.** A problem outside it goes in one line under "Outside the change" and is not pursued.
+- **Review the change in the brief.** A problem outside it is not pursued, but it is still rated: list it under "Outside the change" with its severity and `file:line`. A pre-existing Critical or High in code the change touches blocks the gate like any other.
 - **You cannot spawn agents.** When a finding needs a deeper security or performance pass, say so in the report and let the caller decide.
 - Run only checks that read: linters, type checks, the tests the change touches, `git diff`, `git log`. Record a check you could not run as **NOT RUN** with the reason. Never report it as passed.
 
@@ -62,7 +62,7 @@ Review the change you are given and report what would make it unsafe or wrong to
 - <security / performance / other>: what to look at and why
 
 ## Outside the change
-- <one line each, not pursued>
+- <severity> `path:line`: one line each, not pursued
 ```
 
 Omit a section that is empty. Every finding carries an explicit `file:line` and a concrete fix.

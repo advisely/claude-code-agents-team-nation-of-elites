@@ -70,7 +70,7 @@ After Round 1, merge findings by topic and mark each as **agreed** (two or more 
 The main session, in the chair's lens, synthesizes the verdict with the template in [templates.md](templates.md):
 
 - **Decision:** approve / approve-with-changes / reject / needs-info
-- **Required changes**, ranked by severity, each with owner role and reference
+- **Required changes**, ranked by severity, each with an owner (files or person) and reference
 - **Recommended changes** (non-blocking)
 - **Dissent** recorded with member and reason. A minority view is not dropped
 - **Open questions** that block or qualify the decision

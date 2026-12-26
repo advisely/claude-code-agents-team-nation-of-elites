@@ -619,14 +619,29 @@ foreach ($gate in @("code-reviewer", "cyber-sentinel")) {
 
 # Retired roster left behind. The purge is manifest-scoped, so role files from
 # an install that predates manifests, or copied in by hand, are not ours to
-# delete. Warn only: someone may have kept a role on purpose.
-$staleRoster = @("07_Orchestrators", "03_Engineering_Division") |
-    Where-Object { Test-Path (Join-Path $AgentsDst $_) }
-if ($staleRoster) {
-    Write-Warn "Found pre-v5 role directories under $AgentsDst. This deploy did not install them, so it left them alone."
-    Write-Warn "Remove them by hand unless you kept them on purpose (see MIGRATION_GUIDE.md)."
+# delete. Warn only: someone may have kept a role on purpose. Every v4 division
+# directory was named NN_Something.
+$staleRoster = @(Get-ChildItem -Path $AgentsDst -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^\d\d_' } | ForEach-Object { $_.Name })
+if ($staleRoster.Count -gt 0) {
+    Write-Warn "Found pre-v5 role directories under ${AgentsDst}: $($staleRoster -join ', ')"
+    Write-Warn "This deploy did not install them, so it left them alone. Remove them by hand unless you kept them on purpose (see MIGRATION_GUIDE.md)."
 } else {
     Write-Ok "No stale leftovers: retired role roster not found"
+}
+
+# One definition per gate. A leftover v4 Code_Reviewer.md or Cyber_Sentinel.md
+# declares the same name: as the new file, and Claude Code may load the old one.
+# That is a broken install, so it fails.
+foreach ($gate in @("code-reviewer", "cyber-sentinel")) {
+    $defs = @(Get-ChildItem -Path $AgentsDst -Recurse -Filter "*.md" -ErrorAction SilentlyContinue |
+        Select-String -Pattern "^name:\s*$gate\s*$" -List -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.Path })
+    if ($defs.Count -gt 1) {
+        Write-Warn "More than one file defines '$gate'; Claude Code may load the old one. Keep $(Join-Path $AgentsDst "$gate.md") and remove the rest:"
+        $defs | ForEach-Object { Write-Warn "    $_" }
+        $failed = $true
+    }
 }
 
 # Agent count. The repo ships 2; anything above that is yours.
