@@ -10,7 +10,11 @@
     Git repository URL. Default: https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
 
 .PARAMETER RepoDir
-    Local cache directory for the cloned repo. Default: $env:TEMP\nation-of-elites
+    Local cache directory for the cloned repo. Default: $env:TEMP\nation-of-elites.
+    The default is used only while this account alone can change it: when TEMP
+    is outside your profile (a run as SYSTEM, for one), or another account can
+    write to the cache, the run clones into a new private folder and removes it
+    at the end.
 
 .PARAMETER ClaudeDirOverride
     Explicit Claude install to deploy to. Always wins. Use this on machines with
@@ -23,6 +27,9 @@
 
 .PARAMETER AllHomes
     Deploy to every Claude install on this machine that has real Claude history.
+    An elevated run deploys only inside your own profile: install locations
+    outside it are not looked at, nothing is deployed to them, and that alone
+    does not change the exit code. Run the script as each of those accounts.
 
 .PARAMETER ListHomes
     List every Claude install found and when each was last actually used, then
@@ -48,6 +55,14 @@
     the check: this repo also installed as a plugin, a same-named skill, agent
     or command from another plugin or from you, and any same-named file this
     deploy had to replace (backed up first). Without -Strict these are warnings.
+    Another plugin's agent that shares a name is only a note, not an overlap.
+
+.NOTES
+    Exit codes: 0 done; 1 a backup could not be written for an install (the
+    others are still deployed) or the run stopped on an error; 3 -Strict found
+    overlaps; 4 an elevated run skipped an install it was asked to deploy to.
+    An elevated run skips an install outside your own profile, or one reached
+    through a junction or link.
 
 .EXAMPLE
     .\deploy_agents.ps1
@@ -68,6 +83,14 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# The project the deploy was started from, whose CLAUDE.md is looked at.
+$StartDir = (Get-Location -PSProvider FileSystem).ProviderPath
+
+# The discard-and-reclone recovery is only ever safe against the managed cache
+# this script owns. A directory the caller named is theirs, may be a live
+# working tree, and is never ours to delete.
+$RepoDirIsOurs = -not $PSBoundParameters.ContainsKey('RepoDir')
 
 # --- Source paths (fixed) ---
 $AgentsSrc = Join-Path $RepoDir "agents"
@@ -119,7 +142,16 @@ function Get-InstallActivity($Path) {
 function Show-ClaudeHomes {
     Write-Host ""
     Write-Host "  Claude Code installs detected on this machine:" -ForegroundColor White
-    $real = @(Get-ClaudeHomes | Where-Object { Test-RealInstall $_ })
+    $found = @(Get-ClaudeHomes)
+    if ($script:Elevated) {
+        # Not even looked at: a link there could lead anywhere, such as a network share.
+        $mine = @($found | Where-Object { (Test-InOwnProfile $_) -and -not (Get-LinkOnTheWay (Get-FullTarget $_)) })
+        if ($mine.Count -lt $found.Count) {
+            Write-Warn "This run is elevated: $($found.Count - $mine.Count) install location(s) outside your own profile, or behind a link, were not looked at."
+        }
+        $found = $mine
+    }
+    $real = @($found | Where-Object { Test-RealInstall $_ })
     if (-not $real) { Write-Warn "None found."; return }
     $mostRecent = ($real | Sort-Object { Get-InstallActivity $_ } -Descending | Select-Object -First 1)
     foreach ($h in $real) {
@@ -223,9 +255,9 @@ function Test-Interactive {
 }
 
 # --- Model alias helpers ---
-# The oldest Claude Code on which all three aliases reach the current model
-# generation. Newer releases move the aliases to newer models by themselves.
-$MinClaudeVersion = [version]"2.1.293"
+# The first Claude Code whose opus and sonnet aliases resolve to Opus 5.6 and
+# Sonnet 5.6. Newer releases move the aliases to newer models by themselves.
+$MinClaudeVersion = [version]"2.1.354"
 
 # Returns $true/$false, or $null when the text holds no dotted-numeric version.
 # [version] compares numerically per component, so 2.1.1000 > 2.1.284.
@@ -262,10 +294,11 @@ function Get-GitRepoState($Path) {
 
 # Guard against a mis-set -RepoDir wiping something important.
 function Assert-SafeCachePath($Path) {
-    $resolved = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    # Both sides of each comparison in the long form.
+    $resolved = (Get-LongPath ([System.IO.Path]::GetFullPath($Path))).TrimEnd('\', '/')
     $forbidden = @(
         $env:USERPROFILE, $env:SystemDrive, $env:SystemRoot, $env:TEMP
-    ) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\', '/') }
+    ) | Where-Object { $_ } | ForEach-Object { (Get-LongPath $_).TrimEnd('\', '/') }
     if ([string]::IsNullOrWhiteSpace($resolved) -or $forbidden -contains $resolved) {
         Write-Error "Refusing to use '$resolved' as the repo cache directory."
         exit 1
@@ -277,7 +310,7 @@ function Assert-SafeCachePath($Path) {
     # NB: not $home — that is a read-only automatic variable in PowerShell.
     $sep = [System.IO.Path]::DirectorySeparatorChar
     foreach ($claudeHome in (Get-ClaudeHomes)) {
-        $h = $claudeHome.TrimEnd('\', '/')
+        $h = (Get-LongPath $claudeHome).TrimEnd('\', '/')
         if ($resolved -eq $h -or $resolved.StartsWith($h + $sep, [StringComparison]::OrdinalIgnoreCase)) {
             Write-Error "Refusing to use '$resolved' as the repo cache directory (inside Claude install $h)."
             exit 1
@@ -286,37 +319,116 @@ function Assert-SafeCachePath($Path) {
     return $resolved
 }
 
+# A junction or a directory or file symbolic link.
+function Test-LinkItem($Item) {
+    return [bool]($Item -and ($Item.LinkType -eq 'Junction' -or $Item.LinkType -eq 'SymbolicLink'))
+}
+
+# Every entry under a directory, parents before what they hold. A junction or
+# link met on the way is listed and never entered: Windows PowerShell 5.1's
+# -Recurse may follow it out of the install. The root itself is entered.
+# Each entry carries RelativePath, built from the names met on the way. Cutting
+# the root off FullName is wrong when the root is written with short (8.3)
+# names, as TEMP may be: FullName then has the long ones.
+function Get-TreeItems($Root) {
+    $pending = New-Object System.Collections.Generic.Stack[object]
+    $pending.Push(@($Root, ""))
+    while ($pending.Count -gt 0) {
+        $dir, $prefix = $pending.Pop()
+        foreach ($item in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+            $rel = if ($prefix) { Join-Path $prefix $item.Name } else { $item.Name }
+            Add-Member -InputObject $item -NotePropertyName RelativePath -NotePropertyValue $rel -Force -PassThru
+            if ($item.PSIsContainer -and -not (Test-LinkItem $item)) { $pending.Push(@($item.FullName, $rel)) }
+        }
+    }
+}
+
+# Deletes a file or a tree. A link in it is removed as a link: a recursive
+# delete would empty the folder it points to.
+function Remove-Tree($Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if (Test-LinkItem $item) { Remove-Link $Path; return }
+    if ($item.PSIsContainer) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue)) { Remove-Tree $child.FullName }
+        if (@(Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue).Count -gt 0) { return }
+    }
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+}
+
+# Removes the folders under a root that hold nothing, deepest first.
+function Remove-EmptyFolders($Root) {
+    $folders = @(Get-TreeItems $Root | Where-Object { $_.PSIsContainer -and -not (Test-LinkItem $_) } |
+        Sort-Object { $_.FullName.Length } -Descending)
+    foreach ($folder in $folders) {
+        # Never recursive: a folder that holds anything stays.
+        try { [System.IO.Directory]::Delete($folder.FullName) } catch { }
+    }
+}
+
+# Copies a file or a tree. Links inside it are named and left out: following
+# one would copy files from outside the install.
+function Copy-Tree($Source, $Destination) {
+    if (Test-Path -LiteralPath $Source -PathType Leaf) {
+        Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop
+        return
+    }
+    New-Item -ItemType Directory -Force -Path $Destination -ErrorAction Stop | Out-Null
+    foreach ($child in @(Get-ChildItem -LiteralPath $Source -Force -ErrorAction Stop)) {
+        if (Test-LinkItem $child) {
+            Write-Info "Not copied into the backup (a link; what it points to stays where it is): $($child.FullName)"
+            continue
+        }
+        Copy-Tree $child.FullName (Join-Path $Destination $child.Name)
+    }
+}
+
+# A copy writes through a link in its way, so a link that sits where the source
+# has something is removed first, as a link.
+function Remove-LinksInTheWay($Source, $Destination, $What, [switch]$FoldersOnly) {
+    if (-not (Test-Path -LiteralPath $Source)) { return }
+    # Parents come first, so nothing is looked at through a link.
+    foreach ($item in @(Get-TreeItems $Source)) {
+        if ($FoldersOnly -and -not $item.PSIsContainer) { continue }
+        $rel = $item.RelativePath
+        $there = Join-Path $Destination $rel
+        if (Test-IsLink $there) {
+            Remove-Link $there
+            $script:ForeignReplaced += "$What $rel, which was a link (the link was replaced; what it pointed to was left as it was)"
+        }
+    }
+}
+
+# What Backup-Path throws: the install it was for is given up, not the run.
+$BackupFailed = "NOE-BACKUP-FAILED"
+
 # Timestamped copy of anything we are about to delete from. Deletion in this
 # script is manifest-scoped and should never surprise anyone - but "should
 # never" is not a recovery plan, so keep one.
 function Backup-Path($Source, $Label) {
     if (-not (Test-Path $Source)) { return }
-    if (-not (Test-Path $BackupRoot)) {
-        New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
-    }
-    $dest = Join-Path $BackupRoot ("{0}-{1}" -f $Label, (Get-Date -Format "yyyyMMdd-HHmmss"))
     try {
-        if ((Test-IsLink $Source) -and (Test-Path $Source -PathType Container)) {
-            # A directory reached through a link is copied by content: a copy of
-            # the link alone would leave nothing to restore.
-            New-Item -ItemType Directory -Force -Path $dest | Out-Null
-            Copy-Item -Path (Join-Path $Source "*") -Destination $dest -Recurse -Force -ErrorAction Stop
-        } else {
-            Copy-Item -Path $Source -Destination $dest -Recurse -Force -ErrorAction Stop
+        if (-not (Test-Path $BackupRoot)) {
+            New-Item -ItemType Directory -Force -Path $BackupRoot -ErrorAction Stop | Out-Null
         }
+        $base = Join-Path $BackupRoot ("{0}-{1}" -f $Label, (Get-Date -Format "yyyyMMdd-HHmmss"))
+        $dest = $base
+        for ($i = 2; Test-Path -LiteralPath $dest; $i++) { $dest = "$base-$i" }
+        # A directory reached through a link is copied by content: a copy of
+        # the link alone would leave nothing to restore.
+        Copy-Tree $Source $dest
         Write-Info "Backup written: $dest"
     } catch {
-        Write-Error "Could not back up $Source - aborting rather than deleting unbacked data."
-        exit 1
+        Write-Warn "Could not back up $Source - aborting rather than deleting unbacked data."
+        throw $BackupFailed
     }
 }
 
 # Relative paths of every file under a directory, sorted.
 function Get-RelativeFiles($Root) {
     if (-not (Test-Path $Root)) { return @() }
-    $full = (Resolve-Path $Root).Path.TrimEnd('\', '/')
-    return @(Get-ChildItem -Path $full -Recurse -File -Force -ErrorAction SilentlyContinue |
-        ForEach-Object { $_.FullName.Substring($full.Length + 1) } | Sort-Object)
+    return @(Get-TreeItems $Root | Where-Object { -not $_.PSIsContainer } |
+        ForEach-Object { $_.RelativePath } | Sort-Object)
 }
 
 # Top-level entry names under a directory, sorted.
@@ -381,8 +493,59 @@ $script:OverlapCount    = 0     # this target
 $script:OverlapTotal    = 0     # every target of this run
 $script:SkippedTargets  = @()   # installs this run refused to write to
 $script:DeployedTargets = @()   # installs this run deployed to
+$script:BackupFailures  = 0     # installs given up because a backup failed
 # NOE_ASSUME_ELEVATED=1 lets the tests reach the elevated rule; it can only add refusals.
 $script:Elevated = ($env:NOE_ASSUME_ELEVATED -eq '1') -or ([System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+$script:RunFailure = 0   # exit code for the end of a run in which an install was not deployed
+$script:PrivateCache = ""
+$script:AgentNotes = @()  # another plugin's agents with our names, for the plugin being scanned
+
+function Add-RunFailure($Code) { if ($script:RunFailure -eq 0) { $script:RunFailure = $Code } }
+
+# The long form of a path on a local drive, so that C:\Users\RUNNER~1 and
+# C:\Users\runneradmin compare as the same folder.
+function Get-LongPath($Path) {
+    if ($Path -notmatch '^[A-Za-z]:' -or $Path -notmatch '~') { return $Path }
+    if (-not ('Noe.Kernel' -as [type])) {
+        Add-Type -Namespace Noe -Name Kernel -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetLongPathName(string shortPath, System.Text.StringBuilder longPath, uint size);'
+    }
+    # Only what exists has a long name; the rest of the path is put back as is.
+    $head = $Path
+    $tail = @()
+    while ($head -and -not (Test-Path -LiteralPath $head)) {
+        $tail = @(Split-Path $head -Leaf) + $tail
+        $head = Split-Path $head -Parent
+    }
+    if (-not $head) { return $Path }
+    $buffer = New-Object System.Text.StringBuilder 32768
+    if ([Noe.Kernel]::GetLongPathName($head, $buffer, 32768) -gt 0) { $head = $buffer.ToString() }
+    foreach ($part in $tail) { $head = Join-Path $head $part }
+    return $head
+}
+
+function Test-UnderFolder($Path, $Folder) {
+    if (-not $Path -or -not $Folder) { return $false }
+    $p = (Get-FullTarget $Path) + '\'
+    $f = (Get-FullTarget $Folder) + '\'
+    return $p.StartsWith($f, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+# This account's profile, taken from its token: USERPROFILE is only a variable,
+# and 'runas /env' carries another account's over.
+$script:OwnProfile = [Environment]::GetFolderPath('UserProfile')
+
+function Test-InOwnProfile($Path) { return (Test-UnderFolder $Path $script:OwnProfile) }
+
+# The first junction or link on a path, looking from its end, or "".
+function Get-LinkOnTheWay($Path) {
+    $walk = $Path
+    while ($walk) {
+        $item = Get-Item -LiteralPath $walk -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $walk }
+        $walk = Split-Path $walk -Parent
+    }
+    return ""
+}
 
 function Add-Overlap($Message) {
     Write-Warn $Message
@@ -411,9 +574,37 @@ function Get-SharedNames($Hits, $Kind) {
     return $text
 }
 
+# A plugin of this toolkit, by the plugin's own name.
+function Test-ToolkitPlugin($Plugin, $Own) {
+    if ($Own -and $Plugin -ceq $Own) { return $true }
+    return ("-" + ($Plugin -replace '_', '-') + "-") -cmatch '-(noe|nation-of-elites)-'
+}
+
+# Another plugin's agent is always addressed with the plugin's prefix, so a
+# shared agent name is a note and not an overlap.
+function Write-AgentNotes($Label, $Key) {
+    $notes = @($script:AgentNotes)
+    $script:AgentNotes = @()
+    if ($notes.Count -eq 0) { return }
+    if (($notes.Count + @($script:PluginHits).Count) -gt $CollapseAbove) {
+        $names = @($notes | ForEach-Object { $_.Name }) -join ', '
+        if (-not $script:OverlapSeen.ContainsKey("$Key|agents-note|$names")) {
+            $script:OverlapSeen["$Key|agents-note|$names"] = $true
+            Write-Info "Note: plugin $Label also provides agent(s) $names. They are addressed with the plugin prefix, so this is not counted as an overlap."
+        }
+        return
+    }
+    foreach ($note in $notes) {
+        if ($script:OverlapSeen.ContainsKey("$Key|agent|$($note.Name)")) { continue }
+        $script:OverlapSeen["$Key|agent|$($note.Name)"] = $true
+        Write-Info $note.Message
+    }
+}
+
 # Report what was kept for one plugin: name by name when there are few, in one
 # line when there are many, which usually means a second copy of this toolkit.
 function Write-PluginHits($Label, $Key, $Where) {
+    Write-AgentNotes $Label $Key
     $hits = @($script:PluginHits)
     $script:PluginHits = @()
     if ($hits.Count -eq 0) { return }
@@ -468,27 +659,44 @@ function Remove-Link($Path) {
 # Removes something this deploy installed. A link in its place is removed as a
 # link: a recursive delete would empty the folder it points to.
 function Remove-Managed($Path) {
-    if (Test-IsLink $Path) { Remove-Link $Path; return }
-    Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Tree $Path
 }
 
 # A target as one absolute path, for the checks and for every write alike
 # (PowerShell and .NET resolve a relative path against different folders).
 function Get-FullTarget($Target) {
-    return [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Target)).TrimEnd('\')
+    return (Get-LongPath ([System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Target)))).TrimEnd('\')
+}
+
+# NOE_ASSUME_PROFILE lets the tests stand a folder inside this account's profile
+# in for it. A folder anywhere else is ignored, so it can only add refusals.
+if ($env:NOE_ASSUME_PROFILE -and (Test-InOwnProfile $env:NOE_ASSUME_PROFILE)) {
+    $script:OwnProfile = $env:NOE_ASSUME_PROFILE
 }
 
 # An elevated run writes with rights that the owner of another install does
 # not have, so something planted there (a link, a crafted manifest) could reach
 # files outside it, and no check of the folder closes that for good. So an
-# elevated run deploys only inside this account's own profile. Returns the
+# elevated run deploys only inside this account's own profile, and through no
+# junction or link. Returns the
 # reason to skip a target, or "" to go ahead.
 function Get-SkipReason($Target) {
     if (-not $script:Elevated) { return "" }
+    $profileVariable = [string]$env:USERPROFILE
+    if ($profileVariable -and -not ((Test-InOwnProfile $profileVariable) -and (Test-UnderFolder $script:OwnProfile $profileVariable))) {
+        return "this run is elevated and USERPROFILE ($profileVariable) is not this account's own profile ($($script:OwnProfile))"
+    }
     $full = Get-FullTarget $Target
-    $own = [string]$env:USERPROFILE
-    if ($own -and ($full + '\').StartsWith([System.IO.Path]::GetFullPath($own).TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return "" }
-    return "this run is elevated and $full is outside your own profile"
+    if (-not (Test-InOwnProfile $full)) { return "this run is elevated and $full is outside your own profile" }
+    # What an unelevated process could have planted: a write or a delete would
+    # follow it to files that only an elevated run can change.
+    $paths = @($full) + @('agents', 'skills', 'backups', '.noe-manifest-agents', '.noe-manifest-skills' |
+        ForEach-Object { Join-Path $full $_ })
+    foreach ($path in $paths) {
+        $link = Get-LinkOnTheWay $path
+        if ($link) { return "this run is elevated and $path is, or passes through, a link ($link)" }
+    }
+    return ""
 }
 
 # True when two files, or two directory trees, hold the same content.
@@ -503,6 +711,8 @@ function Test-SameTreeUnsafe($A, $B) {
         if (-not ($aFile -and $bFile)) { return $false }
         return (Get-FileHash -Path $A).Hash -eq (Get-FileHash -Path $B).Hash
     }
+    # A link inside makes a copy differ, and nothing is read through it.
+    if (@(Get-TreeItems $B | Where-Object { Test-LinkItem $_ }).Count -gt 0) { return $false }
     $fa = @(Get-RelativeFiles $A)
     $fb = @(Get-RelativeFiles $B)
     if (($fa -join "`n") -ne ($fb -join "`n")) { return $false }
@@ -514,7 +724,7 @@ function Test-SameTreeUnsafe($A, $B) {
 
 # Keep every skill, command or agent under one plugin directory that shares a
 # name with something this repo ships. Write-PluginHits reports them.
-function Find-PluginOverlaps($Root, $Label, $Namespace, $Where) {
+function Find-PluginOverlaps($Root, $Label, $Namespace, $Where, $Own) {
     $skillsRoot = Join-Path $Root "skills"
     if (Test-Path $skillsRoot) {
         foreach ($d in @(Get-ChildItem -Path $skillsRoot -Directory -ErrorAction SilentlyContinue)) {
@@ -538,7 +748,11 @@ function Find-PluginOverlaps($Root, $Label, $Namespace, $Where) {
             $n = Get-FrontmatterName $f.FullName
             if (-not $n) { $n = $f.BaseName }
             if ($script:OurAgentNames -contains $n) {
-                Add-PluginHit "agent" $n "Agent '$n' is also provided by plugin $Label (as ${Namespace}:$n).$Where Both are offered: name the one you mean, or disable the plugin."
+                if (Test-ToolkitPlugin $Namespace $Own) {
+                    Add-PluginHit "agent" $n "Agent '$n' is also provided by plugin $Label (as ${Namespace}:$n).$Where Both are offered: name the one you mean, or disable the plugin."
+                } elseif (@($script:AgentNotes | ForEach-Object { $_.Name }) -notcontains $n) {
+                    $script:AgentNotes += @{ Name = $n; Message = "Agent '$n' is also provided by plugin $Label (as ${Namespace}:$n).$Where Plugin agents are addressed with the plugin prefix, so this is a note, not an overlap." }
+                }
             }
         }
     }
@@ -599,7 +813,7 @@ function Invoke-OverlapCheck {
         if ($state -eq "false") { continue }
         foreach ($install in $installs) {
             $path = [string]$install.installPath
-            if ($path -and (Test-Path $path)) { Find-PluginOverlaps $path $id $plugin $where }
+            if ($path -and (Test-Path $path)) { Find-PluginOverlaps $path $id $plugin $where $own }
         }
         Write-PluginHits $id $id $where
     }
@@ -614,7 +828,7 @@ function Invoke-OverlapCheck {
                     Add-PluginOverlap "synced:$plain|self|" "Plugin $plain is synced from your Claude account AND this script copied the same skills and agents into ${ClaudeDir}: each one is listed twice. Keep one."
                     continue
                 }
-                Find-PluginOverlaps $p.FullName "$plain (synced from your Claude account)" $plain ""
+                Find-PluginOverlaps $p.FullName "$plain (synced from your Claude account)" $plain "" $own
                 Write-PluginHits "$plain (synced from your Claude account)" "synced:$plain" ""
             }
         }
@@ -651,6 +865,145 @@ function Invoke-OverlapCheck {
     $script:OverlapTotal += $script:OverlapCount
 }
 
+# --- Retired v4 agents still named in a CLAUDE.md ---
+# A warning only: the files are the user's and are never changed.
+function Get-PluginJsonName($Dir) {
+    $json = Read-JsonFile (Join-Path (Join-Path $Dir ".claude-plugin") "plugin.json")
+    if ($json -and $json.name) { return [string]$json.name }
+    return ""
+}
+
+# True when the directory, or one above it, is this toolkit's repo.
+function Test-ToolkitCheckout($Dir) {
+    $own = Get-PluginJsonName $RepoDir
+    $walk = $Dir
+    while ($own -and $walk) {
+        if ((Get-PluginJsonName $walk) -ceq $own) { return $true }
+        $walk = Split-Path $walk -Parent
+    }
+    return $false
+}
+
+function Test-ClaudeMd($File) {
+    $list = Join-Path (Join-Path $RepoDir "scripts") "retired-agents.txt"
+    if (-not (Test-Path -LiteralPath $list -PathType Leaf) -or -not (Test-Path -LiteralPath $File -PathType Leaf)) { return }
+    # An elevated run reads nothing through a link.
+    if ($script:Elevated -and (Get-LinkOnTheWay $File)) { return }
+    $text = ""
+    try {
+        # The length of the open stream is that of the file a link leads to.
+        $stream = [System.IO.File]::Open($File, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            if ($stream.Length -gt 1048576) { return }
+            $text = (New-Object System.IO.StreamReader($stream)).ReadToEnd()
+        } finally { $stream.Dispose() }
+    } catch { return }
+
+    # A name counts as a whole word, as listed or as v4 wrote it in name:
+    # (lower case, hyphens).
+    $want = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::Ordinal)
+    foreach ($line in [System.IO.File]::ReadAllLines($list)) {
+        if ($line -eq '' -or $line.StartsWith('#')) { continue }
+        $plain = $line.ToLowerInvariant().Replace('_', '-')
+        $want[$line] = $plain
+        $want[$plain] = $plain
+    }
+    $seen = @{}
+    $names = @()
+    foreach ($word in [regex]::Split($text, '[^A-Za-z0-9_-]+')) {
+        if ($want.ContainsKey($word) -and -not $seen.ContainsKey($want[$word])) {
+            $seen[$want[$word]] = $true
+            $names += $word
+        }
+    }
+    if ($names.Count -eq 0) { return }
+    $shown = @($names | Select-Object -First 5) -join ', '
+    if ($names.Count -gt 5) { $shown += " and $($names.Count - 5) more" }
+    Write-Warn "$File names $($names.Count) retired v4 agent name(s): $shown. Those agents no longer exist; see MIGRATION_GUIDE.md. The file was not changed."
+}
+
+# True when the install belongs to the account that runs this.
+function Test-OwnInstall($Path) {
+    if (Test-InOwnProfile $Path) { return $true }
+    if ($script:Elevated) { return $false }
+    try {
+        $owner = (Get-Acl -LiteralPath $Path).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+        return $owner -eq [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    } catch { return $false }
+}
+
+function Test-RetiredNames {
+    Test-ClaudeMd (Join-Path $ClaudeDir "CLAUDE.md")
+    # The CLAUDE.md of where the deploy was started from, for the invoking
+    # user's own install only.
+    if (-not $StartDir -or -not (Test-OwnInstall $ClaudeDir)) { return }
+    if ($script:Elevated -and -not (Test-InOwnProfile $StartDir)) { return }
+    if ((Get-FullTarget $StartDir) -eq (Get-FullTarget $ClaudeDir)) { return }
+    if (Test-ToolkitCheckout $StartDir) { return }
+    Test-ClaudeMd (Join-Path $StartDir "CLAUDE.md")
+}
+
+# --- The repo cache ---
+# "" when only this account, SYSTEM and administrators can change an existing
+# cache folder; otherwise why it is not trusted. git obeys the config and the
+# hooks it finds there.
+function Get-CacheDoubt($Path) {
+    if (Test-IsLink $Path) { return "it is a link" }
+    if ($script:Elevated -and (Get-LinkOnTheWay $Path)) { return "it is reached through a link" }
+    $trusted = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
+    try {
+        $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+        $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+        $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+    } catch { return "its owner and permissions could not be read" }
+    if ($trusted -notcontains $owner) { return "another account owns it" }
+    # Write, delete, change permissions, take ownership, generic write and all.
+    $writing = 0x500D0156
+    foreach ($rule in $rules) {
+        if ($rule.AccessControlType -ne 'Allow' -or -not ([int]$rule.FileSystemRights -band $writing)) { continue }
+        # CREATOR OWNER and OWNER RIGHTS stand for the owner, checked above.
+        if (($trusted + @('S-1-3-0', 'S-1-3-4')) -notcontains $rule.IdentityReference.Value) { return "another account can write to it" }
+    }
+    return ""
+}
+
+# A new folder under TEMP that nobody can have made first (its name is not
+# guessable), with permissions for this account, SYSTEM and administrators only
+# from the moment it exists.
+function New-PrivateCache {
+    $path = Join-Path $env:TEMP ("noe-cache-" + [guid]::NewGuid().ToString("N"))
+    $security = New-Object System.Security.AccessControl.DirectorySecurity
+    $security.SetAccessRuleProtection($true, $false)
+    $inherit = [System.Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit"
+    foreach ($sid in @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')) {
+        $security.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+            (New-Object System.Security.Principal.SecurityIdentifier($sid)), 'FullControl', $inherit, 'None', 'Allow')))
+    }
+    if (Test-Path -LiteralPath $path) { throw "The private cache folder $path already exists." }
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        [System.IO.FileSystemAclExtensions]::Create((New-Object System.IO.DirectoryInfo($path)), $security)
+    } else {
+        [void][System.IO.Directory]::CreateDirectory($path, $security)
+    }
+    return $path
+}
+
+# The default cache has a predictable name. It is used only where this account
+# alone can have made it; otherwise the run gets a private one.
+function Select-CacheDir($Default) {
+    $doubt = ""
+    if (-not (Test-InOwnProfile $env:TEMP)) {
+        $doubt = "TEMP ($env:TEMP) is outside this account's own profile"
+    } elseif (Test-Path -LiteralPath $Default) {
+        $why = Get-CacheDoubt $Default
+        if ($why) { $doubt = "The repo cache $Default is not this account's alone ($why)" }
+    }
+    if (-not $doubt) { return $Default }
+    Write-Warn "$doubt; using a private temporary clone for this run."
+    $script:PrivateCache = New-PrivateCache
+    return (Join-Path $script:PrivateCache "repo")
+}
+
 # --- Pre-flight ---
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     Write-Error "Git is required. Install from https://git-scm.com/downloads/win"
@@ -667,13 +1020,17 @@ if ($ListHomes) {
 # --- 1. Clone or Update ---
 Write-Banner "Syncing Repository"
 
+# From here on, a private cache is removed however the run ends.
+try {
+
+if ($RepoDirIsOurs) {
+    $RepoDir = Select-CacheDir $RepoDir
+    $AgentsSrc = Join-Path $RepoDir "agents"
+    $SkillsSrc = Join-Path $RepoDir "skills"
+}
+
 $RepoDir = Assert-SafeCachePath $RepoDir
 $needClone = $true
-
-# The discard-and-reclone recovery below is only ever safe against the managed
-# cache this script owns. A directory the caller named is theirs, may be a live
-# working tree, and is never ours to delete.
-$RepoDirIsOurs = -not $PSBoundParameters.ContainsKey('RepoDir')
 
 $repoState = Get-GitRepoState $RepoDir
 
@@ -752,9 +1109,9 @@ if ($skipReason) {
     Write-Warn "Skipped: $skipReason."
     Write-Warn "Nothing was deployed there. Run this script as the account that owns it, without elevation."
     $script:SkippedTargets += $TargetDir
+    Add-RunFailure 4
     return
 }
-$script:DeployedTargets += $TargetDir
 Set-TargetPaths $TargetDir
 $script:ForeignReplaced = @()
 $script:OurSkillNames = @(Get-TopLevelNames $SkillsSrc)
@@ -785,10 +1142,7 @@ if ($ForceWipe) {
             $target = Join-Path $AgentsDst $rel
             if (Test-Path $target) { Remove-Managed $target }
         }
-        Get-ChildItem -Path $AgentsDst -Recurse -Directory -ErrorAction SilentlyContinue |
-            Sort-Object { $_.FullName.Length } -Descending |
-            Where-Object { -not (Get-ChildItem $_.FullName -Force -ErrorAction SilentlyContinue) } |
-            Remove-Item -Force -Recurse -ErrorAction SilentlyContinue
+        Remove-EmptyFolders $AgentsDst
     }
 
     # Skills: remove only the skill directories this deploy owns.
@@ -833,7 +1187,8 @@ if (-not $recordedAgents) {
 $legacyRetired = @("07_Orchestrators\Tech_Lead_Orchestrator.md")
 foreach ($legacy in $legacyRetired) {
     $legacyPath = Join-Path $AgentsDst $legacy
-    if (Test-Path $legacyPath) {
+    # Not through a linked folder: that file is not in this install.
+    if ((Test-ManagedPath $legacy) -and (Test-Path $legacyPath)) {
         Backup-Path $legacyPath ("agent-retired-" + (Split-Path $legacy -Leaf))
         Remove-Item $legacyPath -Force -ErrorAction SilentlyContinue
         Write-Info "Removed retired agent: $legacy"
@@ -858,16 +1213,14 @@ if (Test-Path $AgentsDst) {
                     Write-Info "Removed stale managed agent: $rel"
                 }
             }
-            Get-ChildItem -Path $AgentsDst -Recurse -Directory -ErrorAction SilentlyContinue |
-                Sort-Object { $_.FullName.Length } -Descending |
-                Where-Object { -not (Get-ChildItem $_.FullName -Force -ErrorAction SilentlyContinue) } |
-                Remove-Item -Force -Recurse -ErrorAction SilentlyContinue
+            Remove-EmptyFolders $AgentsDst
         }
     }
 }
 
 # A file already at one of our paths that no earlier deploy recorded is someone
 # else's. Keep a copy before replacing it, and report it.
+Remove-LinksInTheWay $AgentsSrc $AgentsDst "agent folder" -FoldersOnly
 foreach ($rel in $newAgentList) {
     $existing = Join-Path $AgentsDst $rel
     if (Test-IsLink $existing) {
@@ -883,7 +1236,7 @@ foreach ($rel in $newAgentList) {
         if (Test-SameTree (Join-Path $AgentsSrc $rel) $existing) { continue }
     }
     Backup-Path $existing ("agent-replaced-" + (Split-Path $rel -Leaf))
-    if ($isDirectory) { Remove-Item $existing -Recurse -Force }   # a directory where the file goes
+    if ($isDirectory) { Remove-Tree $existing }   # a directory where the file goes
     $script:ForeignReplaced += "agent file $rel, which no earlier deploy installed (your copy is in $BackupRoot)"
 }
 
@@ -942,7 +1295,7 @@ if (Test-Path $SkillsSrc) {
             if (Test-SameTree (Join-Path $SkillsSrc $name) $existing) { continue }
         }
         Backup-Path $existing "skill-replaced-$name"
-        Remove-Item $existing -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Tree $existing
         $script:ForeignReplaced += "skill '$name', which no earlier deploy installed (your copy is in $BackupRoot)"
     }
 
@@ -950,6 +1303,7 @@ if (Test-Path $SkillsSrc) {
     if (-not (Test-Path $SkillsDst)) {
         New-Item -ItemType Directory -Force -Path $SkillsDst | Out-Null
     }
+    Remove-LinksInTheWay $SkillsSrc $SkillsDst "skill entry"
     Copy-Item -Path (Join-Path $SkillsSrc "*") -Destination $SkillsDst -Recurse -Force
     Write-Manifest $ManifestSkills $newSkillList
     Write-Ok "Custom skills installed"
@@ -966,7 +1320,8 @@ if (-not $WithOfficialSkills) {
 } else {
     Write-Info "Installing Anthropic official skills (-WithOfficialSkills)..."
     $officialUrl = if ($env:NOE_OFFICIAL_SKILLS_URL) { $env:NOE_OFFICIAL_SKILLS_URL } else { "https://github.com/anthropics/skills.git" }
-    $tempSkills = Join-Path $env:TEMP ("anthropic-skills-" + [System.IO.Path]::GetRandomFileName())
+    $scratch = if ($script:PrivateCache) { $script:PrivateCache } else { $env:TEMP }
+    $tempSkills = Join-Path $scratch ("anthropic-skills-" + [System.IO.Path]::GetRandomFileName())
     $added = 0
     $kept = 0
     # git reports progress on stderr, which would abort the script when called directly.
@@ -1012,6 +1367,8 @@ if (-not $WithOfficialSkills) {
 # --- Overlap check, then validate this target ---
     Invoke-OverlapCheck
     Invoke-ValidateTarget
+    Test-RetiredNames
+    $script:DeployedTargets += $TargetDir
 }
 
 function Invoke-ValidateTarget {
@@ -1049,7 +1406,7 @@ if ($staleRoster.Count -gt 0) {
 # declares the same name: as the new file, and Claude Code may load the old one.
 # That is a broken install, so it fails.
 foreach ($gate in @("code-reviewer", "cyber-sentinel")) {
-    $defs = @(Get-ChildItem -Path $AgentsDst -Recurse -Filter "*.md" -ErrorAction SilentlyContinue |
+    $defs = @(Get-TreeItems $AgentsDst | Where-Object { -not $_.PSIsContainer -and $_.Name -like '*.md' } |
         Select-String -Pattern "^name:\s*$gate\s*$" -List -ErrorAction SilentlyContinue |
         ForEach-Object { $_.Path })
     if ($defs.Count -gt 1) {
@@ -1060,8 +1417,7 @@ foreach ($gate in @("code-reviewer", "cyber-sentinel")) {
 }
 
 # Agent count. The repo ships 2; anything above that is yours.
-$agentFiles = Get-ChildItem -Path $AgentsDst -Recurse -Filter "*.md" | Measure-Object
-$count = $agentFiles.Count
+$count = @(Get-TreeItems $AgentsDst | Where-Object { -not $_.PSIsContainer -and $_.Name -like '*.md' }).Count
 if ($count -ge 2) {
     Write-Ok "Agent definitions installed: $count (2 shipped by Nation of Elites)"
 } else {
@@ -1070,8 +1426,7 @@ if ($count -ge 2) {
 
 # Skills count
 if (Test-Path $SkillsDst) {
-    $skillFiles = Get-ChildItem -Path $SkillsDst -Recurse -Filter "SKILL.md" -ErrorAction SilentlyContinue | Measure-Object
-    $skillCount = $skillFiles.Count
+    $skillCount = @(Get-TreeItems $SkillsDst | Where-Object { -not $_.PSIsContainer -and $_.Name -eq 'SKILL.md' }).Count
     if ($skillCount -ge 3) {
         Write-Ok "Skills count: $skillCount skills available"
     } else {
@@ -1114,14 +1469,15 @@ if ($AllHomes) {
     $homes = @(Get-ClaudeHomes)
     if ($script:Elevated) {
         # Not even looked at: a link there could lead anywhere, such as a network share.
-        $outside = @($homes | Where-Object { Get-SkipReason $_ })
-        $homes = @($homes | Where-Object { -not (Get-SkipReason $_) })
-        if ($outside.Count -gt 0) {
-            Write-Warn "This run is elevated: $($outside.Count) install location(s) outside your own profile were not looked at."
-            Write-Warn "Run this script as each of those accounts, without elevation."
+        $all = $homes.Count
+        $homes = @($homes | Where-Object { Test-InOwnProfile $_ })
+        if ($homes.Count -lt $all) {
+            Write-Warn "This run is elevated: $($all - $homes.Count) install location(s) outside your own profile were NOT looked at, and nothing was deployed to them."
+            Write-Warn "That alone does not change the exit code. Run this script as each of those accounts, without elevation."
         }
     }
-    $targets = @($homes | Where-Object { Test-RealInstall $_ })
+    # One that will be skipped is not probed; it is listed and reported below.
+    $targets = @($homes | Where-Object { (Get-SkipReason $_) -or (Test-RealInstall $_) })
     if (-not $targets) {
         Write-Warn "-AllHomes found no existing Claude installs; falling back to $(Resolve-ClaudeDir)"
         $targets = @(Resolve-ClaudeDir)
@@ -1140,7 +1496,17 @@ foreach ($t in $targets) {
     Write-Host ("    {0}{1}" -f $t, $note)
 }
 
-foreach ($t in $targets) { Invoke-DeployToTarget $t }
+foreach ($t in $targets) {
+    try {
+        Invoke-DeployToTarget $t
+    } catch {
+        # A failed backup gives up this install only; anything else ends the run.
+        if ($_.Exception.Message -ne $BackupFailed) { throw }
+        Write-Warn "Not deployed: the deploy to $(Get-FullTarget $t) stopped because a backup could not be written."
+        Add-RunFailure 1
+        $script:BackupFailures++
+    }
+}
 
 # --- 5. Official Plugins ---
 Write-Banner "Official Plugins - Autoconfiguration"
@@ -1307,9 +1673,15 @@ Write-Host ""
 # Last, so the deploy above always completes.
 if ($script:SkippedTargets.Count -gt 0) {
     Write-Host "Not deployed (see `"Skipped`" above): $($script:SkippedTargets -join '; ')"
-    exit 4
 }
+if ($script:BackupFailures -gt 0) {
+    Write-Host "Not every install was deployed: see `"Not deployed`" above"
+}
+if ($script:RunFailure -ne 0) { exit $script:RunFailure }
 if ($Strict -and $script:OverlapTotal -gt 0) {
     Write-Host "-Strict: $($script:OverlapTotal) overlap(s) found"
     exit 3
+}
+} finally {
+    if ($script:PrivateCache) { Remove-Tree $script:PrivateCache }
 }

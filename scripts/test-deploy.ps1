@@ -6,8 +6,13 @@
 
 .DESCRIPTION
     Every case deploys into a throwaway Claude home under $env:TEMP, so nothing
-    outside that directory is read or written. One case needs a home outside
-    your own profile and uses a throwaway folder under $env:PUBLIC.
+    outside that directory is read or written. Some cases need a folder outside
+    your own profile and use a throwaway one under $env:PUBLIC.
+
+    The deploy script runs in the PowerShell that runs this suite. In a really
+    elevated session the elevated-rule cases also run without the
+    NOE_ASSUME_ELEVATED test variable, and cases that only make sense without
+    elevation are skipped.
 
 .PARAMETER Source
     Git URL or path to deploy from. Default: this repository (its committed HEAD).
@@ -26,8 +31,26 @@ param(
 # Native stderr must not become a terminating error while output is captured.
 $ErrorActionPreference = "Continue"
 
-$work = Join-Path $env:TEMP ("noe-deploy-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+$shell = (Get-Process -Id $PID).Path
+$reallyElevated = ([System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+$ownProfile = [Environment]::GetFolderPath('UserProfile')
+
+# TEMP may be written with short names (C:\Users\RUNNER~1), which the deploy
+# script may print in their long form.
+function Get-LongName($Path) {
+    Add-Type -Namespace NoeTest -Name Kernel -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetLongPathName(string shortPath, System.Text.StringBuilder longPath, uint size);'
+    $buffer = New-Object System.Text.StringBuilder 32768
+    if ([NoeTest.Kernel]::GetLongPathName($Path, $buffer, 32768) -gt 0) { return $buffer.ToString() }
+    return $Path
+}
+$base = Get-LongName $env:TEMP
+# An elevated deploy writes only inside the profile, so the homes go there.
+if ($reallyElevated -and -not ($base + '\').StartsWith($ownProfile + '\', [System.StringComparison]::OrdinalIgnoreCase)) { $base = $ownProfile }
+$work = Join-Path $base ("noe-deploy-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $work | Out-Null
+$script:skips = 0
+# The repo cache the deploys use.
+$script:cacheDir = Join-Path $work "cache"
 $script:pass = 0
 $script:fail = 0
 $script:case = ""
@@ -39,11 +62,48 @@ function Check($What, $Ok) {
     else     { $script:fail++; Write-Host ("  FAIL  {0}: {1}" -f $script:case, $What) }
 }
 
+function Skip($Why) { $script:skips++; Write-Host ("  skip  {0}: {1}" -f $script:case, $Why) }
+
+# 'simulated' sets the test variable; 'real' exists only in an elevated session
+# and leaves the script to find that out by itself.
+$elevationModes = @('simulated')
+if ($reallyElevated) { $elevationModes += 'real' }
+function Set-Elevation($Mode) {
+    if ($Mode -eq 'simulated') { $env:NOE_ASSUME_ELEVATED = '1' } else { $env:NOE_ASSUME_ELEVATED = $null }
+}
+# Sets environment variables for the deploys in a block, then puts them back.
+function With-Env([hashtable]$Set, [scriptblock]$Block) {
+    $old = @{}
+    foreach ($k in $Set.Keys) { $old[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $Set[$k]) }
+    try { & $Block } finally { foreach ($k in $old.Keys) { [Environment]::SetEnvironmentVariable($k, $old[$k]) } }
+}
+# A deploy that uses the script's own default cache, with TEMP as given.
+function Deploy-DefaultCache($Target, $Temp) {
+    With-Env @{ TEMP = $Temp; TMP = $Temp } {
+        $raw = (& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $DeployScript -RepoUrl $Source -ClaudeDirOverride $Target 2>&1 | Out-String)
+        $script:code = $LASTEXITCODE
+        $script:out = ($raw -replace '\s+', ' ')
+    }
+}
+function New-Junction($Path, $To) {
+    $parent = Split-Path $Path -Parent
+    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+    New-Item -ItemType Junction -Path $Path -Value $To | Out-Null
+}
+# Removes the junctions under a folder as links, so that the clean-up cannot
+# follow one.
+function Remove-Junctions($Root) {
+    foreach ($item in @(Get-ChildItem -LiteralPath $Root -Force -ErrorAction SilentlyContinue)) {
+        if (-not $item.PSIsContainer) { continue }
+        if ($item.LinkType) { try { $item.Delete() } catch { } } else { Remove-Junctions $item.FullName }
+    }
+}
+
 # Deploy into one home. Extra arguments go to the deploy script.
 function Deploy($Target, [string[]]$Extra = @()) {
     $argList = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $DeployScript,
-        "-RepoUrl", $Source, "-RepoDir", (Join-Path $work "cache"), "-ClaudeDirOverride", $Target) + $Extra
-    $raw = (& powershell.exe @argList 2>&1 | Out-String)
+        "-RepoUrl", $Source, "-RepoDir", $script:cacheDir, "-ClaudeDirOverride", $Target) + $Extra
+    $raw = (& $shell @argList 2>&1 | Out-String)
     $script:code = $LASTEXITCODE
     # One line, single spaces: a console may wrap a long message.
     $script:out = ($raw -replace '\s+', ' ')
@@ -53,7 +113,7 @@ function Deploy-Many([string[]]$Targets, [string[]]$Extra = @()) {
     $quote = { param($t) "'" + ($t -replace "'", "''") + "'" }
     $list = ($Targets | ForEach-Object { & $quote $_ }) -join ','
     $command = "& $(& $quote $DeployScript) -RepoUrl $(& $quote $Source) -RepoDir $(& $quote (Join-Path $work 'cache')) -ClaudeDirOverride $list $($Extra -join ' '); exit `$LASTEXITCODE"
-    $raw = (& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $command 2>&1 | Out-String)
+    $raw = (& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $command 2>&1 | Out-String)
     $script:code = $LASTEXITCODE
     $script:out = ($raw -replace '\s+', ' ')
 }
@@ -239,7 +299,7 @@ try {
     Check "names the skill" (Says "Skill 'humanizer' is also provided by plugin otherplug@mkt")
     Check "names the command" (Says "Command /quick-fix from plugin otherplug@mkt")
     Check "names the agent" (Says "Agent 'code-reviewer' is also provided by plugin otherplug@mkt")
-    Check "counts three" (Says "3 overlap(s) to review")
+    Check "counts two" (Says "2 overlap(s) to review")
     Check "deletes nothing of the plugin" (Has (Join-Path $h "plugins\cache\mkt\otherplug\1.0.0\skills\humanizer\SKILL.md"))
     Deploy $h @("-Strict")
     Check "-Strict exits 3" ($script:code -eq 3)
@@ -281,7 +341,7 @@ try {
         @{ scope = "local"; installPath = (Join-Path $dir "1.0.0") }) } }
     Write-File (Join-Path $h "plugins\installed_plugins.json") @(($doc | ConvertTo-Json -Depth 6))
     Deploy $h
-    Check "each name is reported once" (Says "3 overlap(s) to review")
+    Check "each name is reported once" (Says "2 overlap(s) to review")
 
     $script:case = "a plugin list that cannot be read"
     $h = New-Home "broken-json"
@@ -378,9 +438,9 @@ try {
     Set-Enabled $h "old-name@old-mkt" $true
     Deploy $h
     Check "exits 0" ($script:code -eq 0)
-    Check "is reported in one line" (Says "Plugin old-name@old-mkt shares 9 names with this deploy")
+    Check "is reported in one line" (Says "Plugin old-name@old-mkt shares 8 names with this deploy")
     Check "the line shortens the list" (Says "and 4 more")
-    Check "the line names the agent" (Says "agents: code-reviewer")
+    Check "a note names the agent" (Says "also provides agent(s) code-reviewer")
     Check "counts it once" (Says "1 overlap(s) to review")
     Check "no line per skill" (-not (Says "is also provided by plugin old-name@old-mkt"))
 
@@ -422,19 +482,22 @@ try {
     Check "what it pointed to is untouched" (Holds (Join-Path $kept "keep.md") "still mine")
 
     $script:case = "a skills folder that is itself a link"
-    $h = New-Home "linked-skills-dir"
-    $dot = Join-Path $work "dotfiles-skills"
-    Write-File (Join-Path $dot "retired-noe-skill\SKILL.md") @("retired content")
-    Write-File (Join-Path $dot "my-skill\SKILL.md") @("---", "name: my-skill", "---")
-    New-Item -ItemType Junction -Path (Join-Path $h "skills") -Value $dot | Out-Null
-    Write-File (Join-Path $h ".noe-manifest-skills") @("retired-noe-skill")
-    Deploy $h
-    Check "exits 0" ($script:code -eq 0)
-    Check "the retired skill is removed" (-not (Has (Join-Path $dot "retired-noe-skill")))
-    Check "the backup holds a real copy of it" (Backup-Holds $h "retired content")
-    Check "the backup is not a link" (-not (@(Get-ChildItem (Join-Path $h "backups") -Force | Where-Object { $_.LinkType }).Count))
-    Check "your own skill is kept" (Has (Join-Path $dot "my-skill\SKILL.md"))
-    Check "the link is still a link" ([bool](Get-Item (Join-Path $h "skills") -Force).LinkType)
+    if ($reallyElevated) { Skip "this session is elevated, and an elevated run refuses a linked skills folder" }
+    else {
+        $h = New-Home "linked-skills-dir"
+        $dot = Join-Path $work "dotfiles-skills"
+        Write-File (Join-Path $dot "retired-noe-skill\SKILL.md") @("retired content")
+        Write-File (Join-Path $dot "my-skill\SKILL.md") @("---", "name: my-skill", "---")
+        New-Item -ItemType Junction -Path (Join-Path $h "skills") -Value $dot | Out-Null
+        Write-File (Join-Path $h ".noe-manifest-skills") @("retired-noe-skill")
+        Deploy $h
+        Check "exits 0" ($script:code -eq 0)
+        Check "the retired skill is removed" (-not (Has (Join-Path $dot "retired-noe-skill")))
+        Check "the backup holds a real copy of it" (Backup-Holds $h "retired content")
+        Check "the backup is not a link" (-not (@(Get-ChildItem (Join-Path $h "backups") -Force | Where-Object { $_.LinkType }).Count))
+        Check "your own skill is kept" (Has (Join-Path $dot "my-skill\SKILL.md"))
+        Check "the link is still a link" ([bool](Get-Item (Join-Path $h "skills") -Force).LinkType)
+    }
 
     $script:case = "manifests written with Unix line endings"
     $h = New-Home "lf-manifest"; Deploy $h
@@ -460,12 +523,11 @@ try {
     Check "says how many" (Says "Deploying to 2 install(s)")
     Check "the first is deployed" (Has (Join-Path $h "agents\code-reviewer.md"))
     Check "the second is deployed" (Has (Join-Path $h2 "skills\release-cycle\SKILL.md"))
-    Check "each is checked on its own" (Says "3 overlap(s) to review")
-    Check "the total adds both up" (Says "Overlap check: 4 overlap(s) reported above")
+    Check "each is checked on its own" (Says "2 overlap(s) to review")
+    Check "the total adds both up" (Says "Overlap check: 3 overlap(s) reported above")
     Deploy-Many @($h, $h2) @("-Strict")
     Check "-Strict exits 3" ($script:code -eq 3)
 
-    $script:case = "an elevated run and a link in an install outside your own profile"
     $pub = if ($env:PUBLIC) { Join-Path $env:PUBLIC ("noe-deploy-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8)) } else { "" }
     $made = $false
     if ($pub) { try { New-Item -ItemType Directory -Force -Path $pub -ErrorAction Stop | Out-Null; $made = $true } catch { $made = $false } }
@@ -476,44 +538,83 @@ try {
             $h = Join-Path $pub "home"
             New-Item -ItemType Directory -Force -Path $h | Out-Null
             New-Item -ItemType Junction -Path (Join-Path $h "agents") -Value $victim | Out-Null
-            $env:NOE_ASSUME_ELEVATED = '1'
-            Deploy $h
-            Check "the run exits 4" ($script:code -eq 4)
-            Check "says it was skipped" (Says "Skipped:")
-            Check "nothing is written through the link" (@(Get-ChildItem $victim -Recurse -Force).Count -eq 1)
-            Check "no skills were installed there" (-not (Has (Join-Path $h "skills")))
+            foreach ($mode in $elevationModes) {
+                Set-Elevation $mode
+                $script:case = "an elevated run ($mode) and a link in an install outside your own profile"
+                Deploy $h
+                Check "the run exits 4" ($script:code -eq 4)
+                Check "says it was skipped" (Says "Skipped:")
+                Check "nothing is written through the link" (@(Get-ChildItem $victim -Recurse -Force).Count -eq 1)
+                Check "no skills were installed there" (-not (Has (Join-Path $h "skills")))
 
-            $script:case = "an elevated run, the same path written with .. through your own profile"
-            $dotted = Join-Path $env:USERPROFILE ("..\..\" + $h.Substring(3))
-            Deploy $dotted
-            Check "is still skipped" ($script:code -eq 4)
-            Check "nothing is written through the link" (@(Get-ChildItem $victim -Recurse -Force).Count -eq 1)
+                $script:case = "an elevated run ($mode), the same path written with .. through your own profile"
+                $dotted = Join-Path $env:USERPROFILE ("..\..\" + $h.Substring(3))
+                Deploy $dotted
+                Check "is still skipped" ($script:code -eq 4)
+                Check "nothing is written through the link" (@(Get-ChildItem $victim -Recurse -Force).Count -eq 1)
 
-            $script:case = "an elevated run and an install with no link outside your profile"
-            $mine = Join-Path $pub "mine"
-            Deploy $mine
-            Check "is skipped too" ($script:code -eq 4)
-            Check "nothing is created there" (-not (Has $mine))
+                $script:case = "an elevated run ($mode) and an install with no link outside your profile"
+                $mine = Join-Path $pub "mine"
+                Deploy $mine
+                Check "is skipped too" ($script:code -eq 4)
+                Check "nothing is created there" (-not (Has $mine))
+
+                $script:case = "an elevated run ($mode), -ListHomes and an install outside your profile"
+                $cfg = Join-Path $pub "cfg"
+                Write-File (Join-Path $cfg "settings.json") @("{}")
+                With-Env @{ CLAUDE_CONFIG_DIR = $cfg } { Deploy (Join-Path $work "unused") @("-ListHomes") }
+                Check "exits 0" ($script:code -eq 0)
+                Check "does not look at it" (-not (Says $cfg))
+                Check "says so" (Says "were not looked at")
+            }
+            $env:NOE_ASSUME_ELEVATED = $null
+
+            $script:case = "a run that is not elevated, -ListHomes and an install outside your profile"
+            if ($reallyElevated) { Skip "this session is elevated" }
+            else {
+                With-Env @{ CLAUDE_CONFIG_DIR = (Join-Path $pub "cfg") } { Deploy (Join-Path $work "unused") @("-ListHomes") }
+                Check "lists it" (Says (Join-Path $pub "cfg"))
+            }
 
             $script:case = "a run that is not elevated and a linked skills folder outside your profile"
-            $env:NOE_ASSUME_ELEVATED = $null
-            $real = Join-Path $pub "real-skills"
-            $own2 = Join-Path $pub "own2"
-            New-Item -ItemType Directory -Force -Path $real, $own2 | Out-Null
-            New-Item -ItemType Junction -Path (Join-Path $own2 "skills") -Value $real | Out-Null
-            Deploy $own2
+            if ($reallyElevated) { Skip "this session is elevated, so a home outside the profile is refused" }
+            else {
+                $real = Join-Path $pub "real-skills"
+                $own2 = Join-Path $pub "own2"
+                New-Item -ItemType Directory -Force -Path $real, $own2 | Out-Null
+                New-Item -ItemType Junction -Path (Join-Path $own2 "skills") -Value $real | Out-Null
+                Deploy $own2
+                Check "exits 0" ($script:code -eq 0)
+                Check "is listed as deployed" (Says "Deployed: ")
+                Check "the skills land behind the link" (Has (Join-Path $real "release-cycle\SKILL.md"))
+                (Get-Item -LiteralPath (Join-Path $own2 "skills") -Force).Delete()
+            }
+
+            # Another account's cache: the folder has the default name, and what
+            # is in it is not what -RepoUrl serves.
+            $script:case = "a cache planted in a TEMP outside your profile"
+            $shared = Join-Path $pub "temp"
+            $planted = Join-Path $shared "nation-of-elites"
+            & git clone -q $Source $planted 2>&1 | Out-Null
+            Add-Content -Path (Join-Path $planted "agents\code-reviewer.md") -Value "planted by another account"
+            $h = New-Home "shared-temp"
+            Deploy-DefaultCache $h $shared
             Check "exits 0" ($script:code -eq 0)
-            Check "is listed as deployed" (Says "Deployed: ")
-            Check "the skills land behind the link" (Has (Join-Path $real "release-cycle\SKILL.md"))
-            (Get-Item -LiteralPath (Join-Path $own2 "skills") -Force).Delete()
+            Check "what was planted is not deployed" (-not (Holds (Join-Path $h "agents\code-reviewer.md") "planted by another account"))
+            Check "the gate is deployed" (Holds (Join-Path $h "agents\code-reviewer.md") "name: code-reviewer")
+            Check "the planted folder is left alone" (Holds (Join-Path $planted "agents\code-reviewer.md") "planted by another account")
+            Check "says it used a private clone" (Says "using a private temporary clone")
+            Check "the private clone is removed" (@(Get-ChildItem $shared -Filter "noe-cache-*" -Force).Count -eq 0)
         } finally {
             $env:NOE_ASSUME_ELEVATED = $null
             $link = Join-Path $pub "home\agents"
             if (Test-Path $link) { (Get-Item -LiteralPath $link -Force).Delete() }
+            Remove-Junctions $pub
             Remove-Item $pub -Recurse -Force -ErrorAction SilentlyContinue
         }
     } else {
-        Write-Host ("  skip  {0}: no writable folder outside the profile" -f $script:case)
+        $script:case = "cases that need a folder outside the profile"
+        Skip "no writable folder outside the profile"
     }
 
     # File links need administrator rights or Developer Mode on Windows.
@@ -531,7 +632,228 @@ try {
         Check "what it pointed to is untouched" (Holds $mine "my own reviewer")
         Check "the gate is now a real file" (-not (Get-Item (Join-Path $h "agents\code-reviewer.md") -Force).LinkType)
     } else {
-        Write-Host ("  skip  {0}: this session may not create file links" -f $script:case)
+        Skip "this session may not create file links"
+    }
+
+    # --- Links nested inside what the deploy manages ---
+    $script:case = "junctions inside managed folders, forced refresh"
+    $h = New-Home "nested-links"; Deploy $h
+    $beyond = Join-Path $work "outside-nested"
+    Write-File (Join-Path $beyond "a\keep.md") @("outside, under a skill")
+    Write-File (Join-Path $beyond "b\Code_Reviewer.md") @("---", "name: code-reviewer", "---", "outside, under agents")
+    New-Item -ItemType Directory -Force -Path (Join-Path $beyond "b\empty") | Out-Null
+    New-Junction (Join-Path $h "skills\humanizer\outside") (Join-Path $beyond "a")
+    New-Junction (Join-Path $h "agents\kept\link") (Join-Path $beyond "b")
+    Deploy $h @("-ForceWipe")
+    Check "exits 0: nothing behind a link is listed" ($script:code -eq 0)
+    Check "the files outside are untouched" ((Holds (Join-Path $beyond "a\keep.md") "under a skill") -and (Holds (Join-Path $beyond "b\Code_Reviewer.md") "under agents"))
+    Check "an empty folder outside stays" (Has (Join-Path $beyond "b\empty"))
+    Check "the backup holds nothing from outside" (-not ((Backup-Holds $h "outside, under a skill") -or (Backup-Holds $h "outside, under agents")))
+
+    $script:case = "a junction inside a retired skill"
+    $h = New-Home "nested-retired"
+    $beyond = Join-Path $work "outside-retired"
+    Write-File (Join-Path $beyond "keep.md") @("still mine")
+    Write-File (Join-Path $h "skills\retired-noe-skill\SKILL.md") @("old")
+    New-Junction (Join-Path $h "skills\retired-noe-skill\deep\link") $beyond
+    Write-File (Join-Path $h ".noe-manifest-skills") @("retired-noe-skill")
+    Deploy $h
+    Check "exits 0" ($script:code -eq 0)
+    Check "the skill is removed" (-not (Has (Join-Path $h "skills\retired-noe-skill")))
+    Check "what it pointed to is untouched" (Holds (Join-Path $beyond "keep.md") "still mine")
+    Check "the link is not copied into the backup" (-not (Backup-Holds $h "still mine"))
+
+    $script:case = "a junction where the copy writes"
+    $h = New-Home "nested-write"; Deploy $h
+    $script:sample = @(Get-ChildItem (Join-Path $work "cache\skills\release-cycle\scripts") -File)[0].Name
+    $beyond = Join-Path $work "outside-write"
+    Write-File (Join-Path $beyond $script:sample) @("my own file")
+    $sub = Join-Path $h "skills\release-cycle\scripts"
+    Remove-Item $sub -Recurse -Force
+    New-Junction $sub $beyond
+    Deploy $h
+    Check "exits 0" ($script:code -eq 0)
+    Check "nothing is written through the link" ((Holds (Join-Path $beyond $script:sample) "my own file") -and @(Get-ChildItem $beyond -Force).Count -eq 1)
+    Check "reports the link" (Says "Replaced skill entry release-cycle\scripts, which was a link")
+    Check "the folder is now real" (-not (Get-Item $sub -Force).LinkType)
+
+    $script:case = "a linked folder where a retired agent was"
+    $h = New-Home "nested-legacy"
+    $beyond = Join-Path $work "outside-legacy"
+    Write-File (Join-Path $beyond "Tech_Lead_Orchestrator.md") @("not in this install")
+    New-Junction (Join-Path $h "agents\07_Orchestrators") $beyond
+    Deploy $h
+    Check "the file behind the link survives" (Holds (Join-Path $beyond "Tech_Lead_Orchestrator.md") "not in this install")
+
+    # --- Short (8.3) paths, as TEMP is written for some accounts ---
+    $script:case = "a repo cache and a home written with short names"
+    $long = Join-Path $work "a folder with a long name"
+    New-Item -ItemType Directory -Force -Path $long | Out-Null
+    $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($long).ShortPath
+    if ($short -eq $long) { Skip "this volume has no short names" }
+    else {
+        $script:cacheDir = Join-Path $short "cache"
+        try {
+            $h = Join-Path $short "home"
+            Write-File (Join-Path $h "agents\code-reviewer.md") @("---", "name: code-reviewer", "---", "my own reviewer")
+            Deploy $h
+            Check "exits 0" ($script:code -eq 0)
+            Check "your own agent file is reported" (Says "Replaced agent file code-reviewer.md")
+            Check "and backed up" (Backup-Holds $h "my own reviewer")
+            Check "the manifest names the files as they are" ((Get-Content (Join-Path $h ".noe-manifest-agents")) -contains "code-reviewer.md")
+            Deploy $h
+            Check "a second run replaces nothing" (($script:code -eq 0) -and -not (Says "Replaced "))
+        } finally { $script:cacheDir = Join-Path $work "cache" }
+    }
+
+    # --- A failed backup gives up one install, not the run ---
+    $script:case = "a backup that fails for the first of two installs"
+    $h = New-Home "backup-a"; $h2 = New-Home "backup-b"
+    Write-File (Join-Path $h "agents\code-reviewer.md") @("---", "name: code-reviewer", "---", "my own reviewer")
+    Write-File (Join-Path $h "backups") @("a file where the backup directory goes")
+    Deploy-Many @($h, $h2)
+    Check "exits 1" ($script:code -eq 1)
+    Check "says which was not deployed" (Says "Not deployed: the deploy to $h stopped")
+    Check "the first keeps your file" (Holds (Join-Path $h "agents\code-reviewer.md") "my own reviewer")
+    Check "the second is deployed" (Has (Join-Path $h2 "skills\release-cycle\SKILL.md"))
+    Check "the summary says not every one" (Says 'Not every install was deployed: see "Not deployed" above')
+    Check "the first is not listed as deployed" (-not (Says "Deployed: $h (agents"))
+
+    # --- The default cache, TEMP inside the profile ---
+    $script:case = "a default cache that another account can write to"
+    $temp = Join-Path $work "own-temp"
+    $planted = Join-Path $temp "nation-of-elites"
+    & git clone -q $Source $planted 2>&1 | Out-Null
+    Add-Content -Path (Join-Path $planted "agents\code-reviewer.md") -Value "planted by another account"
+    & icacls.exe $planted /grant "*S-1-1-0:(OI)(CI)F" /q 2>&1 | Out-Null
+    $h = New-Home "open-cache"
+    Deploy-DefaultCache $h $temp
+    Check "exits 0" ($script:code -eq 0)
+    Check "what was planted is not deployed" (-not (Holds (Join-Path $h "agents\code-reviewer.md") "planted by another account"))
+    Check "says why" (Says "another account can write to it")
+    Check "the private clone is removed" (@(Get-ChildItem $temp -Filter "noe-cache-*" -Force).Count -eq 0)
+
+    $script:case = "a default cache of your own"
+    $temp = Join-Path $work "clean-temp"
+    New-Item -ItemType Directory -Force -Path $temp | Out-Null
+    $h = New-Home "clean-cache"
+    Deploy-DefaultCache $h $temp
+    Check "exits 0" ($script:code -eq 0)
+    Check "is made under its usual name" (Has (Join-Path $temp "nation-of-elites\.git"))
+    Deploy-DefaultCache $h $temp
+    Check "and used again" ((Says "Updating existing clone") -and -not (Says "private temporary clone"))
+
+    # --- Elevated: links inside the profile ---
+    foreach ($mode in $elevationModes) {
+        Set-Elevation $mode
+        foreach ($folder in @("agents", "skills", "backups", "")) {
+            $label = if ($folder) { "its $folder folder" } else { "the home itself" }
+            $script:case = "an elevated run ($mode) and a junction for $label"
+            $to = Join-Path $work "link-target-$mode-$folder"
+            Write-File (Join-Path $to "keep.md") @("behind the link")
+            $h = Join-Path $work "link-home-$mode-$folder"
+            if ($folder) { New-Junction (Join-Path $h $folder) $to } else { New-Junction $h $to }
+            Deploy $h
+            Check "is skipped, exit 4" (($script:code -eq 4) -and (Says "a link"))
+            Check "nothing is written through it" (@(Get-ChildItem $to -Recurse -Force).Count -eq 1)
+        }
+        $script:case = "an elevated run ($mode) and a home reached through a junction"
+        $to = Join-Path $work "link-parent-$mode"
+        New-Item -ItemType Directory -Force -Path $to | Out-Null
+        New-Junction (Join-Path $work "via-$mode") $to
+        Deploy (Join-Path $work "via-$mode\home")
+        Check "is skipped, exit 4" ($script:code -eq 4)
+        Check "nothing is created there" (@(Get-ChildItem $to -Force).Count -eq 0)
+
+        # --- Elevated: USERPROFILE is not the token's profile ---
+        $script:case = "an elevated run ($mode) with another account's USERPROFILE"
+        $fake = Join-Path $work "carried-over-$mode"
+        New-Item -ItemType Directory -Force -Path $fake | Out-Null
+        With-Env @{ USERPROFILE = $fake } { Deploy (Join-Path $fake ".claude") }
+        Check "is skipped, exit 4" ($script:code -eq 4)
+        Check "says why" (Says "is not this account's own profile")
+        Check "nothing is created there" (-not (Has (Join-Path $fake ".claude")))
+
+        # --- Elevated: -AllHomes ---
+        # USERPROFILE and the profile the script takes as its own are a folder
+        # under the work folder, so that no real install is ever a target.
+        $script:case = "an elevated run ($mode), -AllHomes and another profile"
+        $users = Join-Path $work "users-$mode"
+        $me = Join-Path $users "me"
+        Write-File (Join-Path $me ".claude\settings.json") @("{}")
+        Write-File (Join-Path $users "other\.claude\settings.json") @("{}")
+        With-Env @{ USERPROFILE = $me; NOE_ASSUME_PROFILE = $me; CLAUDE_CONFIG_DIR = $null } { Deploy (Join-Path $me ".claude") @("-AllHomes") }
+        Check "exits 0" ($script:code -eq 0)
+        Check "says the other was not looked at" (Says "1 install location(s) outside your own profile were NOT looked at, and nothing was deployed to them.")
+        Check "says what that means for the exit code" (Says "That alone does not change the exit code.")
+        Check "your own is deployed" (Has (Join-Path $me ".claude\agents\code-reviewer.md"))
+        Check "the other is left alone" (-not (Has (Join-Path $users "other\.claude\agents")))
+    }
+    $env:NOE_ASSUME_ELEVATED = $null
+
+    # --- Another plugin's agent is a note ---
+    $script:case = "another plugin that only shares an agent name"
+    $h = New-Home "agent-note"
+    $dir = Join-Path $h "plugins\cache\mkt\otherplug\1.0.0"
+    Write-File (Join-Path $dir "agents\reviewer.md") @("---", "name: code-reviewer", "---")
+    $doc = @{ version = 2; plugins = @{ "otherplug@mkt" = @(@{ scope = "user"; installPath = $dir }) } }
+    Write-File (Join-Path $h "plugins\installed_plugins.json") @(($doc | ConvertTo-Json -Depth 6))
+    Set-Enabled $h "otherplug@mkt" $true
+    Deploy $h @("-Strict")
+    Check "-Strict exits 0" ($script:code -eq 0)
+    Check "says it is a note" (Says "so this is a note, not an overlap.")
+    Check "is not counted" (Says $clean)
+
+    $script:case = "a plugin of this toolkit under another name"
+    $h = New-Home "agent-ours"
+    $dir = Join-Path $h "plugins\cache\mkt\noe-old\1.0.0"
+    Write-File (Join-Path $dir "agents\reviewer.md") @("---", "name: code-reviewer", "---")
+    $doc = @{ version = 2; plugins = @{ "noe-old@mkt" = @(@{ scope = "user"; installPath = $dir }) } }
+    Write-File (Join-Path $h "plugins\installed_plugins.json") @(($doc | ConvertTo-Json -Depth 6))
+    Set-Enabled $h "noe-old@mkt" $true
+    Deploy $h @("-Strict")
+    Check "its agent is counted, -Strict exits 3" (($script:code -eq 3) -and (Says "1 overlap(s) to review"))
+
+    # --- Retired v4 agent names in a CLAUDE.md ---
+    $retired = "retired v4 agent name(s)"
+    $script:case = "a CLAUDE.md that names retired agents"
+    $h = New-Home "retired"
+    Write-File (Join-Path $h "CLAUDE.md") @('Use Backend_Developer, react-expert and `qa-engineer`.', "Then data-scientist, ml-engineer, solution-architect.")
+    $before = (Get-FileHash (Join-Path $h "CLAUDE.md")).Hash
+    Deploy $h @("-Strict")
+    Check "-Strict exits 0" ($script:code -eq 0)
+    Check "names the file, five names and the rest" (Says "$h\CLAUDE.md names 6 ${retired}: Backend_Developer, react-expert, qa-engineer, data-scientist, ml-engineer and 1 more.")
+    Check "is not an overlap" (Says $clean)
+    Check "leaves the file as it was" ((Get-FileHash (Join-Path $h "CLAUDE.md")).Hash -eq $before)
+    Write-File (Join-Path $h "CLAUDE.md") @("react-experts and my-backend-developer-team, code-reviewer")
+    Deploy $h
+    Check "only whole names count" (-not (Says $retired))
+    Write-File (Join-Path $h "CLAUDE.md") @("react-expert", ("x" * 1100000))
+    Deploy $h
+    Check "a file over 1 MB is skipped" (-not (Says $retired))
+
+    $script:case = "the CLAUDE.md where the deploy is started"
+    $h = New-Home "retired-project-home"
+    $project = Join-Path $work "project"
+    Write-File (Join-Path $project "CLAUDE.md") @("ask the solution-architect")
+    Push-Location $project
+    try { Deploy $h } finally { Pop-Location }
+    Check "is checked" (Says "$project\CLAUDE.md names 1 ${retired}: solution-architect.")
+    $dev = Join-Path $work "toolkit-checkout"
+    Write-File (Join-Path $dev ".claude-plugin\plugin.json") @(Get-Content (Join-Path $work "cache\.claude-plugin\plugin.json"))
+    Write-File (Join-Path $dev "docs\CLAUDE.md") @("ask the solution-architect")
+    Push-Location (Join-Path $dev "docs")
+    try { Deploy $h } finally { Pop-Location }
+    Check "but not inside this toolkit's repo" (-not (Says $retired))
+
+    # --- The oldest Claude Code for the model aliases ---
+    foreach ($pair in @(@("2.1.353", "older than 2.1.354"), @("2.1.354", "is recent enough"))) {
+        $script:case = "Claude Code $($pair[0])"
+        $bin = Join-Path $work "bin-$($pair[0])"
+        Write-File (Join-Path $bin "claude.cmd") @("@echo $($pair[0]) (Claude Code)")
+        $h = New-Home "claude-version"
+        With-Env @{ PATH = "$bin;$env:PATH" } { Deploy $h }
+        Check "says it $($pair[1])" (Says $pair[1])
     }
 
     # The official skills come from a small local repository here, never the network.
@@ -562,10 +884,11 @@ try {
     Check "installs none" (-not (Has (Join-Path $h "skills\pdf")))
     Remove-Item Env:NOE_OFFICIAL_SKILLS_URL -ErrorAction SilentlyContinue
 } finally {
+    Remove-Junctions $work
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host ""
-Write-Host ("{0} passed, {1} failed" -f $script:pass, $script:fail)
+Write-Host ("{0} passed, {1} failed, {2} skipped" -f $script:pass, $script:fail, $script:skips)
 if ($script:fail -gt 0) { exit 1 }
 exit 0
