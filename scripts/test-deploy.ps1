@@ -1,11 +1,13 @@
 <#
 .SYNOPSIS
     Tests for deploy_agents.ps1: the manifest-scoped purge, the v5 validation,
-    and the overlap check. Windows counterpart of test-deploy.sh.
+    the overlap check, and links in the install. Windows counterpart of
+    test-deploy.sh.
 
 .DESCRIPTION
     Every case deploys into a throwaway Claude home under $env:TEMP, so nothing
-    outside that directory is read or written.
+    outside that directory is read or written. One case needs a home outside
+    your own profile and uses a throwaway folder under $env:PUBLIC.
 
 .PARAMETER Source
     Git URL or path to deploy from. Default: this repository (its committed HEAD).
@@ -44,6 +46,15 @@ function Deploy($Target, [string[]]$Extra = @()) {
     $raw = (& powershell.exe @argList 2>&1 | Out-String)
     $script:code = $LASTEXITCODE
     # One line, single spaces: a console may wrap a long message.
+    $script:out = ($raw -replace '\s+', ' ')
+}
+# Deploy into several homes in one run.
+function Deploy-Many([string[]]$Targets, [string[]]$Extra = @()) {
+    $quote = { param($t) "'" + ($t -replace "'", "''") + "'" }
+    $list = ($Targets | ForEach-Object { & $quote $_ }) -join ','
+    $command = "& $(& $quote $DeployScript) -RepoUrl $(& $quote $Source) -RepoDir $(& $quote (Join-Path $work 'cache')) -ClaudeDirOverride $list $($Extra -join ' '); exit `$LASTEXITCODE"
+    $raw = (& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $command 2>&1 | Out-String)
+    $script:code = $LASTEXITCODE
     $script:out = ($raw -replace '\s+', ' ')
 }
 function Says($Text)   { return $script:out.Contains(($Text -replace '\s+', ' ')) }
@@ -354,6 +365,174 @@ try {
     Write-File (Join-Path $h "skills\my-humanizer\SKILL.md") @("---", 'name: "humanizer"', "---")
     Deploy $h
     Check "is reported" (Says "declares 'name: humanizer'")
+
+    $script:case = "a plugin that is another copy of this toolkit"
+    $h = New-Home "plugin-copy"
+    $dir = Join-Path $h "plugins\cache\old-mkt\old-name\4.0.0"
+    foreach ($n in @("humanizer", "quick-fix", "pr-ready", "release-cycle", "security-audit", "council-of-experts", "pipeline-quality", "feature-workflow")) {
+        Write-File (Join-Path $dir "skills\$n\SKILL.md") @("---", "name: $n", "---")
+    }
+    Write-File (Join-Path $dir "agents\reviewer.md") @("---", "name: code-reviewer", "---")
+    $doc = @{ version = 2; plugins = @{ "old-name@old-mkt" = @(@{ scope = "user"; installPath = $dir }) } }
+    Write-File (Join-Path $h "plugins\installed_plugins.json") @(($doc | ConvertTo-Json -Depth 6))
+    Set-Enabled $h "old-name@old-mkt" $true
+    Deploy $h
+    Check "exits 0" ($script:code -eq 0)
+    Check "is reported in one line" (Says "Plugin old-name@old-mkt shares 9 names with this deploy")
+    Check "the line shortens the list" (Says "and 4 more")
+    Check "the line names the agent" (Says "agents: code-reviewer")
+    Check "counts it once" (Says "1 overlap(s) to review")
+    Check "no line per skill" (-not (Says "is also provided by plugin old-name@old-mkt"))
+
+    $script:case = "a project path with a comma in it"
+    $h = New-Home "plugin-comma"
+    $dir = Join-Path $h "plugins\cache\mkt\otherplug\1.0.0"
+    Write-File (Join-Path $dir "skills\humanizer\SKILL.md") @("---", "name: humanizer", "---")
+    $doc = @{ version = 2; plugins = @{ "otherplug@mkt" = @(@{ scope = "project"; projectPath = "/work/a,b"; installPath = $dir }, @{ scope = "project"; projectPath = "/work/c"; installPath = $dir }) } }
+    Write-File (Join-Path $h "plugins\installed_plugins.json") @(($doc | ConvertTo-Json -Depth 6))
+    Deploy $h
+    Check "the path is shown as it is" (Says "it is installed for: /work/a,b; /work/c.")
+
+    $script:case = "a manifest entry behind a linked folder"
+    $h = New-Home "linked-manifest"
+    $elsewhere = Join-Path $work "elsewhere"
+    Write-File (Join-Path $elsewhere "victim.md") @("not ours")
+    Write-File (Join-Path $h "agents\old\Stale.md") @("---", "name: stale", "---")
+    New-Item -ItemType Junction -Path (Join-Path $h "agents\linked") -Value $elsewhere | Out-Null
+    Write-File (Join-Path $h ".noe-manifest-agents") @("linked\victim.md", "old\Stale.md")
+    Deploy $h
+    Check "exits 0" ($script:code -eq 0)
+    Check "the file behind the link survives" (Holds (Join-Path $elsewhere "victim.md") "not ours")
+    Check "says which entry it ignored" (Says "Ignoring manifest entry")
+    Check "a real stale entry is still removed" (-not (Has (Join-Path $h "agents\old\Stale.md")))
+    Write-File (Join-Path $h ".noe-manifest-agents") @("linked\victim.md")
+    Deploy $h @("-ForceWipe")
+    Check "a forced refresh leaves it too" (Holds (Join-Path $elsewhere "victim.md") "not ours")
+
+    $script:case = "a link where a retired skill was"
+    $h = New-Home "linked-retired"
+    $kept = Join-Path $work "kept-elsewhere"
+    Write-File (Join-Path $kept "keep.md") @("still mine")
+    New-Item -ItemType Directory -Force -Path (Join-Path $h "skills") | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $h "skills\retired-noe-skill") -Value $kept | Out-Null
+    Write-File (Join-Path $h ".noe-manifest-skills") @("retired-noe-skill")
+    Deploy $h
+    Check "exits 0" ($script:code -eq 0)
+    Check "the link is removed" (-not (Has (Join-Path $h "skills\retired-noe-skill")))
+    Check "what it pointed to is untouched" (Holds (Join-Path $kept "keep.md") "still mine")
+
+    $script:case = "a skills folder that is itself a link"
+    $h = New-Home "linked-skills-dir"
+    $dot = Join-Path $work "dotfiles-skills"
+    Write-File (Join-Path $dot "retired-noe-skill\SKILL.md") @("retired content")
+    Write-File (Join-Path $dot "my-skill\SKILL.md") @("---", "name: my-skill", "---")
+    New-Item -ItemType Junction -Path (Join-Path $h "skills") -Value $dot | Out-Null
+    Write-File (Join-Path $h ".noe-manifest-skills") @("retired-noe-skill")
+    Deploy $h
+    Check "exits 0" ($script:code -eq 0)
+    Check "the retired skill is removed" (-not (Has (Join-Path $dot "retired-noe-skill")))
+    Check "the backup holds a real copy of it" (Backup-Holds $h "retired content")
+    Check "the backup is not a link" (-not (@(Get-ChildItem (Join-Path $h "backups") -Force | Where-Object { $_.LinkType }).Count))
+    Check "your own skill is kept" (Has (Join-Path $dot "my-skill\SKILL.md"))
+    Check "the link is still a link" ([bool](Get-Item (Join-Path $h "skills") -Force).LinkType)
+
+    $script:case = "manifests written with Unix line endings"
+    $h = New-Home "lf-manifest"; Deploy $h
+    Write-File (Join-Path $h "agents\old-role.md") @("---", "name: old-role", "---")
+    Write-File (Join-Path $h "skills\retired-noe-skill\SKILL.md") @("old")
+    foreach ($pair in @(@(".noe-manifest-agents", "old-role.md"), @(".noe-manifest-skills", "retired-noe-skill"))) {
+        $file = Join-Path $h $pair[0]
+        $lines = @(Get-Content $file) + $pair[1]
+        [System.IO.File]::WriteAllText($file, (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+    }
+    Deploy $h
+    Check "exits 0" ($script:code -eq 0)
+    Check "the retired agent is removed" (-not (Has (Join-Path $h "agents\old-role.md")))
+    Check "the retired skill is removed" (-not (Has (Join-Path $h "skills\retired-noe-skill")))
+    Check "nothing is reported as replaced" (-not (Says "Replaced "))
+    Check "the gates are still there" (Has (Join-Path $h "agents\code-reviewer.md"))
+
+    $script:case = "two installs in one run"
+    $h = New-Home "multi-a"; $h2 = New-Home "multi-b"
+    Write-File (Join-Path $h "commands\pr-ready.md") @("my command")
+    New-FakePlugin $h2 "otherplug" "mkt"; Set-Enabled $h2 "otherplug@mkt" $true
+    Deploy-Many @($h, $h2)
+    Check "says how many" (Says "Deploying to 2 install(s)")
+    Check "the first is deployed" (Has (Join-Path $h "agents\code-reviewer.md"))
+    Check "the second is deployed" (Has (Join-Path $h2 "skills\release-cycle\SKILL.md"))
+    Check "each is checked on its own" (Says "3 overlap(s) to review")
+    Check "the total adds both up" (Says "Overlap check: 4 overlap(s) reported above")
+    Deploy-Many @($h, $h2) @("-Strict")
+    Check "-Strict exits 3" ($script:code -eq 3)
+
+    $script:case = "an elevated run and a link in an install outside your own profile"
+    $pub = if ($env:PUBLIC) { Join-Path $env:PUBLIC ("noe-deploy-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8)) } else { "" }
+    $made = $false
+    if ($pub) { try { New-Item -ItemType Directory -Force -Path $pub -ErrorAction Stop | Out-Null; $made = $true } catch { $made = $false } }
+    if ($made) {
+        try {
+            $victim = Join-Path $pub "victim"
+            Write-File (Join-Path $victim "keep.md") @("not this account's")
+            $h = Join-Path $pub "home"
+            New-Item -ItemType Directory -Force -Path $h | Out-Null
+            New-Item -ItemType Junction -Path (Join-Path $h "agents") -Value $victim | Out-Null
+            $env:NOE_ASSUME_ELEVATED = '1'
+            Deploy $h
+            Check "the run exits 4" ($script:code -eq 4)
+            Check "says it was skipped" (Says "Skipped:")
+            Check "nothing is written through the link" (@(Get-ChildItem $victim -Recurse -Force).Count -eq 1)
+            Check "no skills were installed there" (-not (Has (Join-Path $h "skills")))
+
+            $script:case = "an elevated run, the same path written with .. through your own profile"
+            $dotted = Join-Path $env:USERPROFILE ("..\..\" + $h.Substring(3))
+            Deploy $dotted
+            Check "is still skipped" ($script:code -eq 4)
+            Check "nothing is written through the link" (@(Get-ChildItem $victim -Recurse -Force).Count -eq 1)
+
+            $script:case = "an elevated run and an install with no link outside your profile"
+            $mine = Join-Path $pub "mine"
+            Deploy $mine
+            Check "is skipped too" ($script:code -eq 4)
+            Check "nothing is created there" (-not (Has $mine))
+
+            $script:case = "a run that is not elevated and a linked skills folder outside your profile"
+            $env:NOE_ASSUME_ELEVATED = $null
+            $real = Join-Path $pub "real-skills"
+            $own2 = Join-Path $pub "own2"
+            New-Item -ItemType Directory -Force -Path $real, $own2 | Out-Null
+            New-Item -ItemType Junction -Path (Join-Path $own2 "skills") -Value $real | Out-Null
+            Deploy $own2
+            Check "exits 0" ($script:code -eq 0)
+            Check "is listed as deployed" (Says "Deployed: ")
+            Check "the skills land behind the link" (Has (Join-Path $real "release-cycle\SKILL.md"))
+            (Get-Item -LiteralPath (Join-Path $own2 "skills") -Force).Delete()
+        } finally {
+            $env:NOE_ASSUME_ELEVATED = $null
+            $link = Join-Path $pub "home\agents"
+            if (Test-Path $link) { (Get-Item -LiteralPath $link -Force).Delete() }
+            Remove-Item $pub -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } else {
+        Write-Host ("  skip  {0}: no writable folder outside the profile" -f $script:case)
+    }
+
+    # File links need administrator rights or Developer Mode on Windows.
+    $script:case = "a file link where an agent file goes"
+    $h = New-Home "file-link"
+    $mine = Join-Path $work "my-reviewer.md"
+    Write-File $mine @("my own reviewer")
+    New-Item -ItemType Directory -Force -Path (Join-Path $h "agents") | Out-Null
+    $linked = $false
+    try { New-Item -ItemType SymbolicLink -Path (Join-Path $h "agents\code-reviewer.md") -Value $mine -ErrorAction Stop | Out-Null; $linked = $true } catch { $linked = $false }
+    if ($linked) {
+        Deploy $h
+        Check "exits 0" ($script:code -eq 0)
+        Check "reports the link" (Says "agent file code-reviewer.md, which was a link")
+        Check "what it pointed to is untouched" (Holds $mine "my own reviewer")
+        Check "the gate is now a real file" (-not (Get-Item (Join-Path $h "agents\code-reviewer.md") -Force).LinkType)
+    } else {
+        Write-Host ("  skip  {0}: this session may not create file links" -f $script:case)
+    }
 
     # The official skills come from a small local repository here, never the network.
     $up = Join-Path $work "upstream"

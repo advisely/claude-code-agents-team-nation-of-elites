@@ -24,7 +24,7 @@ tools: Read, Grep, Glob, Bash, Write, Edit
 # disallowedTools: Write, Edit  # Alternative: blocklist pattern
 
 # Model selection (optional - default: inherit)
-model: sonnet  # alias — resolves to current generation. opus → claude-opus-5-5, sonnet → claude-sonnet-5-5. (haiku → claude-haiku-5-5 exists but is per-invocation only, never in frontmatter — see sdk-compliance.md.)
+model: sonnet  # alias — resolves to current generation. opus → claude-opus-5-6, sonnet → claude-sonnet-5-6. (haiku → claude-haiku-5-5 exists but is per-invocation only, never in frontmatter — see sdk-compliance.md.)
 
 # Permission mode (optional - default: default)
 permissionMode: acceptEdits  # default | acceptEdits | dontAsk | plan
@@ -74,8 +74,8 @@ Mission, Workflow, Output Format, Heuristics
 | `skills: [...]` | Agents that need a skill in context from the first turn |
 | `permissionMode: acceptEdits` | Code-writing agents |
 | `permissionMode: plan` | Read-only research/analysis agents |
-| `model: sonnet` | Well-scoped execution and fast read-only work (resolves to `claude-sonnet-5-5` — 1M context, near-Opus quality). On Bedrock, Vertex, Foundry, and Claude Platform on AWS the alias does not move, so pin `ANTHROPIC_DEFAULT_SONNET_MODEL` |
-| `model: opus` | Judgment, architecture, security and code review (resolves to `claude-opus-5-5`). Both shipped gates use it — see [sdk-compliance.md](sdk-compliance.md) |
+| `model: sonnet` | Well-scoped execution and fast read-only work (resolves to `claude-sonnet-5-6` — 1M context, near-Opus quality). On Bedrock, Vertex, Foundry, and Claude Platform on AWS the alias does not move, so pin `ANTHROPIC_DEFAULT_SONNET_MODEL` |
+| `model: opus` | Judgment, architecture, security and code review (resolves to `claude-opus-5-6`). Both shipped gates use it — see [sdk-compliance.md](sdk-compliance.md) |
 | `model: haiku` | Not in frontmatter; per-invocation only (see [sdk-compliance.md](sdk-compliance.md)). Pass `model: haiku` on the Agent call for read-only sweeps, digests, and bulk extraction. No `effort:` frontmatter either, without measured evidence |
 | `maxTurns: N` | Agents with potentially unbounded loops (cost control) |
 | `isolation: worktree` | Agents doing parallel implementation work |

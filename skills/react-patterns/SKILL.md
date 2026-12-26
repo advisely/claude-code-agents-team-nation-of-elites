@@ -453,9 +453,8 @@ useEffect(() => {
 }, []);
 ```
 
-## Additional Resources
+## Related Skills
 
-For more advanced patterns, see:
-- [typescript-patterns.md](typescript-patterns.md) - TypeScript-specific React patterns
-- [performance.md](performance.md) - Advanced performance optimization
-- [testing.md](testing.md) - Comprehensive testing strategies
+- `typescript-patterns` - Advanced types and generics for components
+- `nextjs-patterns` - App Router, Server Components and Server Actions
+- `zustand-patterns` - State management stores

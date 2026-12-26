@@ -122,6 +122,8 @@ For long-running agentic loops where cost must be bounded, set a task budget via
 
 ## Opus 5.5 Steering Notes
 
+> The aliases now resolve to Opus 5.6 and Sonnet 5.6. These notes were written for the 5.5 models and carry over; what differs is in [sdk-compliance.md](sdk-compliance.md) → *Claude Opus 5.6 and Sonnet 5.6*.
+
 Existing Opus 5 prompts perform well on Opus 5.5, so the Opus 5 steering below stays the starting point. Anthropic's guidance is to **re-test each Opus 5-specific instruction** (verbosity, verification, scope) on your own tasks rather than carry it forward untested. New Opus 5.5 items are marked 🆕.
 
 - **Delegation caps (from Opus 5)** — Opus 4.8 under-reached; Opus 5 needed a **cap, not a nudge**. Keep the caps in *Delegation Discipline* below. Opus 5.5 also sustains multi-hour audits and migrations with parallel subagents, so test before tightening further

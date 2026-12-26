@@ -549,9 +549,8 @@ src/
 9. **Follow Vue Style Guide** conventions
 10. **Optimize with shallowRef/shallowReactive** for large data
 
-## Additional Resources
+## Related Skills
 
-For more advanced patterns, see:
-- [nuxt-patterns.md](nuxt-patterns.md) - Nuxt.js specific patterns
-- [testing.md](testing.md) - Comprehensive testing strategies
-- [performance.md](performance.md) - Performance optimization techniques
+- `typescript-patterns` - Advanced types and generics
+- `vite-patterns` - Build configuration and plugins
+- `tailwind-patterns` - Utility-first styling

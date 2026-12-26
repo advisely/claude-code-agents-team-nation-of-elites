@@ -1,7 +1,7 @@
 {
   "name": "noe",
   "description": "A skills-first toolkit for Claude Code: the main session coordinates, built-in agents do the work with a role stated in their brief, and two report-only gate agents (code-reviewer, cyber-sentinel) review it. 35 skills carry the knowledge, including council-of-experts (a panel of expert lenses), pipeline-quality (the pre-merge gate), release-cycle (one release with a scope lock), full build pipelines for cloud and desktop, framework patterns, and humanizer. Models are chosen per call: haiku for read-only sweeps, sonnet for coding, opus for judgment and review. Runs in Claude Code (CLI, Desktop, IDE) and Claude Cowork. v5.0.0 retired the 74-role agent roster; see MIGRATION_GUIDE.md.",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "keywords": [
     "skills",
     "delegation",

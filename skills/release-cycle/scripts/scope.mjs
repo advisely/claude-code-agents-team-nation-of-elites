@@ -265,8 +265,27 @@ function onPrompt(repo, prompt, session) {
   if (/^\s*unlock scope\b/i.test(prompt)) { save(repo, { phase: 'unlocked', approved: [], session }); return null; }
   if (state.phase === 'finished') { rmSync(statePath(repo), { force: true }); return null; }
   const asked = /^\s*approve scope:?\s+([^\n]+)/i.exec(prompt)?.[1];
-  if (asked) save(repo, { ...state, approved: [...new Set([...state.approved, ...asked.split(',').map((s) => s.trim().replace(/[.\s]+$/, '').toLowerCase()).filter(Boolean)])] });
+  if (asked) save(repo, { ...state, approved: [...new Set([...state.approved, ...approvedIds(asked)])] });
   return null;
+}
+/**
+ * What an "approve scope:" line approves. An ID set off from more words by " - ", ":" or "(" is approved and ends the
+ * list: the rest is the owner talking. Every piece is also kept whole, so it matches a free-text item ("E2E: run the
+ * suite") or an ID given alone, and a sentence about an ID with no such mark ("V-2 rejected") approves nothing. Words
+ * after the mark that refuse ("V-2 - not yet") approve nothing either; that list is a rule of thumb, not a parser.
+ */
+const REFUSAL = /\b(no|not|never|none|except|without|reject\w*|den(y|ied|ies)|skip\w*|hold|wait|later|cancel\w*|drop\w*|remove\w*)\b|n['’]t\b/i;
+function approvedIds(text) {
+  const ids = [];
+  const idLike = (word) => /[A-Z]/.test(word) && /[-\d]/.test(word);
+  for (const piece of text.split(',').map((s) => s.trim().replace(/[.;!\s]+$/, ''))) {
+    const lead = piece.match(/^(\S+?)(?::\s+|\s+[-–—]\s+|\s+\()/);
+    if (piece) ids.push(piece.toLowerCase());
+    if (!lead || !idLike(lead[1])) continue;
+    if (!REFUSAL.test(piece.slice(lead[0].length))) ids.push(lead[1].toLowerCase());
+    break;
+  }
+  return ids;
 }
 /** The real target of an edit: symlinks followed, missing folders kept as typed. Null for a dangling symlink. */
 function canonical(file) {

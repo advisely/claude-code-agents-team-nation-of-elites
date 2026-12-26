@@ -5,6 +5,94 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-26] - Deploy Hardening and Leftovers from v5.0.0 (v5.0.1)
+
+No change to the agents or to what the skills do. This release closes what the
+v5.0.0 release reported as open.
+
+### Fixed
+- **A root deploy no longer writes into another account's home.** Run as root,
+  `deploy_agents.sh` hands an install that belongs to another account to that
+  account (`runuser`, `sudo`, or `setpriv` for a uid with no account), so a link
+  or a crafted manifest planted there cannot reach a file outside it. The old
+  run deleted a root-owned file through a linked `skills` directory; the test
+  for it fails on the v5.0.0 script. Files end up owned by the account, so the
+  `chown -R` afterwards is gone.
+  - The owner is found on the path as typed and on every path its links lead
+    through: a relative path, or a link of root's that leads into a user's
+    home, is handed over too. An install of root's whose `agents`, `skills` or
+    `backups` leads into another account's files is not deployed (exit 4).
+  - That run gets a root-owned copy of the source it can read but not change, a
+    clean environment (nothing exported in root's shell reaches it), `/` as its
+    directory, its own session without root's terminal, and a 30-minute limit
+    where `timeout` is installed.
+    A proxy setting that holds a password is not passed on.
+  - An install that cannot be handed over (no way to switch account, or below a
+    directory of root's that other accounts can write to, such as a Windows
+    drive seen from WSL) is not deployed. The other installs still are, and the
+    run ends with exit code 4. The same goes for an install whose deploy fails
+    (exit 1).
+  - A repo cache that another account can reach is not used by root: the run
+    clones into a private directory. With a `HOME` that another account
+    controls (`sudo` that keeps the caller's `HOME`), root runs git and the
+    other tools with its own home, so that account's `.gitconfig` is not read;
+    the same goes for a `TMPDIR` of that kind.
+- **Windows:** a manifest entry behind a linked folder is ignored, a link where
+  a retired skill or agent was is removed as a link (a recursive delete emptied
+  the folder it pointed to). An elevated run deploys only inside your own
+  profile and skips any other install (exit 4): Windows has no hand-over, so
+  run the script as that account, without elevation.
+- **macOS / BSD tools:** the Bash deploy no longer uses `find -printf`, `stat -c`
+  or `getent`. With them it copied files but recorded an empty manifest, or
+  stopped under `sudo`.
+- **Backup of a linked directory:** when `skills/` or `agents/` is itself a link,
+  the backup now holds a copy of the content, not a copy of the link.
+- **Manifests with Windows line endings** (a home deployed by both scripts) no
+  longer make every entry look stale, which left retired files in place.
+- **Overlap report:** a plugin that shares more than five names is reported in
+  one line (33 lines for an old copy of this toolkit before). A project path
+  with a comma is shown as it is. A plugin list that is not valid JSON is caught
+  by a parser when `python3` or `node` is installed, not only by its shape.
+  `python3` runs with `-I`, so a `json.py` in the current directory is not
+  imported (a deploy may run as root).
+- **`release-cycle` approval:** `approve scope: V5.0.0 - also, ...` approved the
+  ID "V5.0.0 - also". An ID set off by ` - `, `:` or `(` is now approved and
+  ends the list, unless the words after it refuse ("V-2 - not yet"); any other
+  wording is kept whole, so a sentence about an ID ("V-2 rejected") approves
+  nothing.
+- **Model wording:** docs, badges and the deploy preflight said 5.5 while `opus`
+  and `sonnet` resolve to Opus 5.6 and Sonnet 5.6 (released 2026-12-21).
+  `sdk-compliance.md` has a section on what differs, taken from Anthropic's
+  pages; the 5.5 sections are marked as not yet re-tested on 5.6. Suggested
+  provider pins are now the 5.6 IDs.
+- **Dead links:** six skills pointed at 18 reference files that never existed.
+  They now name related skills.
+
+### Added
+- **`KNOWN_ISSUES.md`:** every open item or leftover a release or session does
+  not fix gets a row there (20 rows to start with, from the v5.0.0 and v5.0.1
+  reviews). `CLAUDE.md` points to it, and the release checklist reads it when a
+  release is planned (step 0) and updates it when one closes (step 11).
+- `--claude-dir` can be repeated (PowerShell: `-ClaudeDirOverride 'dir1','dir2'`
+  through `-Command`) to deploy to several installs in one run; the overlap
+  total covers all of them. `--all-homes` and `--claude-dir` together are
+  refused.
+- `scripts/test-deploy.sh` (105 → 204 checks) and `scripts/test-deploy.ps1`
+  (147 checks): tools without the GNU options, another account's install and
+  what reaches it, linked directories, mixed line endings, several installs in
+  one run, the collapsed report.
+  `NOE_TEST_REPO` points the Bash tests at another checkout.
+
+### Not covered
+- No run on a real Mac: the portability fix is tested with tools that refuse the
+  GNU options, and on Bash 3.2 in a container.
+- Windows has no hand-over to the owning account: an elevated run does not
+  deploy outside its own profile at all. That rule is tested with a
+  switch that makes a normal run act as elevated, not from an elevated session
+  with a second account.
+- The hand-over leaves root's terminal through `setsid`, or `perl` where there
+  is no `setsid` (macOS). The `perl` path was checked by hand on Linux only.
+
 ## [2026-12-26] - Role Roster Retired: Coordinator, Workers, Two Gates (v5.0.0)
 
 **Breaking.** The 74-role agent roster is gone. The role is now a line in the brief

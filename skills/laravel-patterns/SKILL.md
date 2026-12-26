@@ -509,9 +509,6 @@ app/
 9. **Write Tests** (feature and unit tests)
 10. **Follow PSR Standards** for code style
 
-## Additional Resources
+## Related Skills
 
-For more advanced patterns, see:
-- [authentication.md](authentication.md) - Advanced authentication patterns
-- [testing.md](testing.md) - Comprehensive testing strategies
-- [performance.md](performance.md) - Performance optimization techniques
+- `security-audit` - Authentication and authorization checks, OWASP hardening

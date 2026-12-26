@@ -562,9 +562,8 @@ jobs:
     to: team@example.com
 ```
 
-## Additional Resources
+## Related Skills
 
-For more advanced workflows, see:
-- [kubernetes-deployment.md](kubernetes-deployment.md) - Advanced Kubernetes deployment strategies
-- [terraform-automation.md](terraform-automation.md) - Infrastructure as Code automation
-- [monitoring-integration.md](monitoring-integration.md) - Monitoring and alerting setup
+- `kubernetes-deployment` - Kubernetes deployment strategies
+- `terraform-patterns` - Infrastructure as Code
+- `pipeline-quality` - The pre-merge quality gate a workflow can run

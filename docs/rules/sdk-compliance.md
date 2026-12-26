@@ -1,18 +1,18 @@
 # Claude Agent SDK Alignment (v2.0.0+)
 
-The Nation of Elites achieves **complete alignment** with Anthropic's Claude Agent SDK best practices. It tracks the current Opus model, **Claude Opus 5.5** (`claude-opus-5-5`, released 2026-09-22), for orchestration and hard reasoning, and the default workhorse, **Claude Sonnet 5.5** (`claude-sonnet-5-5`, released 2026-09-28), for everything else. **Claude Haiku 5.5** (`claude-haiku-5-5`, released 2026-10-07) is a per-call tool, not a tier.
+The Nation of Elites achieves **complete alignment** with Anthropic's Claude Agent SDK best practices. It tracks the current Opus model, **Claude Opus 5.6** (`claude-opus-5-6`, released 2026-12-21), for orchestration and hard reasoning, and the default workhorse, **Claude Sonnet 5.6** (`claude-sonnet-5-6`, released 2026-12-21), for everything else. **Claude Haiku 5.5** (`claude-haiku-5-5`, released 2026-10-07) is a per-call tool, not a tier.
 
 ## Current Model Targets
 
 | Alias | Resolves To | Use |
 |-------|-------------|-----|
-| `opus` | `claude-opus-5-5` | Orchestration, complex reasoning, long-horizon agentic work, agentic coding. 1M context, 128K output, $4/$20 per Mtok (cache reads $0.20) |
-| `sonnet` | `claude-sonnet-5-5` | Default workhorse — tool use, framework work, well-scoped everyday work, fast read-only. 1M context, 128K output, $2/$10 per Mtok (cache reads now $0.10 since the Haiku 5.5 launch), near-Opus quality at lower cost |
+| `opus` | `claude-opus-5-6` | Orchestration, complex reasoning, long-horizon agentic work, agentic coding. 1M context, 128K output, $4/$20 per Mtok (cache reads $0.20) |
+| `sonnet` | `claude-sonnet-5-6` | Default workhorse — tool use, framework work, well-scoped everyday work, fast read-only. 1M context, 128K output, $2/$10 per Mtok (cache reads now $0.10 since the Haiku 5.5 launch), near-Opus quality at lower cost |
 | `haiku` | `claude-haiku-5-5` | **Per-invocation only** (`model: haiku` on the Agent call), never in frontmatter. Read-only sweeps, digests, bulk extraction. 1M context, 128K output, $0.10/$0.50 per Mtok at ≤100K prompts ($0.50/$2.50 above), cache reads $0.01 / $0.05. Claude Code ≥ v2.1.293, Anthropic API only |
 
-Agents use aliases — never hard-coded model IDs — so the harness tracks Anthropic releases automatically. The Opus 5 → Opus 5.5 move (like Opus 4.8 → Opus 5 before it) required **no frontmatter sweep**: `opus` agents inherited it on release day. The `opus` alias resolves to Opus 5.5 on the Anthropic API, Claude Platform on AWS, Bedrock, and Google Cloud. **On Microsoft Foundry it still resolves to Opus 4.6**; pin `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5` there. Opus 5.5 needs Claude Code **v2.1.280+** and is now the `default` model on every plan (Pro and Team Standard included). Sonnet 5.5 needs Claude Code **v2.1.284+** for the `sonnet` alias to resolve to it on the Anthropic API. `opusplan` now plans on Opus 5.5 and executes on Sonnet 5.5.
+Agents use aliases — never hard-coded model IDs — so the harness tracks Anthropic releases automatically. The Opus 5.5 → Opus 5.6 and Sonnet 5.5 → Sonnet 5.6 moves (like every move before them) required **no frontmatter sweep**: on the Anthropic API `opus` resolves to `claude-opus-5-6` and `sonnet` to `claude-sonnet-5-6` (checked on Claude Code 2.1.358, 2026-12-26; an older Claude Code keeps the older models until `claude update`). **On third-party providers the aliases can stay behind**: Microsoft Foundry kept `opus` on Opus 4.6 through the 5.5 generation, so pin `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-6` there (Bedrock ID `global.anthropic.claude-opus-5-6`). Details of what changed: *Claude Opus 5.6 and Sonnet 5.6* below.
 
-**Third-party providers: the `sonnet` alias does not move.** It resolves to Sonnet 4.6 on Claude Platform on AWS and to Sonnet 4.5 on Bedrock, Vertex, and Foundry. Pin `ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5` on Vertex, Foundry, and Claude Platform on AWS, or `anthropic.claude-sonnet-5-5` on Bedrock. Foundry serves it Azure-hosted, Global Standard only. **The `haiku` alias is the same:** it resolves to Haiku 4.5 on Claude Platform on AWS, Bedrock, Vertex, and Foundry, so pin `ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-5-5` (Bedrock `anthropic.claude-haiku-5-5`). That variable also sets the model for Claude Code background functionality.
+**Third-party providers: the `sonnet` alias does not move.** It resolves to Sonnet 4.6 on Claude Platform on AWS and to Sonnet 4.5 on Bedrock, Vertex, and Foundry. Pin `ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-6` on Vertex, Foundry, and Claude Platform on AWS, or `global.anthropic.claude-sonnet-5-6` on Bedrock. Foundry serves it Azure-hosted, Global Standard only. **The `haiku` alias is the same:** it resolves to Haiku 4.5 on Claude Platform on AWS, Bedrock, Vertex, and Foundry, so pin `ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-5-5` (Bedrock `anthropic.claude-haiku-5-5`). That variable also sets the model for Claude Code background functionality.
 
 **The two shipped agents (`code-reviewer`, `cyber-sentinel`) are `opus`; every other model choice is made per call** ([delegation.md](delegation.md) → *Model Per Call*). The call's `model` wins over frontmatter and `CLAUDE_CODE_SUBAGENT_MODEL`, and skills declare no `model:` (a skill runs in the main session).
 
@@ -23,6 +23,21 @@ Agents use aliases — never hard-coded model IDs — so the harness tracks Anth
 **Rate limits: check your tier.** Opus 4.8/4.7/4.6/4.5 share one combined Opus pool, and Opus 5 has its own. Check your tier's Opus 5.5 limits before moving heavy orchestration volume, and don't assume it inherits Opus 5's headroom. Subscription plans got higher five-hour limits with the Opus 5.5 launch.
 
 **Tier gap: Opus 5.5 is now exactly 2× Sonnet 5.5 per token** ($4/$20 vs $2/$10). Sonnet 5.5 keeps Sonnet 5's price while getting near-Opus on agentic coding, knowledge work, and computer use; Opus keeps a clear lead on the hardest, open-ended, long-horizon work. Anthropic positions Sonnet 5.5 for well-scoped everyday tasks, bug fixes, and polished documents, slides, and spreadsheets, and Opus 5.5 for complex work requiring careful judgment.
+
+## ✅ Claude Opus 5.6 and Sonnet 5.6 (current `opus` / `sonnet`)
+
+Released 2026-12-21. Same prices as the 5.5 models ($4/$20 and $2/$10 per Mtok), 1M context, 128K output, default effort `medium`. Opus 5.6 accepts the same thinking, effort and tool-choice settings as Opus 5.5, so the 5.5 sections below still describe the request shape. **Those sections were written for the 5.5 models and have not been re-tested line by line on 5.6: read their benchmark numbers and effort comparisons as 5.5 figures.** Sources: [What's new in Claude Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/whats-new-opus-5-6), [Claude Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview).
+
+What changes for this toolkit (Opus 5.6, from Anthropic's page):
+
+- **Writes more concisely**, and in rare cases too tersely for detailed work: when a gate's report must be exhaustive, say so in the brief.
+- **May start calling tools before stating its plan.** A brief that needs the plan first has to ask for it.
+- **Reads more with search and document tools**, sometimes more than the task needs: keep the research caps in *Delegation Discipline*.
+- **Its thinking blocks do not carry over to other models** and work only in the account that produced them. An Opus-to-Sonnet handoff runs without the prior reasoning; keep sending the full history.
+- **Effort levels do not mean the same amount of thinking as on 5.5.** Start at `medium`; still no `effort:` in frontmatter without measured evidence.
+- **Refusals:** broader `bio`, `frontier_llm` and `cryptanalysis` categories than Opus 5.5. `cyber-sentinel` work on cryptography may meet the last one.
+
+SDK users only (the Claude Code harness handles these): 30-day data retention is required unless the organization is eligible for zero data retention; editing earlier turns returns a 400 by default once thinking blocks are sent back; structured outputs can stop with `schema_enforcement_failed`; most nonstandard schema keywords (such as `nullable`) return 400; `computer_20251124` is rejected on Bedrock too; some MCP server names (for example with a colon) return 400; `speed: "fast"` errors where fast mode is unavailable; the `output-300k-2026-03-24` batch header has no effect. Follow the [migration guide](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide).
 
 ## ✅ Subagent Coordination
 - The coordinating session spawns temporary, task-specific workers, at most 2 in parallel (see [delegation.md](delegation.md) → *Fan-Out*)
