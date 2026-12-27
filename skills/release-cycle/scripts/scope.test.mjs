@@ -39,7 +39,8 @@ function fixture() {
   const run = (...a) => { const r = spawnSync('node', [SCRIPT, ...a], { cwd: dir, encoding: 'utf8' }); return { ok: r.status === 0, text: r.stdout + r.stderr }; };
   const hook = (input) => {
     const r = spawnSync('node', [SCRIPT, 'hook'], { cwd: dir, encoding: 'utf8', input: JSON.stringify({ cwd: dir, session_id: 's1', hook_event_name: 'PreToolUse', ...input }) });
-    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason : null;
+    const out = r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : {};
+    return out.permissionDecisionReason ?? out.additionalContext ?? null;
   };
   return { dir, git, put, run, hook,
     edit: (f, extra) => hook({ tool_name: 'Edit', tool_input: { file_path: isAbsolute(f) ? f : join(dir, f) }, ...extra }),
@@ -213,6 +214,166 @@ test('an approval keeps the ID and drops the rest of the sentence', () => {
   const text = fixture();
   text.say('approve scope: a darker theme for the cart page.');
   assert.match(text.lock('a darker theme for the cart page=x').text, /approved by the owner/);
+});
+test('an approval fails closed on a refusing word, and the reading is told back', () => {
+  for (const [line, id] of [['all except OTHER-2, NICE-IDEA', 'NICE-IDEA'], ['everything but OTHER-2, NICE-IDEA', 'NICE-IDEA'],
+    ['OTHER-2 rejected, NICE-IDEA', 'NICE-IDEA'], ['OTHER-2 - not yet, NICE-IDEA', 'NICE-IDEA'], ['NICE-IDEA unless the gate fails', 'NICE-IDEA'],
+    ['NICE-IDEA excluding the docs', 'NICE-IDEA'], ['hold NICE-IDEA', 'NICE-IDEA']]) {
+    const f = fixture();
+    assert.match(f.say(`approve scope: ${line}`), /approved NOTHING/, line);
+    assert.match(f.lock(`${id}=x`).text, /not on the roadmap/, line);
+  }
+  const f = fixture();
+  // A refusal voids the whole line, earlier pieces included, and the lock names the piece that did it.
+  assert.match(f.say('approve scope: NICE-IDEA, all except OTHER-2, SNEAKY-1'), /approved NOTHING\. The whole message was set aside because of "all except OTHER-2"/);
+  assert.match(f.lock('NICE-IDEA=x').text, /not on the roadmap/);
+  assert.match(f.say('approve scope: NICE-IDEA'), /approved the IDs "nice-idea"/);
+  assert.match(f.run('status').text, /the owner's approvals in chat: nice-idea/);
+  assert.ok(f.lock('NICE-IDEA=x').ok);
+  // Words not on any list, a refusal that comes later, and a sentence about several IDs.
+  for (const [line, ids] of [['all barring OTHER-2, NICE-IDEA', ['NICE-IDEA']], ['NICE-IDEA, neither OTHER-2', ['NICE-IDEA']],
+    ['OTHER-2 - declined', ['OTHER-2']], ['OTHER-2 - stop', ['OTHER-2']], ['OTHER-2 - veto', ['OTHER-2']], ['OTHER-2 - forget it', ['OTHER-2']],
+    ['OTHER-2 - dont', ['OTHER-2']], ['OTHER-2 - pas encore', ['OTHER-2']], ['OTHER-2 - _not_ yet', ['OTHER-2']], ['OTHER-2 (declined)', ['OTHER-2']],
+    ['OTHER-2, no wait', ['OTHER-2']], ['OTHER-2, not yet', ['OTHER-2']], ['NICE-IDEA, OTHER-2, none of these', ['NICE-IDEA', 'OTHER-2']],
+    ['NICE-IDEA, OTHER-2 and OTHER-3 are rejected', ['NICE-IDEA', 'OTHER-2', 'OTHER-3']], ['OTHER-2 and OTHER-3', ['OTHER-2', 'OTHER-3']],
+    ['OTHER-2 OTHER-3', ['OTHER-2', 'OTHER-3']], ['OTHER-2; OTHER-3', ['OTHER-2', 'OTHER-3']], ['OTHER-2 please', ['OTHER-2']], ['OTHER-2?', ['OTHER-2']], ['NICE-IDEA, OTHER-2 - ok?', ['NICE-IDEA', 'OTHER-2']],
+    // from the second review: a refusal after the list ended, openings that also start a refusal, doubt taken as a title
+    ['OTHER-2 - yes, but not yet', ['OTHER-2']], ['OTHER-2 - ok, wait, no', ['OTHER-2']], ['OTHER-2 - also, forget it', ['OTHER-2']],
+    ['OTHER-2 - yes, ok?', ['OTHER-2']], ['OTHER-2 - first let me think about it', ['OTHER-2']], ['OTHER-2 - now is a bad time', ['OTHER-2']],
+    ['OTHER-2 - for the next release', ['OTHER-2']], ['OTHER-2 - i am against this', ['OTHER-2']], ['OTHER-2 - i will decide tomorrow', ['OTHER-2']],
+    ['OTHER-2 - I changed my mind', ['OTHER-2']], ['OTHER-2 - we should avoid this', ['OTHER-2']], ['OTHER-2 - then stop', ['OTHER-2']],
+    ['OTHER-2 - please stop', ['OTHER-2']], ['OTHER-2 - please leave it alone', ['OTHER-2']], ['OTHER-2 - go away', ['OTHER-2']],
+    ['OTHER-2 - yes if legal agrees', ['OTHER-2']], ['OTHER-2 - as soon as legal signs off', ['OTHER-2']],
+    ['OTHER-2, stop', ['OTHER-2']], ['OTHER-2, scrap that', ['OTHER-2']], ['OTHER-2, only if the tests pass', ['OTHER-2']],
+    ['OTHER-2/OTHER-3', ['OTHER-2', 'OTHER-3']], ['OTHER-2\nactually no, hold that', ['OTHER-2']], ['OTHER-2 - also add a banner\nno, wait', ['OTHER-2']]]) {
+    for (const id of ids) {
+      const g = fixture(); g.say(`approve scope: ${line}`);
+      assert.match(g.lock(`${id}=y`).text, /not on the roadmap/, `${line} -> ${id}`);
+    }
+  }
+  // Only the first line is read, and that is said; marks around an ID do not hide it; earlier approvals are named.
+  const lines2 = fixture();
+  assert.match(lines2.say('approve scope: NICE-IDEA,\nOTHER-2'), /approved the IDs "nice-idea"; did NOT read "OTHER-2": only the first line counts/);
+  assert.match(lines2.lock('OTHER-2=y').text, /not on the roadmap/);
+  assert.match(lines2.say('approve scope: not NICE-IDEA'), /approved NOTHING.*approvals from earlier messages still stand: "nice-idea"/);
+  for (const marked of ['**OTHER-2**', '`OTHER-2`', '[OTHER-2]']) {
+    const g = fixture();
+    assert.match(g.say(`approve scope: ${marked}`), /approved the IDs "other-2"/, marked);
+    assert.ok(g.lock('OTHER-2=y').ok, marked);
+  }
+  // What was not read is said, and a title is not passed off as an ID.
+  const more = fixture();
+  const read = more.say('approve scope: NICE-IDEA - go, OTHER-2');
+  assert.match(read, /approved the IDs "nice-idea"/); assert.match(read, /did NOT read "OTHER-2"/);
+  assert.match(more.lock('OTHER-2=y').text, /not on the roadmap/);
+  assert.match(fixture().say('approve scope: OTHER-2 (cart fee)'), /approved as item titles "other-2 \(cart fee\)" \(each matches only an item with exactly that text/);
+  // An ID that happens to be a refusing word is still an ID, and a quoted piece is taken as written.
+  const ids = fixture();
+  assert.doesNotMatch(ids.say('approve scope: NO-1, HOLD-2 - go ahead'), /approved NOTHING/);
+  assert.match(ids.lock('NO-1=x', 'HOLD-2=y').text, /approved by the owner/);
+  const quoted = fixture();
+  quoted.say('approve scope: "the page that does not load, on phones", NICE-IDEA');
+  assert.match(quoted.lock('the page that does not load, on phones=x', 'NICE-IDEA=y').text, /approved by the owner/);
+  // Quotes do not shield an ID from the words that follow it.
+  for (const line of ['"OTHER-2" - not yet', '"OTHER-2" rejected', '“OTHER-2” but only later']) {
+    const f = fixture();
+    assert.match(f.say(`approve scope: ${line}`), /approved NOTHING/, line);
+    assert.match(f.lock('OTHER-2=y').text, /not on the roadmap/, line);
+  }
+  for (const [line, ids] of [['"OTHER-1" but not "OTHER-2", NICE-IDEA', ['OTHER-1', 'OTHER-2', 'NICE-IDEA']],
+    ['"OTHER-1, OTHER-2, NICE-IDEA" rejected', ['OTHER-1', 'OTHER-2', 'NICE-IDEA']], ['NICE-IDEA "is not" wanted, OTHER-2', ['NICE-IDEA', 'OTHER-2']]]) {
+    for (const id of ids) {
+      const f = fixture();
+      assert.match(f.say(`approve scope: ${line}`), /approved NOTHING/, line);
+      assert.match(f.lock(`${id}=y`).text, /not on the roadmap/, `${line} -> ${id}`);
+    }
+  }
+  // An approval sent as the first message after a finished cycle is kept.
+  const again = started(); again.run('done', 'CART-SHIP', '--proof', 'tests pass'); again.run('finish', '--nothing-open');
+  again.say('approve scope: NICE-IDEA');
+  assert.match(again.lock('NICE-IDEA=x').text, /approved by the owner/);
+});
+test('every word on the approval lists does its job on its own', () => {
+  // Each line has one word that should stop it and nothing else that would: a list that loses a word fails here.
+  const f = fixture();
+  for (const word of ['no', 'not', 'never', 'none', 'nothing', 'neither', 'nor', 'but', 'bar', 'barring', 'except', 'excluding', 'without', 'unless',
+    'until', 'minus', 'instead', 'rejected', 'refused', 'declined', 'vetoed', 'deny', 'denied', 'denies', 'skip', 'omit', 'ignore', 'forget', 'hold',
+    'wait', 'later', 'paused', 'deferred', 'postponed', 'cancelled', 'dropped', 'removed', 'scrapped', 'avoid', 'dont', 'other than', 'apart from',
+    'aside from', 'save for', "isn't", 'isn’t']) {
+    assert.match(f.say(`approve scope: OTHER-2 - ok ${word} the docs`), /approved NOTHING/, word);
+  }
+  assert.match(f.say('approve scope: leave out the docs'), /approved NOTHING/);
+  for (const word of ['if', 'maybe', 'perhaps', 'against', 'away', 'alone', 'leave', 'think', 'decide', 'unsure', 'changed my mind']) {
+    assert.match(f.say(`approve scope: OTHER-2 - ok ${word} then`), /approved NOTHING/, word);
+  }
+  for (const word of ['actually', 'stop', 'sorry', 'oops', 'undo', 'revert', 'nope', 'nah', 'hmm']) {
+    assert.match(f.say(`approve scope: OTHER-2\n${word} the other one`), /approved NOTHING/, word);
+  }
+  assert.match(f.lock('OTHER-2=y').text, /not on the roadmap/, 'none of those lines approved it');
+  for (const word of ['also', 'and', 'plus', 'yes', 'ok', 'okay', 'approved', 'approve', 'go', 'proceed', 'ship']) {
+    assert.match(fixture().say(`approve scope: OTHER-2 - ${word} then`), /approved the IDs "other-2"/, word);
+  }
+  // An ID that is not plainly written approves nothing, and the reading says so.
+  assert.match(fixture().say('approve scope: OTHER-2/OTHER-3'), /approved NOTHING/);
+  assert.match(fixture().say('approve scope: OTHER-2..3'), /approved NOTHING/);
+  assert.doesNotMatch(fixture().say('approve scope: OTHER-2/OTHER-3 - ok'), /approved the IDs/);
+  // A sentence that names an ID approves nothing, also without a refusing word in it.
+  for (const line of ['OTHER-2 and OTHER-3', 'ship OTHER-2 now']) assert.match(fixture().say(`approve scope: ${line}`), /approved NOTHING/, line);
+  // Emphasis marks do not hide a refusing word, and a later line backs out on its second word too.
+  assert.match(fixture().say('approve scope: OTHER-2 - ok _not_ yet'), /approved NOTHING/);
+  assert.match(fixture().say('approve scope: OTHER-2\nreally not'), /approved NOTHING/);
+  // A second approval adds to the first.
+  const both = fixture(); both.say('approve scope: NICE-IDEA'); both.say('approve scope: OTHER-2');
+  assert.match(both.lock('NICE-IDEA=x', 'OTHER-2=y').text, /approved by the owner/);
+});
+test('the hook is registered for every tool it checks', async () => {
+  const { readFileSync } = await import('node:fs');
+  const skill = readFileSync(join(dirname(SCRIPT), '..', 'SKILL.md'), 'utf8');
+  const matcher = /PreToolUse:\s*\n\s*- matcher: "([^"]+)"/.exec(skill)[1].split('|');
+  for (const tool of ['Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell', 'Monitor']) assert.ok(matcher.includes(tool), tool);
+  const f = fixture();
+  assert.match(f.hook({ tool_name: 'Monitor', tool_input: { command: 'git add . && git commit -m x' } }), /no scope is locked/);
+});
+test('finish does not strand uncommitted work inside the scope', () => {
+  const f = started(); f.put('src/cart.js', '2'); f.put('test/cart.test.js', 'new'); f.put('src/format.js', 'not in scope');
+  f.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  const refused = f.run('finish', '--nothing-open');
+  assert.match(refused.text, /Not committed, inside the scope:\s+src\/cart\.js\s+test\/cart\.test\.js\s+After finish/);
+  assert.doesNotMatch(refused.text, /Not committed[^]*src\/format\.js/);
+  assert.equal(f.edit('src/cart.js'), null, 'the cycle is still open');
+  f.git('add', 'src/cart.js', 'test/cart.test.js'); f.git('commit', '-qm', 'fee');
+  assert.match(f.run('finish', '--nothing-open').text, /Cycle finished/);
+  const left = started(); left.put('src/cart.js', '2'); left.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  assert.match(left.run('finish', '--nothing-open', '--leave-uncommitted').text, /Left uncommitted, by your word[^]*src\/cart\.js[^]*Cycle finished/);
+  // A file that was already changed when the scope was locked is not this cycle's to commit.
+  const old = fixture(); old.put('src/cart.js', 'edited before the lock');
+  assert.ok(old.lock('CART-SHIP=fee').ok); old.run('start', 'CART-SHIP', '--paths', 'src/cart.js'); old.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  assert.match(old.run('finish', '--nothing-open').text, /Cycle finished/);
+  // ...unless the cycle changed it again, or staged a change and put the file back.
+  const again = fixture(); again.put('src/cart.js', 'edited before the lock');
+  assert.ok(again.lock('CART-SHIP=fee').ok); again.run('start', 'CART-SHIP', '--paths', 'src/cart.js,src/format.js'); again.put('src/cart.js', 'and edited in the cycle');
+  again.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  assert.match(again.run('finish', '--nothing-open').text, /Not committed, inside the scope:\s+src\/cart\.js/);
+  again.git('add', 'src/cart.js'); again.git('commit', '-qm', 'fee');
+  again.put('src/format.js', '2'); again.git('add', 'src/format.js'); again.put('src/format.js', '1');
+  assert.match(again.run('finish', '--nothing-open').text, /Not committed, inside the scope:\s+src\/format\.js/);
+  // A rename staged before the lock: its old path was already changed then, like its new one.
+  const moved = fixture(); moved.git('mv', 'src/cart.js', 'src/basket.js');
+  assert.ok(moved.lock('CART-SHIP=fee').ok); moved.run('start', 'CART-SHIP', '--paths', 'src/**'); moved.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  assert.match(moved.run('finish', '--nothing-open').text, /Cycle finished/);
+});
+test('a commit that stages by itself cannot take files that were changed before the lock', () => {
+  const f = fixture(); f.put('src/format.js', 'changed before the lock, not in scope');
+  assert.ok(f.lock('CART-SHIP=fee').ok); f.run('start', 'CART-SHIP', '--paths', 'src/cart.js'); f.put('src/cart.js', '2');
+  assert.match(f.bash('git commit -am fee'), /stages and commits in one go while files outside the scope are changed \(src\/format\.js\)/);
+  assert.match(f.bash('git add . && git commit -m fee'), /Run the steps as separate commands|stages and commits in one go/);
+  f.git('add', 'src/cart.js');
+  assert.equal(f.bash('git commit -m fee'), null, 'a commit of what was staged by name is fine');
+  // An untracked file from before the lock cannot be taken by "commit -a", but it can by "add ."
+  const g = fixture(); g.put('notes-before-lock.txt', 'untracked');
+  assert.ok(g.lock('CART-SHIP=fee').ok); g.run('start', 'CART-SHIP', '--paths', 'src/cart.js'); g.put('src/cart.js', '2');
+  assert.equal(g.bash('git commit -am fee'), null);
+  assert.match(g.bash('git add . && git commit -m fee'), /notes-before-lock\.txt/);
 });
 test('a cycle does not finish until what stays open is recorded', () => {
   const f = started(); f.run('done', 'CART-SHIP', '--proof', 'tests pass');

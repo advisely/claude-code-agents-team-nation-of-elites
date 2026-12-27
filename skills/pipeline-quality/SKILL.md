@@ -433,7 +433,7 @@ find . -path ./node_modules -prune -o -path ./.git -prune -o \
      \( -name '*.backup' -o -name '*.old' -o -name '*.deprecated' \) -print
 ```
 
-**Named deferral, never silent.** A deferral is permitted only when it is (a) justified in this run's report and (b) written to `PLAN.md`. An undocumented deferral is a gate failure. The principle is the same one the security gate uses: nothing is carried quietly. Any of the checks above that could not run for lack of a tool records `NOT RUN` and is not treated as a pass.
+**Named deferral, never silent.** A deferral is permitted only when it is (a) justified in this run's report and (b) given a row in the project's `KNOWN_ISSUES.md` (create it if missing: ID, area, severity, issue, found in; the project's CLAUDE.md links to it). The same goes for every non-blocking finding left unfixed and every check recorded `NOT RUN`. Never write an unfixed vulnerability there in exploitable detail: the row says "details given to the owner privately". An undocumented deferral is a gate failure. The principle is the same one the security gate uses: nothing is carried quietly. Any of the checks above that could not run for lack of a tool records `NOT RUN` and is not treated as a pass.
 
 ### Step 13: No-Regression Gate
 
@@ -597,6 +597,9 @@ done | head -20
 
 ### Recommendations
 - [Non-blocking suggestions]
+
+### Recorded in KNOWN_ISSUES.md
+- [ID] - [what stays open], or "nothing stays open"
 ```
 
 ## CI/CD Integration

@@ -5,6 +5,233 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-26] - The Known Issues Are Closed (v5.2.0)
+
+Every row that `KNOWN_ISSUES.md` held after v5.1.0 (KI-001 to KI-024) is
+fixed, tested or reviewed in this release. What it found and left open is in
+that file again.
+
+### Changed behaviour to know about
+- **`approve scope:` fails closed (KI-014).** One ID per comma, alone, on one
+  line is the sure form: `approve scope: V-1, V-2`. Only the first line is
+  read. Words after an ID and ` - `, `:` or `(` are still yours and end the
+  list, but the ID counts only when those words plainly go on
+  (`V-2 - also ...`, `V-2 - yes`). The whole message is set aside, earlier
+  IDs included, by a refusing or doubting word (`except`, `not`, `but`,
+  `if`, ...), a question, a sentence about an ID, free text beside an ID, or
+  a later part that begins by backing out: `V-1, all except V-2`,
+  `V-2 - declined`, `V-2 - yes, but not yet` and `V-1, scrap that` approve
+  nothing. A free-text title is approved only as that exact text; it goes in
+  double quotes when it holds a refusing word or stands beside an ID. The
+  lock tells Claude how it read the message (IDs, titles, what voided it,
+  what it did not read, which earlier approvals still stand), and Claude
+  repeats that to you. It is a word list, so a refusal in words it does not
+  know can still pass: read the reading. An approval sent as the first
+  message after a finished cycle is no longer lost.
+- **`finish` refuses while a file inside the scope is uncommitted (KI-022)**,
+  because nothing can be committed after it. A staged change counts, and so
+  does a file that was already changed at the lock once the cycle changes it
+  again. `finish --leave-uncommitted` leaves them on your word and lists
+  them.
+- **An agent that another plugin also provides is a note, not an overlap
+  (KI-017).** Plugin agents are called with their prefix
+  (`feature-dev:code-reviewer`), so they do not clash with the gate. The
+  deploy lists them, counts 0 for them, and `--strict` no longer fails on
+  them. Still counted: this toolkit's own plugin beside the copied files, a
+  same-name agent file that is not from a plugin, and every skill and command
+  overlap.
+- **The deploy is stricter as root.** It refuses a target, cache, `HOME` or
+  `TMPDIR` that does not exist yet below a directory open to other accounts
+  (even a sticky one such as `/tmp`), a `..` after a part that does not
+  exist, a path with a control character, and a path that two accounts
+  control or that an ACL opens. An install that was accepted before, such as
+  a home that a shared group can write to, can now be refused with exit 4.
+  A root run no longer honours any `GIT_*` variable (for example
+  `GIT_SSH_COMMAND` for a private `--repo-url`), and it does not run or read
+  a `claude`, `semgrep` or git settings file that other accounts can write.
+- **A handed-over run prints its output when it ends**, not live.
+- **The oldest Claude Code accepted is 2.1.354**, the first whose `opus` and
+  `sonnet` resolve to Opus 5.6 and Sonnet 5.6.
+- **The plugin hook that printed "consider running /pr-ready" after every
+  edit is gone (KI-016).**
+
+### Fixed: `release-cycle` lock
+- The hook is registered for the Monitor tool, which the script already
+  checked (KI-021).
+- Quotes do not shield an ID from refusing words around it, and a comma
+  inside quotes does not split a piece (found by the automated checks of
+  this release's commits).
+- A command that stages and commits in one go (`git commit -am`) is refused
+  while a file outside the scope is changed, also when that file was already
+  changed at the lock; it used to slip into the commit (found in review).
+  An untracked file from before the lock does not block `git commit -a`,
+  which cannot take it.
+- A file renamed and staged before the lock is no longer reported by
+  `finish` as this cycle's uncommitted work: its old path now counts as
+  changed before the lock, like its new one (found by the simplify pass).
+
+### Fixed: both deploy scripts
+- **A different `--repo-url` (`-RepoUrl`) was silently ignored when a repo
+  cache from an earlier deploy existed**: the cache was updated from the
+  address it was first cloned from, and that source was deployed again. A
+  cache whose origin is not the address given is now replaced, with a
+  warning. A folder you name yourself with `--repo-dir` (`-RepoDir`) may
+  be a checkout of yours and is never replaced. In Bash it is left exactly
+  as it is whenever it holds another address, cannot be fast-forwarded or
+  is no clone at all (it used to be deleted and cloned again), and that run
+  clones into a private folder, so what is installed is still what
+  `--repo-url` names. PowerShell keeps such a folder too, but updates and
+  deploys from it, with a warning. Found by deploying this release from a branch onto a machine
+  that still had the v5.1.0 cache; v5.1.0 has the defect too.
+
+### Fixed: Bash deploy
+- Answering "y" to the first official plugin no longer ends the script
+  before the summary and the `--strict` check (KI-001).
+- The hand-over has its own 30-minute limit where `timeout` is missing,
+  reads only regular files, and ends the whole process group when the run
+  ends or is cut off (KI-007).
+- POSIX and macOS ACLs count in the owner check; one that cannot be read is
+  treated as unsafe (KI-008). Descriptors above 2 are closed before the
+  switch (KI-009). The staged source is readable by the account only, with
+  modes set while root owns it and ownership changed last (KI-010). Root
+  does not probe through another account's links (KI-011). C1 and bidi
+  control characters are stripped without breaking UTF-8; without perl, no
+  byte outside ASCII gets through (KI-012).
+- From this release's own reviews: the shared-group check no longer relies
+  on `find -gid` (it failed open on BusyBox); a stage that cannot be removed
+  is a warning and does not end the run; root does not read a plugin
+  manifest another account controls; the installer script a handed-over run
+  executes is root-owned, the source copy is the account's; the
+  retired-name warning skips names you define as agents yourself; a failed
+  clone does not print a password from the URL.
+- macOS: `chown` and `chgrp` get account and group names, because the
+  numeric ids of `nobody` are refused there (found by the Mac runner).
+- From the review of the v5.0.1 fixes that no reviewer had read (KI-020):
+  the path rules above; `GIT_*` variables are dropped under `sudo` and
+  root's git ignores a settings file another account controls; a mirror or
+  proxy address with a query, a fragment or an `@` is not passed to another
+  account's run; when the mirror is held back, official skills are not
+  installed there (a token
+  inside a URL path cannot be recognised: do not use such a mirror URL for a
+  root deploy); `claude` and `semgrep` are not run as root from a place
+  another account controls.
+
+### Fixed: PowerShell deploy
+- Links inside the managed folders are never followed: not by the backup,
+  the copy, the purge of retired files or the removal of empty folders
+  (KI-002). A linked folder under `agents` or `skills` is therefore no longer
+  backed up, listed or validated.
+- A backup that fails for one install no longer stops the others; the run
+  goes on, ends with exit 1 and names the install (KI-003).
+- A repo cache that another account can write to, or one in a `TEMP` outside
+  your profile, is not used: the clone goes to a private folder that is
+  removed when the run ends (KI-004).
+- An elevated run always clones fresh into a private folder under
+  `ProgramData` that only SYSTEM and administrators can touch (not under
+  the user's `TEMP`, where the same user's other programs could swap it).
+  `-RepoDir` and an existing cache are not used there; a warning says so.
+  Its git calls get an empty home and settings file and no hooks, so the
+  user's own `.gitconfig` is not obeyed: a proxy or URL rewrite set there
+  does not apply to an elevated run (the system-wide git settings do).
+  `GIT_*` variables are dropped. Official skills are cloned into a private
+  folder too.
+- A failed validation exits 2, as documented (it exited 1). A failed
+  `-ForceWipe` backup no longer leaves an install without its agents: both
+  backups are written before anything is deleted. A failed clone does not
+  print a password from the address.
+- A link on the way to a target is refused when the run is elevated too,
+  for folders and for the two manifest files. This includes folders that a
+  cloud-sync client replaces by placeholders.
+- "Your own profile" is read from the account's token, not from
+  `USERPROFILE`, so a changed variable cannot widen it. `-ListHomes` lists
+  only what it would deploy to, and `-AllHomes` says what it left out.
+- A repo cache or a home written with short (8.3) names no longer cuts
+  relative paths wrong, which had made identical files look different
+  (found by the Windows runner).
+- An agent of another plugin that shares a name is a note (KI-017), and a
+  `CLAUDE.md` that names retired agents is reported (KI-018), as in Bash:
+  only a plugin named exactly `noe` or `nation-of-elites` counts as this
+  toolkit, and names you define as agents yourself are not reported.
+
+### Added
+- **A deploy warns when a `CLAUDE.md` still names retired v4 agents (KI-018)**:
+  the install's own file and, for your own install, the one where the deploy
+  was started. It names the file and up to five names and points to
+  MIGRATION_GUIDE.md. It changes nothing. The names are in
+  `scripts/retired-agents.txt`.
+- **`pr-ready`, `quick-fix`, `feature-workflow` and the three pipelines
+  record what stays open in `KNOWN_ISSUES.md` (KI-019)**, with the same
+  rules as `release-cycle`. The full-build pipelines no longer carry review
+  follow-ups to `PLAN.md`.
+- **`SECURITY.md` (KI-023)**: report a vulnerability through GitHub's
+  private vulnerability reporting, which is now switched on for the repo.
+- **CI (KI-006, KI-002, KI-005)**: `.github/workflows/tests.yml` runs the
+  lock tests and the deploy suites on GitHub's Linux, macOS and Windows
+  runners, the Bash suite also as root and the PowerShell suite as a real
+  administrator under Windows PowerShell 5.1 and PowerShell 7. It starts
+  only when a script, a test or the workflow changes, or by hand.
+- Tests for `--all-homes` discovery, the target chosen under `sudo`, and
+  links swapped during a hand-over (KI-013).
+
+### Examples made neutral
+- `pipeline-full-build-cloud` and two design notes under `docs/superpowers/`
+  now use neutral example names (`myapp`, app A, app B) and addresses from
+  the documentation range (`203.0.113.x`). No procedure text changed.
+
+### Model notes (KI-015)
+- `docs/rules/orchestration.md` and `docs/rules/sdk-compliance.md` are
+  rewritten for Opus 5.6 and Sonnet 5.6. A behaviour claim stays only if
+  Anthropic's 5.6 pages document it or a probe here showed it; each says
+  which. Removed, among others: the Sonnet "reviewer sprawl" note and the
+  Opus "a progress update ends the turn" note as model behaviour (the rule
+  to check the checklist stays). The two files are about 9 KB smaller.
+- Measured on 2026-12-26 with Claude Code 2.1.358 (13 short headless runs):
+  the three aliases; thinking stays on with `MAX_THINKING_TOKENS=0` on both
+  models; a request to print reasoning is refused on both; two small Sonnet
+  tasks showed no questions and no unasked files. Not measured: long tasks,
+  Opus delegation, effort comparisons.
+
+### Tests
+All counts are from the last commit that changed a script or a test.
+- **Lock** (`node --test`): 34 tests, 33 pass, 1 skipped, on this machine
+  and on the Linux, macOS and Windows runners.
+- **Bash deploy suite:** Linux runner 231 passed as a user and 422 as root;
+  macOS runner 214 and 402 (15 skip lines for tools macOS lacks); local run
+  as root 426. 0 failed everywhere.
+- **PowerShell deploy suite:** Windows runner, elevated, 310 passed, 0
+  failed, 6 skipped on Windows PowerShell 5.1 and on PowerShell 7; local
+  run without elevation on Windows PowerShell 5.1, 275 passed, 0 failed, 2
+  skipped. The cases that skip under elevation run in the local run.
+- **Static checks:** `bash -n`, `shellcheck -S warning`, the PowerShell
+  parser on both scripts, gitleaks, Trivy, version consistency and
+  `verify-consolidation.sh`: all clean.
+- **Reviews:** two rounds each by `code-reviewer` and `cyber-sentinel`.
+- **Simplify pass:** by an agent that did not write the code, on the lock
+  and both deploy scripts. Ten findings: four small ones applied (dead or
+  repeated lines, no behaviour change), six deferred, and one defect
+  fixed (the rename above).
+- **Mutation check of the lock:** 32 single changes made by hand to the
+  logic this release touched (approval reading, commit checks, unlock),
+  each run against the lock tests. 21 were caught at first; the 11 that
+  were not were all in the approval reading, and tests were added until
+  every one of the 32 is caught. No mutation tool was used, and the
+  deploy scripts had no mutation check.
+- **Not run:** PowerShell 7 without elevation. See
+  [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for this and for the systems no run
+  covered.
+
+### Files
+`skills/release-cycle/scripts/scope.mjs`, `skills/release-cycle/scripts/scope.test.mjs`,
+`skills/release-cycle/SKILL.md`, `skills/pr-ready/SKILL.md`,
+`skills/quick-fix/SKILL.md`, `skills/feature-workflow/SKILL.md`,
+`skills/pipeline-quality/SKILL.md`, `skills/pipeline-full-build-cloud/SKILL.md`,
+`skills/pipeline-full-build-desktop/SKILL.md`, `scripts/deploy_agents.sh`,
+`scripts/deploy_agents.ps1`, `scripts/test-deploy.sh`, `scripts/test-deploy.ps1`,
+`scripts/retired-agents.txt` (new), `.github/workflows/tests.yml` (new),
+`SECURITY.md` (new), `hooks/hooks.json` (removed), `docs/rules/orchestration.md`,
+`docs/rules/sdk-compliance.md`, `docs/rules/release-process.md`, `KNOWN_ISSUES.md`,
+`CLAUDE.md`, `SKILLS.md`, `README.md`, `.claude-plugin/plugin.json`.
+
 ## [2026-12-26] - Known Issues Are Part of Every Release Cycle (v5.1.0)
 
 No change to the agents or the deploy scripts.

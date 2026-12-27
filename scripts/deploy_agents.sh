@@ -25,8 +25,9 @@ set -euo pipefail
 #   --all-homes   deploys to every install that has real Claude history
 #
 #   Run as root, an install that belongs to another account is deployed AS
-#   that account (runuser, sudo or setpriv), from a root-owned copy of the
-#   source, with a clean environment and without root's terminal. Root itself
+#   that account (runuser, sudo or setpriv), with a clean environment and
+#   without root's terminal. It runs this script from a root-owned place it can
+#   read but not change, on a copy of the source that is its own. Root itself
 #   never writes into a home it does not own, so nothing planted there (a link,
 #   a crafted manifest) can reach a file outside it, and the files end up owned
 #   by the account that actually runs Claude. An install that cannot be handed
@@ -56,6 +57,9 @@ set -euo pipefail
 #   Claude already provides them on most setups, and a second copy lists each
 #   one twice. --with-official-skills installs the ones that are missing, from
 #   github.com/anthropics/skills (or NOE_OFFICIAL_SKILLS_URL, for a mirror).
+#   A run handed to another account does not get a mirror or proxy address
+#   that holds a password, a query or a fragment. A token inside the path of
+#   an address cannot be recognised: do not put one there.
 # - WSL2 Windows Explorer path to validate: \\wsl.localhost\Ubuntu\home\<USER>\.claude
 
 REPO_URL_DEFAULT="https://github.com/advisely/claude-code-agents-team-nation-of-elites.git"
@@ -63,11 +67,14 @@ REPO_DIR_DEFAULT="$HOME/.cache/nation-of-elites"
 
 REPO_URL="$REPO_URL_DEFAULT"
 REPO_DIR="$REPO_DIR_DEFAULT"
+REPO_DIR_GIVEN=false
 FORCE_WIPE=false
 WITH_OFFICIAL_SKILLS=false
 STRICT=false
 CLAUDE_DIR_ARGS=()
 STAGED_SOURCE=""   # internal: set when root hands one install to its owner
+PROJECT_DIR_ARG="" # internal: where the handing-over run was started from
+START_DIR="$(pwd -P 2>/dev/null || pwd)"
 ALL_HOMES=false
 LIST_HOMES=false
 
@@ -76,12 +83,14 @@ while [[ $# -gt 0 ]]; do
     --repo-url)
       REPO_URL="${2:-}"; shift 2;;
     --repo-dir)
-      REPO_DIR="${2:-}"; shift 2;;
+      REPO_DIR="${2:-}"; REPO_DIR_GIVEN=true; shift 2;;
     --claude-dir)
       [[ -n "${2:-}" ]] || { echo "--claude-dir needs a directory" >&2; exit 1; }
       CLAUDE_DIR_ARGS+=("$2"); shift 2;;
     --staged-source)
       STAGED_SOURCE="${2:-}"; shift 2;;
+    --project-dir)
+      PROJECT_DIR_ARG="${2:-}"; shift 2;;
     --all-homes)
       ALL_HOMES=true; shift;;
     --list-homes)
@@ -103,9 +112,33 @@ if [[ "$ALL_HOMES" == true && ${#CLAUDE_DIR_ARGS[@]} -gt 0 ]]; then
   echo "Use --all-homes or --claude-dir, not both." >&2; exit 1
 fi
 
+# A path is handled line by line in places, so one with a control character in
+# it would be judged as something else. Refused before anything looks at it.
+has_ctrl() { local LC_ALL=C; [[ "$1" == *[[:cntrl:]]* ]]; }
+for _name in HOME TMPDIR XDG_CONFIG_HOME CLAUDE_CONFIG_DIR REPO_DIR; do
+  if has_ctrl "${!_name:-}"; then echo "Refused: $_name holds a control character." >&2; exit 1; fi
+done
+for _dir in ${CLAUDE_DIR_ARGS[@]+"${CLAUDE_DIR_ARGS[@]}"}; do
+  if has_ctrl "$_dir"; then echo "Refused: a --claude-dir holds a control character." >&2; exit 1; fi
+done
+
 require() { command -v "$1" >/dev/null 2>&1 || { echo "Missing dependency: $1" >&2; exit 1; }; }
 require git
 require rsync
+
+# Set when git must not see root's own settings files and is too old for
+# GIT_CONFIG_GLOBAL: it then gets this empty HOME.
+PRIVATE_GIT_HOME=""
+git() {
+  if [[ -z "$PRIVATE_GIT_HOME" ]]; then command git "$@"; return; fi
+  ( unset XDG_CONFIG_HOME; export HOME="$PRIVATE_GIT_HOME"; command git "$@" )
+}
+# 0 when git is known to honour GIT_CONFIG_GLOBAL (2.32 on).
+git_has_config_global() {
+  local v
+  v="$(command git --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+  version_ge "$v" 2.32.0
+}
 
 # This script, by absolute path, so it can be copied for a hand-off.
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
@@ -139,9 +172,50 @@ gid_of() {  # numeric group of the path itself, or nothing
 # What a run leaves behind when it stops early: the copy made for a hand-off,
 # its log, and a private repo cache.
 STAGE_DIR=""; PRIVATE_CACHE=""
+HANDOFF_PIDFILE=""   # holds the process group of a handed-over run
+
+# Ends everything left in that group. The file is in root's part of the stage.
+end_handoff_group() {
+  local pg="" i
+  [[ -n "$HANDOFF_PIDFILE" && -f "$HANDOFF_PIDFILE" ]] || return 0
+  read -r pg < "$HANDOFF_PIDFILE" || true
+  [[ "$pg" =~ ^[0-9]+$ ]] && [[ "$pg" -gt 1 ]] || return 0
+  kill -TERM -- "-$pg" 2>/dev/null || return 0
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 -- "-$pg" 2>/dev/null || return 0
+    sleep 0.2 2>/dev/null || sleep 1
+  done
+  kill -KILL -- "-$pg" 2>/dev/null || true
+  return 0
+}
+
+# The source and HOME in a stage belong to the account, so a process of it can
+# keep creating files there. The two directories are taken back first
+# (themselves only, never through a link), and a removal that still fails is
+# reported and does not end the run.
+cleanup_temp_stage() {
+  [[ -n "$STAGE_DIR" ]] || return 0
+  if [[ "$(id -u)" -eq 0 ]]; then
+    # By name from inside the stage, which is root's.
+    ( cd -P -- "$STAGE_DIR" 2>/dev/null || exit 0
+      for d in src home; do
+        [[ -d "$d" && ! -L "$d" ]] || continue
+        chown -h 0 "$d" && chmod 700 "$d"
+      done ) 2>/dev/null || true
+  fi
+  rm -rf "$STAGE_DIR" 2>/dev/null || warn "Could not remove $STAGE_DIR; remove it by hand."
+  STAGE_DIR=""
+  return 0
+}
+
 cleanup_temp() {
-  if [[ -n "$STAGE_DIR" ]]; then rm -rf "$STAGE_DIR"; fi
-  if [[ -n "$PRIVATE_CACHE" ]]; then rm -rf "$PRIVATE_CACHE"; fi
+  local d
+  end_handoff_group
+  cleanup_temp_stage
+  for d in "$PRIVATE_CACHE" "$PRIVATE_GIT_HOME"; do
+    [[ -n "$d" ]] || continue
+    rm -rf "$d" 2>/dev/null || echo "Could not remove $d; remove it by hand." >&2
+  done
   return 0
 }
 trap cleanup_temp EXIT
@@ -170,18 +244,44 @@ home_of() {  # home directory of a user, or nothing
 
 # Every plausible Claude install on this machine, deduplicated.
 discover_claude_homes() {
+  # Test seam: with NOE_TEST=1, NOE_TEST_SYSTEM_ROOT stands in for / when the
+  # homes of the machine are listed, so a test never touches a real one.
+  local sys=""
+  if [[ "${NOE_TEST:-}" == 1 ]]; then sys="${NOE_TEST_SYSTEM_ROOT:-}"; fi
   {
     [[ -n "${CLAUDE_CONFIG_DIR:-}" ]] && printf '%s\n' "$CLAUDE_CONFIG_DIR"
     printf '%s\n' "$HOME/.claude"
     if [[ -n "${SUDO_USER:-}" && -n "$(home_of "$SUDO_USER")" ]]; then printf '%s\n' "$(home_of "$SUDO_USER")/.claude"; fi
-    printf '%s\n' /root/.claude
-    for d in /home/*/ /Users/*/; do [[ -d "$d" ]] && printf '%s\n' "${d}.claude"; done
+    printf '%s\n' "$sys/root/.claude"
+    for d in "$sys"/home/*/ "$sys"/Users/*/; do [[ -d "$d" ]] && ! has_ctrl "$d" && printf '%s\n' "${d}.claude"; done
   } 2>/dev/null | sed 's://*:/:g' | awk '!seen[$0]++'
+}
+
+# May this run look at what is at a path? Root does not follow a link that
+# another account controls, unless it ends at something of that same account.
+may_probe() {
+  [[ "$(id -u)" -eq 0 ]] || return 0
+  local abs="$1" path last="" hit
+  [[ "$abs" == /* ]] || abs="$PWD/$abs"
+  while IFS= read -r path; do
+    [[ "$path" != LOOP ]] || return 1
+    last="$path"
+  done < <(paths_through_links "$abs")
+  [[ "$last" != "$abs" ]] || return 0   # no link on the way
+  hit="$(controlling_user "$abs")"
+  case "$hit" in
+    '') return 0;;
+    UNSAFE:*|INSIDE:*) return 1;;
+  esac
+  [[ "$(uid_of "$last")" == "${hit%%:*}" ]]
+}
+probe() {  # test operator, path
+  may_probe "$2" && test "$1" "$2"
 }
 
 # An install is "real" if Claude Code has actually run there.
 is_real_install() {
-  [[ -d "$1" ]] && { [[ -e "$1/history.jsonl" ]] || [[ -d "$1/projects" ]] || [[ -f "$1/settings.json" ]]; }
+  probe -d "$1" && { probe -e "$1/history.jsonl" || probe -d "$1/projects" || probe -f "$1/settings.json"; }
 }
 
 # Most recently touched install wins when we have to guess. Probe only artifacts
@@ -191,7 +291,7 @@ is_real_install() {
 install_mtime() {
   local d="$1" newest=0 t
   for probe in "$d/history.jsonl" "$d/projects" "$d/sessions" "$d/shell-snapshots" "$d/todos"; do
-    [[ -e "$probe" ]] || continue
+    probe -e "$probe" || continue
     t=$(mtime_of "$probe")
     (( t > newest )) && newest=$t
   done
@@ -340,50 +440,117 @@ list_dirs_rel() {
   ( cd "$root" && find . -mindepth 1 -maxdepth 1 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort )
 }
 
+# An address without its user part, query and fragment, for messages. The user
+# part is cut from the host part only (the text up to the first /, ? or #). An
+# @ anywhere after that cannot be placed (a query that holds one, a password
+# with a raw / or ?), so the address is then not shown at all.
+public_url() {
+  local url="$1" scheme="" host rest
+  if [[ "$url" == *://* ]]; then scheme="${url%%://*}://"; url="${url#*://}"; fi
+  host="${url%%[/?#]*}"; rest="${url#"$host"}"
+  if [[ "$rest" == *@* ]]; then printf '<address hidden>'; return 0; fi
+  printf '%s%s%s' "$scheme" "${host##*@}" "${rest%%[?#]*}"
+}
+
+# True when an address may carry a secret: a password, a query, a fragment, an
+# @ after the host part, or any user part outside ssh (an https user is often
+# a token). A bare ssh user such as git@host is not one.
+url_holds_secret() {
+  local url="$1" scheme="" host rest
+  if [[ "$url" == *://* ]]; then scheme="${url%%://*}"; url="${url#*://}"; fi
+  host="${url%%[/?#]*}"; rest="${url#"$host"}"
+  [[ "$rest" != *[@?#]* ]] || return 0
+  [[ "$host" == *@* ]] || return 1
+  [[ "${host%@*}" != *:* ]] || return 0
+  case "$scheme" in ''|ssh|git+ssh) return 1 ;; *) return 0 ;; esac
+}
+
+# A folder the caller named with --repo-dir may be a checkout of theirs. It is
+# filled when it is missing or empty, and updated when it is a clone of the
+# address asked for and can be fast-forwarded. In every other case it is left
+# exactly as it is and this run clones into a private directory, so nothing of
+# the caller's is deleted and what is deployed is what --repo-url names.
+leave_named_cache() {  # what is wrong with it
+  warn "$REPO_DIR $1. It is yours and is left as it is; using a private temporary clone for this run."
+  PRIVATE_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/noe-cache.XXXXXX")"
+  REPO_DIR="$PRIVATE_CACHE/repo"
+}
+
 clone_or_update_repo() {
   banner "📦 Grocery Run — Syncing Recipes (git)"
-  REPO_DIR="$(assert_safe_cache_path "$REPO_DIR")"
+  local shared="" norm
+  if norm="$(normal_path "$REPO_DIR")"; then
+    # Judge the path as it was given, before any link in it is resolved: a
+    # link another account can re-point may lead to a place that looks safe.
+    shared="$(controlling_user "$norm")"
+    if [[ -z "$shared" ]]; then
+      REPO_DIR="$(assert_safe_cache_path "$norm")"
+    fi
+  else
+    shared="UNSAFE:$REPO_DIR"
+  fi
 
   # Root runs git in the cache, and git obeys the config and hooks it finds
   # there. A cache another account can reach (sudo that keeps the caller's
   # HOME) is not used: this run clones into a private directory instead.
-  local shared
-  shared="$(controlling_user "$REPO_DIR")"
+  [[ -n "$shared" ]] || shared="$(controlling_user "$REPO_DIR")"
   if [[ -n "$shared" ]]; then
     warn "The repo cache $REPO_DIR is not root's alone (${shared##*:}); using a private temporary clone for this run."
     PRIVATE_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/noe-cache.XXXXXX")"
     REPO_DIR="$PRIVATE_CACHE/repo"
-    AGENTS_SRC="$REPO_DIR/agents"
-    SKILLS_SRC="$REPO_DIR/skills"
   fi
 
   # A .git directory can exist yet be unusable — an interrupted clone, a
   # corrupted index, or a tree copied across filesystems. `[[ -d .git ]]` alone
   # is not enough; ask git whether it can actually resolve the repository.
-  local need_clone=true
+  local need_clone=true named=false came_from
+  # Named by the caller, and not already swapped for a private one above.
+  if [[ "$REPO_DIR_GIVEN" == true && -z "$PRIVATE_CACHE" ]]; then named=true; fi
   if [[ -d "$REPO_DIR/.git" ]] && git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1; then
-    info "🛒 Updating pantry at $REPO_DIR"
-    if git -C "$REPO_DIR" fetch --all --prune >/dev/null 2>&1 \
+    # A cache keeps the address it was cloned from. Updating it would fetch
+    # from there, whatever --repo-url says now.
+    came_from="$(git -C "$REPO_DIR" config --get remote.origin.url 2>/dev/null || true)"
+    if [[ "$came_from" != "$REPO_URL" ]]; then
+      if [[ "$named" == true ]]; then leave_named_cache "was cloned from another address than --repo-url"
+      else warn "The cache at $REPO_DIR was cloned from another address — replacing it"; fi
+    elif info "🛒 Updating pantry at $REPO_DIR"; git -C "$REPO_DIR" fetch --all --prune >/dev/null 2>&1 \
        && git -C "$REPO_DIR" pull --ff-only >/dev/null 2>&1; then
       need_clone=false
+    elif [[ "$named" == true ]]; then
+      leave_named_cache "could not be updated (diverged, shallow, or offline)"
     else
-      # Diverged branch, shallow clone, detached HEAD, or offline. The cache is
-      # disposable, so discard it rather than failing the deploy under `set -e`.
+      # Diverged branch, shallow clone, detached HEAD, or offline. The script's
+      # own cache is disposable, so discard it rather than fail the deploy.
       warn "Update failed (diverged, shallow, or offline) — re-cloning"
     fi
-  elif [[ -e "$REPO_DIR" ]]; then
-    warn "Cache at $REPO_DIR is not a valid git clone — replacing it"
+  elif [[ -e "$REPO_DIR" || -L "$REPO_DIR" ]]; then
+    if [[ "$named" == true ]] && { [[ ! -d "$REPO_DIR" || -L "$REPO_DIR" ]] || [[ -n "$(ls -A "$REPO_DIR" 2>/dev/null)" ]]; }; then
+      leave_named_cache "is not a git clone"
+    else
+      warn "Cache at $REPO_DIR is not a valid git clone — replacing it"
+    fi
   fi
 
   if [[ "$need_clone" == true ]]; then
     rm -rf "$REPO_DIR"
     mkdir -p "$(dirname "$REPO_DIR")"
     info "🛒 Cloning fresh ingredients into $REPO_DIR"
-    if ! git clone "$REPO_URL" "$REPO_DIR"; then
-      warn "git clone failed. Check network access and that $REPO_URL is reachable."
+    local shown cloned=true
+    shown="$(public_url "$REPO_URL")"
+    if ! url_holds_secret "$REPO_URL"; then
+      git clone "$REPO_URL" "$REPO_DIR" || cloned=false
+    else
+      # git's own messages may repeat parts of the address: not shown.
+      git clone "$REPO_URL" "$REPO_DIR" >/dev/null 2>&1 || cloned=false
+    fi
+    if [[ "$cloned" != true ]]; then
+      warn "git clone failed. Check network access and that $shown is reachable."
       exit 1
     fi
   fi
+  # What is read from the cache is read from the path that was judged and used.
+  AGENTS_SRC="$REPO_DIR/agents"
+  SKILLS_SRC="$REPO_DIR/skills"
   success "Pantry stocked"
 }
 
@@ -414,7 +581,20 @@ managed_agent_path() {  # relative path from the agents manifest
 
 # A manifest's lines without carriage returns: the PowerShell deploy writes
 # CRLF, and a home may be deployed to by both scripts.
-manifest_lines() { tr -d '\r' < "$1" 2>/dev/null || true; }
+# Only a regular file is read or written: a named pipe planted there would
+# hold the run for ever.
+manifest_lines() {
+  [[ -f "$1" ]] || return 0
+  tr -d '\r' < "$1" 2>/dev/null || true
+}
+
+write_manifest() {  # file, content
+  if [[ -e "$1" && ! -f "$1" ]]; then
+    warn "Replacing $1: it is not a regular file"
+    rm -f "$1"
+  fi
+  printf '%s\n' "$2" > "$1"
+}
 
 managed_skill_name() {  # name from the skills manifest
   if [[ -n "$1" && "$1" != "." && "$1" != ".." && "$1" != */* ]]; then return 0; fi
@@ -533,7 +713,7 @@ deploy_agents() {
   info "Sautéing prompts and garnishing roles → $AGENTS_DST"
   mkdir -p "$AGENTS_DST"
   rsync -a "$AGENTS_SRC/" "$AGENTS_DST/"
-  printf '%s\n' "$new_list" > "$MANIFEST_AGENTS"
+  write_manifest "$MANIFEST_AGENTS" "$new_list"
   success "Plated beautifully at $AGENTS_DST"
 }
 
@@ -577,7 +757,10 @@ deploy_skills() {
       [[ -e "$dst" ]] || continue
       if [[ -d "$dst" ]]; then
         if grep -qxF -- "$name" <<<"$prev_skills"; then continue; fi
-        if diff -rq "$SKILLS_SRC/$name" "$dst" >/dev/null 2>&1; then continue; fi
+        # diff may open a named pipe and wait on it, so a tree that holds
+        # anything but files and directories is simply taken as different.
+        if [[ -z "$(find -H "$dst" ! -type f ! -type d 2>/dev/null)" ]] \
+           && diff -rq "$SKILLS_SRC/$name" "$dst" >/dev/null 2>&1; then continue; fi
       fi
       backup_path "$dst" "skill-replaced-$name"
       rm -rf "${dst:?}"
@@ -587,7 +770,7 @@ deploy_skills() {
     info "Installing custom Nation of Elites skills → $SKILLS_DST"
     mkdir -p "$SKILLS_DST"
     rsync -a "$SKILLS_SRC/" "$SKILLS_DST/"
-    printf '%s\n' "$new_skills" > "$MANIFEST_SKILLS"
+    write_manifest "$MANIFEST_SKILLS" "$new_skills"
     success "Custom skills installed"
   else
     info "No custom skills found (optional)"
@@ -651,6 +834,7 @@ OUR_AGENT_NAMES=""      # agent name: values this repo ships, one per line
 FOREIGN_REPLACED=""     # same-named files this run replaced, one per line
 OVERLAP_SEEN=""         # plugin|kind|name already reported for this target
 PLUGIN_HITS=""          # kind<TAB>name<TAB>message, for the plugin being scanned
+AGENT_NOTES=""          # name<TAB>message, another plugin's agents with our names
 COLLAPSE_ABOVE=5        # a plugin sharing more names than this gets one line
 OVERLAP_COUNT=0         # this target
 OVERLAP_TOTAL=0         # every target of this run
@@ -670,6 +854,12 @@ plugin_hit() {  # kind, name, message
   PLUGIN_HITS="${PLUGIN_HITS}${1}"$'\t'"${2}"$'\t'"${3}"$'\n'
 }
 
+# A plugin of this toolkit, by the plugin's exact name.
+is_toolkit_plugin() {  # plugin name, this repo's plugin name
+  [[ -n "$2" && "$1" == "$2" ]] && return 0
+  [[ "$1" == noe || "$1" == nation-of-elites ]]
+}
+
 # The shared names of one kind, shortened: "a, b, c, d and 12 more".
 shared_names() {  # kind
   printf '%s' "$PLUGIN_HITS" | awk -F'\t' -v k="$1" '
@@ -681,6 +871,7 @@ shared_names() {  # kind
 # line when there are many, which usually means a second copy of this toolkit.
 flush_plugin_hits() {  # label shown, dedupe key, where it applies
   local label="$1" key="$2" where="$3" total parts="" s kind name msg
+  flush_agent_notes "$label" "$key"
   [[ -n "$PLUGIN_HITS" ]] || return 0
   total="$(printf '%s' "$PLUGIN_HITS" | grep -c . || true)"
   if [[ "$total" -gt "$COLLAPSE_ABOVE" ]]; then
@@ -695,6 +886,32 @@ flush_plugin_hits() {  # label shown, dedupe key, where it applies
     done <<< "$PLUGIN_HITS"
   fi
   PLUGIN_HITS=""
+  return 0
+}
+
+# Another plugin's agent is always addressed with the plugin's prefix, so a
+# shared agent name is a note and not an overlap.
+flush_agent_notes() {  # label shown, dedupe key
+  local label="$1" key="$2" total names="" name msg
+  [[ -n "$AGENT_NOTES" ]] || return 0
+  total="$(cat <<<"${AGENT_NOTES}${PLUGIN_HITS}" | grep -c . || true)"
+  if [[ "$total" -gt "$COLLAPSE_ABOVE" ]]; then
+    while IFS=$'\t' read -r name msg; do
+      [[ -n "$name" ]] && names="${names:+$names, }$name"
+    done <<< "$AGENT_NOTES"
+    if ! grep -qxF -- "$key|agents-note|$names" <<<"$OVERLAP_SEEN"; then
+      OVERLAP_SEEN="${OVERLAP_SEEN}$key|agents-note|$names"$'\n'
+      info "Note: plugin $label also provides agent(s) $names. They are addressed with the plugin prefix, so this is not counted as an overlap."
+    fi
+  else
+    while IFS=$'\t' read -r name msg; do
+      [[ -n "$name" ]] || continue
+      grep -qxF -- "$key|agent|$name" <<<"$OVERLAP_SEEN" && continue
+      OVERLAP_SEEN="${OVERLAP_SEEN}$key|agent|$name"$'\n'
+      info "$msg"
+    done <<< "$AGENT_NOTES"
+  fi
+  AGENT_NOTES=""
   return 0
 }
 
@@ -739,8 +956,8 @@ plugin_enabled_state() {  # settings.json, plugin@marketplace
 
 # Keep every skill, command or agent under one plugin directory that shares a
 # name with something this repo ships. flush_plugin_hits reports them.
-scan_plugin_dir() {  # directory, label shown, plugin namespace, where it applies
-  local root="$1" label="$2" ns="$3" where="$4" d f n
+scan_plugin_dir() {  # directory, label shown, plugin namespace, where it applies, this repo's plugin name
+  local root="$1" label="$2" ns="$3" where="$4" own="${5:-}" d f n
   for d in "$root"/skills/*/; do
     [[ -f "${d}SKILL.md" ]] || continue
     n="$(basename "$d")"
@@ -760,7 +977,11 @@ scan_plugin_dir() {  # directory, label shown, plugin namespace, where it applie
     n="$(frontmatter_name "$f")"
     [[ -n "$n" ]] || n="$(basename "$f" .md)"
     if grep -qxF -- "$n" <<<"$OUR_AGENT_NAMES"; then
-      plugin_hit agent "$n" "Agent '$n' is also provided by plugin $label (as $ns:$n).$where Both are offered: name the one you mean, or disable the plugin."
+      if is_toolkit_plugin "$ns" "$own"; then
+        plugin_hit agent "$n" "Agent '$n' is also provided by plugin $label (as $ns:$n).$where Both are offered: name the one you mean, or disable the plugin."
+      elif ! grep -qF -- "$n"$'\t' <<<"$AGENT_NOTES"; then
+        AGENT_NOTES="${AGENT_NOTES}${n}"$'\t'"Agent '$n' is also provided by plugin $label (as $ns:$n).$where Plugin agents are addressed with the plugin prefix, so this is a note, not an overlap."$'\n'
+      fi
     fi
   done
   return 0
@@ -796,7 +1017,7 @@ report_plugin() {  # id, state, projects, install paths, this repo's plugin name
   [[ "$state" != "false" ]] || return 0
   while IFS= read -r p; do
     [[ -n "$p" && -d "$p" ]] || continue
-    scan_plugin_dir "$p" "$id" "${id%%@*}" "$where"
+    scan_plugin_dir "$p" "$id" "${id%%@*}" "$where" "$own"
   done <<< "$paths"
   flush_plugin_hits "$id" "$id" "$where"
   return 0
@@ -856,7 +1077,7 @@ check_overlaps() {
       note_plugin_overlap "synced:$n|self|" "Plugin $n is synced from your Claude account AND this script copied the same skills and agents into $CLAUDE_DIR: each one is listed twice. Keep one."
       continue
     fi
-    scan_plugin_dir "$p" "$n (synced from your Claude account)" "$n" ""
+    scan_plugin_dir "$p" "$n (synced from your Claude account)" "$n" "" "$own"
     flush_plugin_hits "$n (synced from your Claude account)" "synced:$n" ""
   done
 
@@ -954,7 +1175,7 @@ configure_official_plugins() {
     read -r ans
     if [[ "$ans" == [yY]* ]]; then
       info "Run in Claude Code: /plugin install ${name}@claude-plugins-official"
-      ((installed++))
+      installed=$((installed + 1))
     fi
   done
 
@@ -971,6 +1192,7 @@ check_semgrep() {
   # Semgrep is optional. A missing or broken binary must never fail the deploy —
   # the SAST skill ships regardless, and the MCP plugin works independently.
   if command -v semgrep >/dev/null 2>&1; then
+    may_run semgrep || return 0
     local sg_version=""
     sg_version=$(semgrep --version 2>/dev/null | grep -m1 '[0-9]' || true)
     if [[ -n "$sg_version" ]]; then
@@ -1000,7 +1222,7 @@ check_semgrep() {
 # ---------------------------------------------------------------------------
 # The oldest Claude Code on which all three aliases reach the current model
 # generation. Newer releases move the aliases to newer models by themselves.
-MIN_CLAUDE_VERSION="2.1.293"
+MIN_CLAUDE_VERSION="2.1.354"
 CLAUDE_VERSION_STATUS=""       # one-line result for the completion summary
 PROVIDER_PIN_STATUS=""
 
@@ -1026,6 +1248,10 @@ check_claude_version() {
   if ! command -v claude >/dev/null 2>&1; then
     info "Claude Code CLI not found on PATH; skipping version check (need >= $MIN_CLAUDE_VERSION for the sonnet/opus/haiku aliases)."
     CLAUDE_VERSION_STATUS="claude CLI not found (version check skipped)"
+    return 0
+  fi
+  if ! may_run claude; then
+    CLAUDE_VERSION_STATUS="claude not run (version check skipped)"
     return 0
   fi
   raw="$(claude --version 2>/dev/null </dev/null || true)"
@@ -1115,7 +1341,7 @@ validate_install() {
   #     Code may load the old one. That is a broken install, so it fails.
   local _defs _ndefs
   for _gate in code-reviewer cyber-sentinel; do
-    _defs="$(grep -rlE "^name:[[:space:]]*${_gate}[[:space:]]*$" "$AGENTS_DST" 2>/dev/null || true)"
+    _defs="$(find -H "$AGENTS_DST" -type f -exec grep -lE "^name:[[:space:]]*${_gate}[[:space:]]*$" {} + 2>/dev/null || true)"
     _ndefs=0
     [[ -n "$_defs" ]] && _ndefs="$(printf '%s\n' "$_defs" | wc -l | tr -d ' ')"
     if [[ "$_ndefs" -gt 1 ]]; then
@@ -1127,7 +1353,7 @@ validate_install() {
 
   # 3) Count sanity. The repo ships 2; anything above that is yours.
   local count
-  count=$({ grep -R "^name:[[:space:]]" "$AGENTS_DST" 2>/dev/null || true; } | wc -l | tr -d ' ')
+  count=$({ find -H "$AGENTS_DST" -type f -exec grep "^name:[[:space:]]" {} + 2>/dev/null || true; } | wc -l | tr -d ' ')
   if [[ "$count" -ge 2 ]]; then
     success "Agent definitions installed: $count (2 shipped by Nation of Elites)"
   else
@@ -1179,6 +1405,77 @@ validate_install() {
   success "Taste test passed — everything's delicious"
 }
 
+# ── Retired v4 agents still named in a CLAUDE.md ────────────────────────────
+# A warning only: the files are the user's and are never changed.
+own_plugin_name() {
+  local size
+  [[ -f "$1" ]] || return 0
+  # Root opens it only when it is root's alone.
+  [[ -z "$(controlling_user "$1")" ]] || return 0
+  size="$(wc -c 2>/dev/null < "$1" | tr -d ' ' || true)"
+  [[ "$size" =~ ^[0-9]+$ ]] && [[ "$size" -le 65536 ]] || return 0
+  grep -m1 '"name"' "$1" 2>/dev/null | sed -E 's/.*"name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' || true
+}
+
+is_toolkit_checkout() {  # directory, or one above it, is this toolkit's repo
+  local dir="$1" own
+  own="$(own_plugin_name "$REPO_DIR/.claude-plugin/plugin.json")"
+  while [[ -n "$dir" && "$dir" != "/" && "$dir" != "." ]]; do
+    if [[ -n "$own" && "$(own_plugin_name "$dir/.claude-plugin/plugin.json")" == "$own" ]]; then return 0; fi
+    dir="$(dirname "$dir")"
+  done
+  return 1
+}
+
+# The names of the agent files under a directory, one per line. File names
+# only; nothing is opened.
+agent_file_names() {  # directory
+  [[ -d "$1" && -z "$(controlling_user "$1")" ]] || return 0
+  find -H "$1" -type f -name '*.md' 2>/dev/null | sed 's|.*/||; s|\.md$||' || true
+}
+
+check_claude_md() {  # path of a CLAUDE.md, names of the agents that do exist
+  local file="$1" have="${2:-}" list="$REPO_DIR/scripts/retired-agents.txt" size found
+  [[ -f "$list" && -f "$file" ]] || return 0
+  # Root reads only what is root's alone; the rest is read by its owner.
+  [[ -z "$(controlling_user "$file")" ]] || return 0
+  size="$(wc -c 2>/dev/null < "$file" | tr -d ' ' || true)"
+  [[ "$size" =~ ^[0-9]+$ ]] && [[ "$size" -le 1048576 ]] || return 0
+  # A name counts as a whole word, as listed or as v4 wrote it in name:
+  # (lower case, hyphens).
+  # A retired name the user has an agent file for is theirs, and is left out.
+  # @agent-<name> is the same name.
+  found="$(NOE_HAVE="$have" LC_ALL=C awk '
+    BEGIN { m = split(ENVIRON["NOE_HAVE"], h, "\n"); for (i = 1; i <= m; i++) { a = tolower(h[i]); gsub(/_/, "-", a); own[a] = 1 } }
+    NR == FNR { sub(/\r$/, ""); if ($0 != "" && $0 !~ /^#/) { a = tolower($0); gsub(/_/, "-", a); want[$0] = a; want[a] = a }; next }
+    { gsub(/@agent-/, " "); gsub(/[^A-Za-z0-9_-]+/, " "); for (i = 1; i <= NF; i++) if (($i in want) && !(want[$i] in own) && !(want[$i] in seen)) { seen[want[$i]] = 1; if (++n <= 5) s = s (n > 1 ? ", " : "") $i } }
+    END { if (n) printf "%d retired v4 agent name(s): %s%s", n, s, (n > 5 ? " and " (n - 5) " more" : "") }
+  ' "$list" "$file" 2>/dev/null || true)"
+  if [[ -n "$found" ]]; then
+    warn "$file names $found. Those agents no longer exist; see MIGRATION_GUIDE.md. The file was not changed."
+  fi
+  return 0
+}
+
+check_retired_names() {
+  # The CLAUDE.md of where the deploy was started from, for the invoking
+  # user's own install only. A handed-over run is told that directory.
+  local dir="" have
+  if [[ -n "$STAGED_SOURCE" ]]; then
+    dir="$PROJECT_DIR_ARG"
+  elif [[ "$(uid_of "$CLAUDE_DIR")" == "$(id -u)" ]] \
+       && [[ "$(id -u)" -ne 0 || -z "${SUDO_USER:-}" || "${SUDO_USER:-}" == root ]]; then
+    dir="$START_DIR"
+  fi
+  if [[ -n "$dir" ]]; then
+    if [[ ! -d "$dir" || "$dir" -ef "$CLAUDE_DIR" ]] || is_toolkit_checkout "$dir"; then dir=""; fi
+  fi
+  have="$(agent_file_names "$AGENTS_DST")"
+  if [[ -n "$dir" ]]; then have="$have"$'\n'"$(agent_file_names "${dir%/}/.claude/agents")"; fi
+  check_claude_md "$CLAUDE_DIR/CLAUDE.md" "$have"
+  if [[ -n "$dir" ]]; then check_claude_md "${dir%/}/CLAUDE.md" "$have"; fi
+}
+
 # Everything that writes to one install. Called once per target.
 deploy_to_target() {
   set_target_paths "$1"
@@ -1191,6 +1488,7 @@ deploy_to_target() {
   deploy_skills
   check_overlaps
   validate_install
+  check_retired_names
 }
 
 # Which installs get written to, given the flags and the environment.
@@ -1239,7 +1537,12 @@ paths_through_links() {
       if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
       if [[ -z "$comp" ]]; then continue; fi
       prefix="$prefix/$comp"
-      if [[ -L "$prefix" ]]; then link="$(readlink "$prefix" || true)"; break; fi
+      if [[ -L "$prefix" ]]; then
+        # Kept whole, trailing newlines too, so that they can be refused.
+        link="$(readlink "$prefix" || true; printf x)"; link="${link%x}"; link="${link%$'\n'}"
+        if has_ctrl "$link"; then printf 'LOOP\n'; return 0; fi
+        break
+      fi
     done
     if [[ -z "$link" ]]; then return 0; fi
     if [[ "$link" != /* ]]; then link="$(dirname "$prefix")/$link"; fi
@@ -1249,40 +1552,195 @@ paths_through_links() {
   printf 'LOOP\n'
 }
 
-# The first component of an absolute path, from the path itself up to /, that
-# root does not own, printed as <uid>:<gid>:<dir>. The owner is read once,
-# here, so that a later swap of that directory cannot change who the deploy
-# runs as. A directory of root's that other accounts may write to (any account,
-# or a group other than root's) and that is not sticky like /tmp is printed as
-# UNSAFE:<dir>.
+# 0 when a POSIX or macOS ACL lets someone other than root write to a
+# directory, or when there is an ACL that cannot be read.
+HAVE_GETFACL=false
+if command -v getfacl >/dev/null 2>&1; then HAVE_GETFACL=true; fi
+acl_grants_write() {  # path, uid that may write besides root
+  local dir="$1" own="${2:-0}" ownname="" mode flagged=0 out entries writes others
+  if [[ "$own" != 0 ]]; then ownname="$(name_of_uid "$own")"; fi
+  mode="$(LC_ALL=C ls -ld "$dir" 2>/dev/null || true)"; mode="${mode%% *}"
+  [[ -n "$mode" ]] || return 0   # not readable: counted as a grant
+  [[ "$mode" == *+ ]] && flagged=1
+  if [[ "$HAVE_GETFACL" == true ]]; then
+    if out="$(LC_ALL=C getfacl -n "$dir" 2>/dev/null)"; then
+      # POSIX entries. A default: entry counts too: it is handed on to what a
+      # deploy creates there. Anything not understood counts as a grant.
+      if printf '%s\n' "$out" | awk -v flagged="$flagged" -v own="$own" -v ownname="${ownname:-root}" '
+        /^[[:space:]]*(#|$)/ { next }
+        {
+          line = $0; eff = ""
+          if (match(line, /#effective:[rwxX-]+/)) eff = substr(line, RSTART + 11, RLENGTH - 11)
+          sub(/[[:space:]]*#.*$/, "", line)
+          if (line !~ /^(default:)?(user|group|mask|other):([^:]*:)?[rwxX-][rwxX-][rwxX-]$/) { bad = 1; next }
+          def = sub(/^default:/, "", line)
+          n = split(line, f, ":"); type = f[1]; who = (n == 3 ? f[2] : ""); perms = (eff != "" ? eff : f[n])
+          if (def || type == "mask") extended = 1
+          if (type == "mask" || perms !~ /w/) next
+          if (type == "other") bad = 1
+          else if (who != "" && who != "0" && who != "root" && !(type == "user" && (who == own || who == ownname))) bad = 1
+          else if (who == "" && def && type == "group") bad = 1
+        }
+        END { exit (bad || (flagged && !extended)) ? 1 : 0 }'; then return 1; fi
+      return 0
+    fi
+    [[ "$flagged" -eq 1 ]]; return
+  fi
+  # macOS lists the entries with ls -e, and shows @ rather than + for a
+  # directory that also has extended attributes.
+  [[ "$flagged" -eq 1 || "$mode" == *@ || "$OSTYPE" == darwin* ]] || return 1
+  if ! out="$(LC_ALL=C ls -lde "$dir" 2>/dev/null)"; then
+    if [[ "$OSTYPE" != darwin* && "$flagged" -eq 0 ]]; then return 1; fi
+    return 0
+  fi
+  # One step at a time: in a pipeline, a reader that stops early can end the
+  # writers with a signal and turn a grant into "none".
+  entries="$(grep -E '^ *[0-9]+: ' <<<"$out" || true)"
+  if [[ -n "$entries" ]]; then
+    writes="$(grep -E ' allow .*(add_file|add_subdirectory|delete|write|append|chown)' <<<"$entries" || true)"
+    [[ -n "$writes" ]] || return 1
+    others="$(grep -vE "^ *[0-9]+: user:(root|${ownname:-root}) " <<<"$writes" || true)"
+    [[ -n "$others" ]]; return
+  fi
+  [[ "$flagged" -eq 1 ]]
+}
+
+# A group that is one account's own: its primary group, of the same name, with
+# nobody else listed in it and no other account that has it as primary group.
+# Whatever cannot be looked up counts as shared.
+private_group() {  # uid, gid
+  local name line members accounts others
+  name="$(name_of_uid "$1")"
+  [[ -n "$name" && "$(id -g "$name" 2>/dev/null || true)" == "$2" && "$(id -gn "$name" 2>/dev/null || true)" == "$name" ]] || return 1
+  line="$(getent group "$2" 2>/dev/null || true)"
+  [[ -n "$line" ]] || line="$(awk -F: -v gid="$2" '$3 == gid { print; exit }' /etc/group 2>/dev/null || true)"
+  [[ -n "$line" ]] || return 1
+  members="$(cut -d: -f4 <<<"$line")"
+  [[ -z "$members" || "$members" == "$name" ]] || return 1
+  if command -v getent >/dev/null 2>&1; then
+    accounts="$(getent passwd 2>/dev/null)" || return 1
+  elif command -v dscl >/dev/null 2>&1; then
+    accounts="$(dscl . -list /Users PrimaryGroupID 2>/dev/null)" || return 1
+    accounts="$(awk '{ print $1 ":x:-:" $NF }' <<<"$accounts")"
+  elif [[ "$OSTYPE" != darwin* && -r /etc/passwd ]]; then
+    accounts="$(cat /etc/passwd)" || return 1
+  else
+    return 1
+  fi
+  [[ -n "$accounts" ]] || return 1
+  others="$(awk -F: -v gid="$2" -v name="$name" -v uid="$1" '$4 == gid && $1 != name && $3 != uid { print $1 }' <<<"$accounts")" || return 1
+  [[ -z "$others" ]]
+}
+
+# May someone other than root and the owner write to this file or directory
+# (for a directory: create or remove names in it)? A helper that fails counts
+# as yes. No find -gid: BusyBox has none.
+open_to_others() {  # path, its owner's uid
+  local dir="$1" uid="$2" found gid
+  # One look for the usual case: nobody but the owner may write by mode.
+  found="$(find "$dir" -maxdepth 0 \( -perm -0002 -o -perm -0020 \) 2>/dev/null)" || return 0
+  if [[ -n "$found" ]]; then
+    found="$(find "$dir" -maxdepth 0 -perm -0002 2>/dev/null)" || return 0
+    [[ -z "$found" ]] || return 0
+    gid="$(gid_of "$dir")"
+    [[ "$gid" =~ ^[0-9]+$ ]] || return 0
+    if [[ "$gid" != 0 ]]; then
+      if [[ "$uid" == 0 ]] || ! private_group "$uid" "$gid"; then return 0; fi
+    fi
+  fi
+  acl_grants_write "$dir" "$uid"
+}
+
+# Who, other than root, owns something on an absolute path, from the path
+# itself up to /: the first such component, printed as <uid>:<gid>:<dir>. The
+# owner is read once, here, so that a later swap of that directory cannot
+# change who the deploy runs as. UNSAFE:<dir> when more than that one account
+# decides what is there: UNSAFE:two:<dir> for a second owner, UNSAFE:<path> for
+# a file, or a directory not sticky like /tmp, that others may write to (by
+# mode bits or by an ACL).
 foreign_component() {
-  local dir="$1" uid
+  local dir="$1" uid owner="" first=""
   while [[ -n "$dir" && "$dir" != "/" && "$dir" != "." ]]; do
     if [[ -e "$dir" || -L "$dir" ]]; then
       uid="$(uid_of "$dir")"
-      if [[ -n "$uid" && "$uid" != 0 ]]; then printf '%s:%s:%s' "$uid" "$(gid_of "$dir")" "$dir"; return 0; fi
-      if [[ -d "$dir" && ! -L "$dir" && -n "$(find "$dir" -maxdepth 0 \( -perm -0002 -o \( -perm -0020 ! -gid 0 \) \) ! -perm -1000 2>/dev/null)" ]]; then
+      if [[ -z "$uid" ]]; then printf 'UNSAFE:%s' "$dir"; return 0; fi
+      if [[ "$uid" != 0 ]]; then
+        if [[ -z "$owner" ]]; then owner="$uid"; first="$uid:$(gid_of "$dir"):$dir"
+        elif [[ "$uid" != "$owner" ]]; then printf 'UNSAFE:two:%s' "$dir"; return 0; fi
+      fi
+      if [[ ! -L "$dir" ]] && [[ -f "$dir" || ( -d "$dir" && ! -k "$dir" ) ]] && open_to_others "$dir" "$uid"; then
         printf 'UNSAFE:%s' "$dir"; return 0
       fi
     fi
     dir="$(dirname "$dir")"
   done
-  return 0
+  printf '%s' "$first"
+}
+
+# 0 when a .. in an absolute path comes after a part that does not exist.
+dotdot_after_missing() {
+  local rest="${1#/}" prefix="" comp
+  while [[ -n "$rest" ]]; do
+    comp="${rest%%/*}"
+    if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+    if [[ "$comp" == .. && ! -d "${prefix:-/}" ]]; then return 0; fi
+    prefix="$prefix/$comp"
+  done
+  return 1
+}
+
+# The absolute path without . and .., which is what root judges and then uses.
+# A .. is taken only after a directory that exists, with its links followed.
+# Fails for a .. after a missing part, or one behind another account's link:
+# what it leads to is then not for this run to say. Unchanged unless root.
+normal_path() {
+  local path="$1" rest out="" comp real
+  if [[ "$(id -u)" -ne 0 ]]; then printf '%s' "$path"; return 0; fi
+  [[ "$path" == /* ]] || path="$PWD/$path"
+  rest="${path#/}"
+  while [[ -n "$rest" ]]; do
+    comp="${rest%%/*}"
+    if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+    case "$comp" in
+      ''|.) ;;
+      ..)
+        if [[ -z "$out" ]]; then continue; fi
+        [[ -d "$out" ]] || return 1
+        real="$(cd -P -- "$out" 2>/dev/null && pwd -P)" || return 1
+        if [[ "$real" != "$out" && -n "$(controlling_user "$out")" ]]; then return 1; fi
+        out="${real%/*}";;
+      *) out="$out/$comp";;
+    esac
+  done
+  if has_ctrl "$out"; then return 1; fi
+  printf '%s' "${out:-/}"
 }
 
 # Who, other than root, decides what is at a path. Nothing unless this run is
 # root. Whoever owns a directory on the way can swap what is below it, so both
 # the path as typed and the path with its links resolved are walked, and so
-# are the places inside an install that the deploy writes to.
-controlling_user() {  # directory → what foreign_component prints, or nothing
+# are the places inside an install that the deploy writes to. Where the path,
+# or the nearest part of it that exists, is open to other accounts, even with
+# the sticky bit, they can put something there before root does: UNSAFE.
+# "temp" leaves that last rule out, for a directory used only with mktemp.
+controlling_user() {  # path [temp] → what foreign_component prints, or nothing
   [[ "$(id -u)" -eq 0 ]] || return 0
-  local abs="$1" path hit sub
+  local abs="$1" kind="${2:-}" path hit sub first="" last=""
   [[ "$abs" == /* ]] || abs="$PWD/$abs"
+  if has_ctrl "$abs"; then printf 'UNSAFE:a path with a control character'; return 0; fi
   while IFS= read -r path; do
-    if [[ "$path" == LOOP ]]; then printf 'UNSAFE:%s' "$abs"; return 0; fi
+    if [[ "$path" == LOOP ]] || dotdot_after_missing "$path"; then printf 'UNSAFE:%s' "$abs"; return 0; fi
+    last="$path"
     hit="$(foreign_component "$path")"
-    if [[ -n "$hit" ]]; then printf '%s' "$hit"; return 0; fi
+    case "$hit" in
+      '') ;;
+      UNSAFE:*) printf '%s' "$hit"; return 0;;
+      *)
+        if [[ -z "$first" ]]; then first="$hit"
+        elif [[ "${hit%%:*}" != "${first%%:*}" ]]; then printf 'UNSAFE:two:%s' "$path"; return 0; fi;;
+    esac
   done < <(paths_through_links "$abs")
+  if [[ -n "$first" ]]; then printf '%s' "$first"; return 0; fi
   # The install is root's. A place inside it that is not cannot be handed
   # over, and root does not write through it: printed as INSIDE:<place>.
   for sub in agents skills backups; do
@@ -1291,16 +1749,87 @@ controlling_user() {  # directory → what foreign_component prints, or nothing
       if [[ "$path" == LOOP || -n "$(foreign_component "$path")" ]]; then printf 'INSIDE:%s' "$abs/$sub"; return 0; fi
     done < <(paths_through_links "$abs/$sub")
   done
+  [[ "$kind" != temp ]] || return 0
+  while [[ ! -e "$last" && "$last" != "/" ]]; do last="$(dirname "$last")"; done
+  if [[ -d "$last" ]] && open_to_others "$last" 0; then printf 'UNSAFE:%s' "$last"; fi
   return 0
+}
+
+# 0 when this run may start a program found on PATH: as root, only one that no
+# other account can change.
+may_run() {  # command name
+  local path
+  path="$(command -v "$1" 2>/dev/null)" || return 0
+  [[ -n "$(controlling_user "$path")" ]] || return 0
+  warn "Not running $1: $path is not root's alone."
+  return 1
 }
 
 DEPLOYED=()     # installs this run deployed to
 RUN_FAILURE=0   # exit code for the end of a run in which an install was not deployed
 note_failure() { if [[ "$RUN_FAILURE" -eq 0 ]]; then RUN_FAILURE="$1"; fi; }
 
-# Deploy one install as the account it belongs to. Root keeps a copy of the
-# source and of this script that the account can read but not change, and
-# starts the deploy as that account: clean environment, an empty HOME, the
+# Close every descriptor above 2, so none of root's reaches another account.
+close_extra_fds() {
+  local f fd
+  if [[ -e /dev/fd/0 ]]; then
+    for f in /dev/fd/*; do
+      fd="${f##*/}"
+      if [[ "$fd" =~ ^[0-9]+$ ]] && [[ "$fd" -gt 2 ]]; then eval "exec $fd>&-" 2>/dev/null || true; fi
+    done
+  else
+    for ((fd = 3; fd < 1024; fd++)); do eval "exec $fd>&-" 2>/dev/null || true; done
+  fi
+}
+
+# Remove the C1 controls (U+0080 to U+009F, as UTF-8 writes them), the bidi
+# controls (U+202A to U+202E, U+2066 to U+2069) and every byte that is not
+# part of valid UTF-8. Without perl, no byte outside ASCII gets through:
+# the other tools read such bytes differently from one system to the next.
+strip_c1() {
+  if perl -e 1 >/dev/null 2>&1; then
+    LC_ALL=C perl -C0 -pe 's{ \xc2[\x80-\x9f] | \xe2\x80[\xaa-\xae] | \xe2\x81[\xa6-\xa9] | ( [\x00-\x7f] | \xc2[\xa0-\xbf] | [\xc3-\xdf][\x80-\xbf] | \xe0[\xa0-\xbf][\x80-\xbf]
+      | [\xe1-\xec\xee\xef][\x80-\xbf]{2} | \xed[\x80-\x9f][\x80-\xbf] | \xf0[\x90-\xbf][\x80-\xbf]{2}
+      | [\xf1-\xf3][\x80-\xbf]{3} | \xf4[\x80-\x8f][\x80-\xbf]{2} ) | .}{defined $1 ? $1 : ""}gsex'
+  else
+    LC_ALL=C tr '\200-\377' '?'
+  fi
+}
+
+# The copy for a hand-over. The stage is root's and cannot be listed by others.
+# The script in run/ is root's too: the account's primary group may read it,
+# and the account cannot change what it runs. It holds the installer only, so
+# it does not matter that the group may be shared. The source and the HOME
+# belong to the account alone. What root writes there is root's alone, and root
+# reads nothing back from the account's parts. All modes are set while the tree
+# is still root's, and the change of owner is the last thing root does to it,
+# without following links: afterwards the account could swap an entry for a
+# link. The stage stays closed (700, from mktemp) until then.
+# Called in a condition, where set -e is off: every step is chained.
+stage_copy() {  # stage, owner, group name or nothing, gid
+  local stage="$1" owner="$2" group="$3" gid="$4"
+  mkdir -p "$stage/src/scripts" "$stage/home" "$stage/run" \
+    && cp -R "$AGENTS_SRC" "$stage/src/agents" \
+    && { [[ ! -d "$SKILLS_SRC" ]] || cp -R "$SKILLS_SRC" "$stage/src/skills"; } \
+    && { [[ ! -d "$REPO_DIR/.claude-plugin" ]] || cp -R "$REPO_DIR/.claude-plugin" "$stage/src/.claude-plugin"; } \
+    && { [[ ! -f "$REPO_DIR/scripts/retired-agents.txt" ]] || cp "$REPO_DIR/scripts/retired-agents.txt" "$stage/src/scripts/"; } \
+    && cp "$SELF" "$stage/run/deploy_agents.sh" \
+    || return 1
+  if [[ -z "$group" ]] || ! chgrp "$group" "$stage/run" 2>/dev/null; then group="$gid"; fi
+  chgrp "$group" "$stage/run" "$stage/run/deploy_agents.sh" \
+    && chmod 750 "$stage/run" \
+    && chmod 640 "$stage/run/deploy_agents.sh" \
+    && ( umask 077; : > "$stage/out" && : > "$stage/log" && : > "$stage/pid" ) \
+    && chmod -R u=rX,go= "$stage/src" \
+    && chmod 700 "$stage/home" \
+    && chown -R -P "$owner:$group" "$stage/src" "$stage/home" \
+    && chmod 711 "$stage"
+}
+
+# Deploy one install as the account it belongs to. Root keeps a copy of this
+# script that the account can read but not change, gives it a copy of the
+# source that is its own and read-only, and starts the deploy as that account:
+# clean environment, an empty HOME, the
 # current directory at /, no terminal. A failure is recorded and the run goes
 # on to the next install.
 deploy_as_owner() {  # target, what controlling_user printed for it
@@ -1315,6 +1844,12 @@ deploy_as_owner() {  # target, what controlling_user printed for it
     banner "🎯 Target: $target"
     warn "Not deployed: ${anchor#INSIDE:} is a link to, or holds, files that are not root's alone, while the install is root's."
     warn "Root does not write through it. Make it a plain directory of root's, or run this script as the account that uses that install."
+    note_failure 4; return 0
+  fi
+  if [[ "$anchor" == UNSAFE:two:* ]]; then
+    banner "🎯 Target: $target"
+    warn "Not deployed: two accounts other than root control the path at ${anchor#UNSAFE:two:}, so the run cannot belong to either alone."
+    warn "Run this script as the account that uses that install."
     note_failure 4; return 0
   fi
   if [[ "$anchor" == UNSAFE:* ]]; then
@@ -1352,58 +1887,122 @@ deploy_as_owner() {  # target, what controlling_user printed for it
   banner "🎯 Target: $target (deployed as $who, its owner)"
   STAGE_DIR="$(mktemp -d /tmp/noe-deploy.XXXXXX)"   # /tmp: the account has to reach it
   local stage="$STAGE_DIR"
-  mkdir -p "$stage/src" "$stage/home"
-  cp -R "$AGENTS_SRC" "$stage/src/agents"
-  if [[ -d "$SKILLS_SRC" ]]; then cp -R "$SKILLS_SRC" "$stage/src/skills"; fi
-  if [[ -d "$REPO_DIR/.claude-plugin" ]]; then cp -R "$REPO_DIR/.claude-plugin" "$stage/src/.claude-plugin"; fi
-  cp "$SELF" "$stage/deploy_agents.sh"
-  # The copy stays root's: the account's group may read it, nobody may change
-  # it. Only an empty directory, its HOME for this run, belongs to the account.
-  chgrp -R "$gid" "$stage"
-  chmod -R u=rwX,g=rX,o= "$stage"
-  chown "$uid" "$stage/home"
-  chmod 700 "$stage/home"
+  # chown and chgrp get names where there are names: macOS has nobody as
+  # 4294967294, which BSD chown refuses as a number.
+  local owner_spec="${name:-$uid}" group_spec=""
+  if [[ -n "$name" ]]; then group_spec="$(id -gn "$name" 2>/dev/null || true)"; fi
+  if ! stage_copy "$stage" "$owner_spec" "$group_spec" "$gid"; then
+    cleanup_temp_stage
+    warn "Not deployed: the copy that $who would run could not be prepared."
+    note_failure 4; return 0
+  fi
 
   local -a args=(--claude-dir "$target" --staged-source "$stage/src")
   if [[ "$FORCE_WIPE" == true ]]; then args+=(--force-wipe); fi
-  if [[ "$WITH_OFFICIAL_SKILLS" == true ]]; then args+=(--with-official-skills); fi
+  # The invoking user's own install: it may look at the project it was run from.
+  if [[ -n "${SUDO_USER:-}" && "$(id -u "$SUDO_USER" 2>/dev/null || true)" == "$uid" ]]; then
+    args+=(--project-dir "$START_DIR")
+  fi
   # Nothing of root's environment reaches the account except these.
   local -a envs=(PATH="$PATH" HOME="$stage/home" USER="${name:-$uid}" LOGNAME="${name:-$uid}" TMPDIR=/tmp TERM=dumb)
-  local var rest
+  local var rest val secret official="$WITH_OFFICIAL_SKILLS"
   for var in LANG LC_ALL NOE_OFFICIAL_SKILLS_URL http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
     [[ -n "${!var:-}" ]] || continue
     # These values are command-line arguments, which every account can read.
-    # A user name, password or token in the address: only a bare user name in
-    # an ssh address of the skills repository is let through.
-    rest="${!var#*://}"; rest="${rest%%/*}"
-    if [[ "$rest" == *@* ]]; then
-      if [[ "$var" != NOE_OFFICIAL_SKILLS_URL || "${rest%%@*}" == *:* || ( "${!var}" == *://* && "${!var}" != ssh://* ) ]]; then
-        warn "$var holds a password or token; not passed to the deploy run as $who."; continue
+    # A proxy address with a user part, or any address with a query or a
+    # fragment, is held back. Of the skills mirror, a user part is let through
+    # only as a bare user name in an ssh or scp-like address. A token inside
+    # the path of an address cannot be told apart from the path.
+    val="${!var}"; secret=false
+    case "$var" in
+      LANG|LC_ALL) ;;
+      NOE_OFFICIAL_SKILLS_URL)
+        case "$val" in *[?#]*|http:/[!/]*@*|https:/[!/]*@*|*:///*@*) secret=true;; esac
+        rest="${val#*://}"; rest="${rest%%/*}"
+        if [[ "$rest" == *@* ]]; then
+          # A % could be an encoded : before a password.
+          if [[ "${rest%@*}" == *[:%@]* || ( "$val" == *://* && "$val" != ssh://* ) ]]; then secret=true; fi
+        fi;;
+      *) case "$val" in *[@?#]*) secret=true;; esac;;
+    esac
+    if [[ "$secret" == true ]]; then
+      warn "$var holds a password or token; not passed to the deploy run as $who."
+      # Without its mirror that run would fetch from the public source.
+      if [[ "$var" == NOE_OFFICIAL_SKILLS_URL && "$official" == true ]]; then
+        official=false
+        warn "Official skills were not installed for $who."
       fi
+      continue
     fi
-    envs+=("$var=${!var}")
+    envs+=("$var=$val")
   done
+  if [[ "$official" == true ]]; then args+=(--with-official-skills); fi
   # A new session, so the account's processes cannot reach root's terminal,
-  # and a time limit, so one install cannot hold up the rest.
+  # and so that all of them can be ended together.
   local -a wrap=()
+  local own_group=false
   if setsid --wait true >/dev/null 2>&1; then wrap+=(setsid --wait)
   elif command -v setsid >/dev/null 2>&1; then wrap+=(setsid)
-  elif command -v perl >/dev/null 2>&1; then wrap+=(perl -MPOSIX -e 'defined(POSIX::setsid()) or exit 125; exec @ARGV; exit 127' --)
+  elif perl -MPOSIX -e 1 >/dev/null 2>&1; then wrap+=(perl -MPOSIX -e 'defined(POSIX::setsid()) or exit 125; exec @ARGV; exit 127' --)
   elif { : </dev/tty; } 2>/dev/null; then
     cleanup_temp_stage
     warn "Not deployed: this run cannot start the deploy for $who away from root's terminal (it needs setsid or perl)."
     warn "Run this script as that account."
     note_failure 4; return 0
-  fi
-  if timeout -k 1 5 true >/dev/null 2>&1; then wrap+=(timeout -k 30 1800)
-  elif command -v timeout >/dev/null 2>&1; then wrap+=(timeout 1800); fi
+  else own_group=true; fi   # no terminal to leave, but still a group of its own
 
-  # Its output comes back through a pipe, without control characters, and is
-  # kept so that the overlap count can be read from it.
+  # Its output goes to a file of root's, so that a process left behind cannot
+  # hold the run up by keeping a pipe open. A watchdog limits the run to 30
+  # minutes. Test seam: NOE_HANDOFF_LIMIT (seconds), only with NOE_TEST=1.
+  local limit=1800 child started timed_out=false cap=4194304 size too_much=false
+  if [[ "${NOE_TEST:-}" == 1 && "${NOE_HANDOFF_LIMIT:-}" =~ ^[0-9]+$ ]]; then limit="$NOE_HANDOFF_LIMIT"; fi
+  HANDOFF_PIDFILE="$stage/pid"
+  if [[ "$own_group" == true ]]; then set -m; fi
   # The environment is emptied while still root, so the first process under
   # the account never holds root's variables.
-  ( cd / && env -i PATH="$PATH" TERM=dumb ${wrap[@]+"${wrap[@]}"} "${runner[@]}" env -i "${envs[@]}" bash "$stage/deploy_agents.sh" "${args[@]}" </dev/null 2>&1 ) \
-    | LC_ALL=C tr -d '\000-\010\013-\037\177' | tee "$stage/log" | { grep -v '^NOE-OVERLAPS: ' || true; } || code=$?
+  ( cd / || exit 1
+    close_extra_fds
+    exec env -i PATH="$PATH" TERM=dumb ${wrap[@]+"${wrap[@]}"} \
+      bash -c 'echo "$$" > "$1" && shift && exec "$@"' noe-handoff "$stage/pid" \
+      "${runner[@]}" env -i "${envs[@]}" bash "$stage/run/deploy_agents.sh" "${args[@]}" ) </dev/null >"$stage/out" 2>&1 &
+  child=$!
+  if [[ "$own_group" == true ]]; then set +m; fi
+  started=$SECONDS
+  while kill -0 "$child" 2>/dev/null; do
+    if (( SECONDS - started >= limit )); then
+      timed_out=true
+      end_handoff_group
+      kill -KILL "$child" 2>/dev/null || true
+      break
+    fi
+    size="$(wc -c 2>/dev/null < "$stage/out" || true)"; size="${size//[^0-9]/}"
+    if [[ -n "$size" ]] && (( size > cap )); then
+      too_much=true
+      end_handoff_group
+      kill -KILL "$child" 2>/dev/null || true
+      break
+    fi
+    sleep 0.2 2>/dev/null || sleep 1
+  done
+  wait "$child" 2>/dev/null || code=$?
+  end_handoff_group
+  HANDOFF_PIDFILE=""
+  if [[ "$timed_out" == true ]]; then
+    code=124
+    warn "The deploy run as $who reached the time limit of $limit seconds and was ended."
+  fi
+
+  # The output is shown without control characters and kept, so that the
+  # overlap count can be read from it.
+  { head -c "$cap" "$stage/out" || true; } \
+    | LC_ALL=C tr -d '\000-\010\013-\037\177' | strip_c1 | tee "$stage/log" | { grep -v '^NOE-OVERLAPS: ' || true; } || true
+
+  # Said after the output, so that it is not lost in it.
+  if [[ "$too_much" == true ]]; then
+    code=1
+    printf '\n'
+    warn "The deploy run as $who wrote more than 4 MB of output and was ended."
+  fi
 
   n="$(grep -Eo '^NOE-OVERLAPS: [0-9]{1,6}$' "$stage/log" 2>/dev/null | tail -n 1 | sed 's/^NOE-OVERLAPS: //' || true)"
   cleanup_temp_stage
@@ -1419,14 +2018,29 @@ deploy_as_owner() {  # target, what controlling_user printed for it
   return 0
 }
 
-cleanup_temp_stage() {
-  if [[ -n "$STAGE_DIR" ]]; then rm -rf "$STAGE_DIR"; STAGE_DIR=""; fi
-  return 0
-}
-
 main() {
-  # Root's temporary files go where no other account can swap them.
-  if [[ "$(id -u)" -eq 0 && -n "${TMPDIR:-}" && -n "$(controlling_user "$TMPDIR")" ]]; then export TMPDIR=/tmp; fi
+  local norm
+  if [[ "$(id -u)" -eq 0 ]]; then
+    # GIT_* variables carried over from another account (sudo -E, su without
+    # -) could point root's git at files and programs of that account, and the
+    # PERL ones could make root's perl load that account's code. No root run
+    # takes them.
+    local var dropped="" how="as root"
+    [[ -z "${SUDO_USER:-}" ]] || how="through sudo"
+    for var in $(compgen -v GIT_ || true) $(compgen -v PERL || true); do
+      unset "$var"; dropped="$dropped $var"
+    done
+    [[ -z "$dropped" ]] || info "Run $how: not using$dropped"
+    # Root's temporary files go where no other account can swap them.
+    if [[ -n "${TMPDIR:-}" ]]; then
+      if norm="$(normal_path "$TMPDIR")" && [[ -d "$norm" && -z "$(controlling_user "$norm" temp)" ]]; then
+        export TMPDIR="$norm"
+      else
+        info "TMPDIR ($TMPDIR) is not root's alone; using /tmp."
+        export TMPDIR=/tmp
+      fi
+    fi
+  fi
 
   # One install, handed over by a root run: the source is already here, and
   # the machine-wide checks belong to the run that handed it over.
@@ -1438,6 +2052,12 @@ main() {
     REPO_DIR="${STAGED_SOURCE%/}"
     AGENTS_SRC="$REPO_DIR/agents"
     SKILLS_SRC="$REPO_DIR/skills"
+    # The copy is read-only at its top. Below it, the modes are opened up so
+    # that what is installed stays writable by its owner.
+    local part
+    for part in "$AGENTS_SRC" "$SKILLS_SRC"; do
+      if [[ -d "$part" ]]; then chmod -R u=rwX,g=rX,o= "$part"; fi
+    done
     deploy_to_target "${CLAUDE_DIR_ARGS[0]}"
     exit 0
   fi
@@ -1458,12 +2078,36 @@ main() {
   # (git, semgrep, claude) reads its settings from HOME, and a .gitconfig can
   # name programs to run. They get root's own home instead.
   if [[ "$(id -u)" -eq 0 ]]; then
-    if [[ -n "${XDG_CONFIG_HOME:-}" && -n "$(controlling_user "$XDG_CONFIG_HOME")" ]]; then unset XDG_CONFIG_HOME; fi
-    if [[ -n "$(controlling_user "$HOME")" ]]; then
+    if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
+      if norm="$(normal_path "$XDG_CONFIG_HOME")" && [[ -z "$(controlling_user "$norm")" ]]; then
+        export XDG_CONFIG_HOME="$norm"
+      else
+        unset XDG_CONFIG_HOME
+      fi
+    fi
+    if norm="$(normal_path "$HOME")" && [[ -d "$norm" && -z "$(controlling_user "$norm")" ]]; then
+      export HOME="$norm"
+    else
       warn "HOME ($HOME) is not root's alone; using root's own home for git and the other tools this run starts."
       HOME="$(home_of root)"; export HOME="${HOME:-/root}"
     fi
+    # The same for the files git reads its own settings from.
+    local cfg
+    for cfg in "$HOME/.gitconfig" "$HOME/.config/git/config" ${XDG_CONFIG_HOME:+"$XDG_CONFIG_HOME/git/config"}; do
+      if [[ -n "$(controlling_user "$cfg")" ]]; then
+        warn "$cfg is not root's alone; git runs without root's global settings."
+        export GIT_CONFIG_GLOBAL=/dev/null
+        if ! git_has_config_global; then PRIVATE_GIT_HOME="$(mktemp -d "${TMPDIR:-/tmp}/noe-githome.XXXXXX")"; fi
+        break
+      fi
+    done
   fi
+
+  # From here on each target is the path, without . and .., that is judged.
+  local i
+  for ((i = 0; i < ${#targets[@]}; i++)); do
+    if norm="$(normal_path "${targets[i]}")"; then targets[i]="$norm"; fi
+  done
 
   banner "🍳 Mise en Place — Prepping the Kitchen"
   clone_or_update_repo
@@ -1477,6 +2121,11 @@ main() {
 
   local owner
   for t in "${targets[@]}"; do
+    if ! normal_path "$t" >/dev/null; then
+      banner "🎯 Target: $t"
+      warn "Not deployed: this path has a '..' after a part that does not exist, or behind a link of another account."
+      note_failure 4; continue
+    fi
     owner="$(controlling_user "$t")"
     if [[ -n "$owner" ]]; then deploy_as_owner "$t" "$owner"; else deploy_to_target "$t"; DEPLOYED+=("$t"); fi
   done

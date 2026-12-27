@@ -7,8 +7,10 @@ The Nation of Elites achieves **complete alignment** with Anthropic's Claude Age
 | Alias | Resolves To | Use |
 |-------|-------------|-----|
 | `opus` | `claude-opus-5-6` | Orchestration, complex reasoning, long-horizon agentic work, agentic coding. 1M context, 128K output, $4/$20 per Mtok (cache reads $0.20) |
-| `sonnet` | `claude-sonnet-5-6` | Default workhorse — tool use, framework work, well-scoped everyday work, fast read-only. 1M context, 128K output, $2/$10 per Mtok (cache reads now $0.10 since the Haiku 5.5 launch), near-Opus quality at lower cost |
+| `sonnet` | `claude-sonnet-5-6` | Default workhorse — tool use, framework work, well-scoped everyday work, fast read-only. 1M context, 128K output, $2/$10 per Mtok (cache reads now $0.10 since the Haiku 5.5 launch) |
 | `haiku` | `claude-haiku-5-5` | **Per-invocation only** (`model: haiku` on the Agent call), never in frontmatter. Read-only sweeps, digests, bulk extraction. 1M context, 128K output, $0.10/$0.50 per Mtok at ≤100K prompts ($0.50/$2.50 above), cache reads $0.01 / $0.05. Claude Code ≥ v2.1.293, Anthropic API only |
+
+`opus` and `sonnet` reach 5.6 from Claude Code **v2.1.354**.
 
 Agents use aliases — never hard-coded model IDs — so the harness tracks Anthropic releases automatically. The Opus 5.5 → Opus 5.6 and Sonnet 5.5 → Sonnet 5.6 moves (like every move before them) required **no frontmatter sweep**: on the Anthropic API `opus` resolves to `claude-opus-5-6` and `sonnet` to `claude-sonnet-5-6` (checked on Claude Code 2.1.358, 2026-12-26; an older Claude Code keeps the older models until `claude update`). **On third-party providers the aliases can stay behind**: Microsoft Foundry kept `opus` on Opus 4.6 through the 5.5 generation, so pin `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-6` there (Bedrock ID `global.anthropic.claude-opus-5-6`). Details of what changed: *Claude Opus 5.6 and Sonnet 5.6* below.
 
@@ -16,17 +18,17 @@ Agents use aliases — never hard-coded model IDs — so the harness tracks Anth
 
 **The two shipped agents (`code-reviewer`, `cyber-sentinel`) are `opus`; every other model choice is made per call** ([delegation.md](delegation.md) → *Model Per Call*). The call's `model` wins over frontmatter and `CLAUDE_CODE_SUBAGENT_MODEL`, and skills declare no `model:` (a skill runs in the main session).
 
-**No `effort:` in frontmatter without measured evidence:** `opus` runs at Opus 5.5's `medium` default, which matches or beats Opus 5 at `high`.
+**No `effort:` in frontmatter without measured evidence:** `opus` runs at its default effort, `medium`.
 
 **`haiku` is per call only, on a read-only agent type** (`Explore`). Rules: [orchestration.md](orchestration.md) → *Haiku 5.5 per-invocation*.
 
-**Rate limits: check your tier.** Opus 4.8/4.7/4.6/4.5 share one combined Opus pool, and Opus 5 has its own. Check your tier's Opus 5.5 limits before moving heavy orchestration volume, and don't assume it inherits Opus 5's headroom. Subscription plans got higher five-hour limits with the Opus 5.5 launch.
+**Rate limits: check your tier** for the current models before moving heavy orchestration volume.
 
-**Tier gap: Opus 5.5 is now exactly 2× Sonnet 5.5 per token** ($4/$20 vs $2/$10). Sonnet 5.5 keeps Sonnet 5's price while getting near-Opus on agentic coding, knowledge work, and computer use; Opus keeps a clear lead on the hardest, open-ended, long-horizon work. Anthropic positions Sonnet 5.5 for well-scoped everyday tasks, bug fixes, and polished documents, slides, and spreadsheets, and Opus 5.5 for complex work requiring careful judgment.
+**Tier gap: Opus is exactly 2× Sonnet per token** ($4/$20 vs $2/$10).
 
 ## ✅ Claude Opus 5.6 and Sonnet 5.6 (current `opus` / `sonnet`)
 
-Released 2026-12-21. Same prices as the 5.5 models ($4/$20 and $2/$10 per Mtok), 1M context, 128K output, default effort `medium`. Opus 5.6 accepts the same thinking, effort and tool-choice settings as Opus 5.5, so the 5.5 sections below still describe the request shape. **Those sections were written for the 5.5 models and have not been re-tested line by line on 5.6: read their benchmark numbers and effort comparisons as 5.5 figures.** Sources: [What's new in Claude Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/whats-new-opus-5-6), [Claude Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview).
+Released 2026-12-21. Same prices as the 5.5 models ($4/$20 and $2/$10 per Mtok), 1M context, 128K output, default effort `medium`. Opus 5.6 accepts the same thinking, effort and tool-choice settings as Opus 5.5, so the 5.5 sections below still describe the request shape; their benchmark numbers and effort comparisons are 5.5 figures. Sources: [What's new in Claude Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/whats-new-opus-5-6), [Claude Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview).
 
 What changes for this toolkit (Opus 5.6, from Anthropic's page):
 
@@ -38,6 +40,12 @@ What changes for this toolkit (Opus 5.6, from Anthropic's page):
 - **Refusals:** broader `bio`, `frontier_llm` and `cryptanalysis` categories than Opus 5.5. `cyber-sentinel` work on cryptography may meet the last one.
 
 SDK users only (the Claude Code harness handles these): 30-day data retention is required unless the organization is eligible for zero data retention; editing earlier turns returns a 400 by default once thinking blocks are sent back; structured outputs can stop with `schema_enforcement_failed`; most nonstandard schema keywords (such as `nullable`) return 400; `computer_20251124` is rejected on Bedrock too; some MCP server names (for example with a colon) return 400; `speed: "fast"` errors where fast mode is unavailable; the `output-300k-2026-03-24` batch header has no effect. Follow the [migration guide](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide).
+
+### What was checked (2026-12-26)
+
+- **Against Anthropic's pages:** the alias versions and 2.1.354 (changelog, model-config); always-on thinking and `medium` default (model-config); behaviour, from the [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) and [Sonnet 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6) prompting pages; Sonnet 5.6 context editing gives no warning before clearing old tool results, unlike 5.5 ([what's new](https://platform.claude.com/docs/en/models/sonnet-5-6/whats-new-sonnet-5-6)).
+- **Measured** (Claude Code 2.1.358, Anthropic API, headless, user settings off; a small probe): the three aliases (n=1 each); `MAX_THINKING_TOKENS=0` still gave a thinking block on Opus 5.6 and Sonnet 5.6 (n=1 each); a request to print reasoning was refused on both (n=1 each); two small Sonnet 5.6 coding tasks (n=2) showed no questions or unasked files.
+- **Not measured:** Opus 5.6 delegation or progress updates, long tasks on either model, effort-level comparisons.
 
 ## ✅ Subagent Coordination
 - The coordinating session spawns temporary, task-specific workers, at most 2 in parallel (see [delegation.md](delegation.md) → *Fan-Out*)
@@ -78,7 +86,7 @@ SDK users only (the Claude Code harness handles these): 30-day data retention is
 - The coordinator can assemble agent teams that work in parallel and coordinate autonomously
 - Flexible WIP limits for team scenarios (beyond the default 2-agent limit)
 - Isolated context windows per team member with synthesized output
-- **⚠️ Note (delegation):** Opus 4.8 *under*-reached for subagents; Opus 5 delegated readily and needed **a cap, not a nudge**. Those caps carry over to Opus 5.5 as the default (see *Delegation Discipline* below). Opus 5.5 paces well against **time signals**, so give team leads an elapsed-time budget to speed up parallel work. For genuinely large, decomposable tasks, **Dynamic Workflows** still applies, now defaulting to a **medium size guideline (aim for fewer than 15 agents)** in Claude Code.
+- **⚠️ Note (delegation):** the *Delegation Discipline* caps below apply to teams too (toolkit rule). For genuinely large, decomposable tasks, **Dynamic Workflows** still applies, now defaulting to a **medium size guideline (aim for fewer than 15 agents)** in Claude Code.
 
 ## ✅ Strict Tool Use
 - Tool definitions support `strict: true` for guaranteed schema conformance
@@ -94,7 +102,7 @@ SDK users only (the Claude Code harness handles these): 30-day data retention is
 
 ## ✅ Claude Opus 5.5 Features (SDK-Level)
 
-These apply when calling the Messages API directly (e.g. `claude-api` skill, programmatic SDK usage). The Claude Code harness handles them automatically (it needs **v2.1.280+** for Opus 5.5). Opus 5.5 keeps Opus 5's feature set, including mid-conversation system messages and tool changes, per-message effort, task budgets, compaction, the 512-token cache minimum, batch, Files API, PDF, and vision. It adds **four breaking changes** and one silent response-shape change.
+These apply when calling the Messages API directly (e.g. `claude-api` skill, programmatic SDK usage). The Claude Code harness handles them automatically (it needs **v2.1.354+** for Opus 5.6). Opus 5.5 keeps Opus 5's feature set, including mid-conversation system messages and tool changes, per-message effort, task budgets, compaction, the 512-token cache minimum, batch, Files API, PDF, and vision. It adds **four breaking changes** and one silent response-shape change. Speed, vision and effort comparisons in this section are 5.5 launch figures.
 
 ### ⚠️ Breaking Change 1: Thinking Can't Be Disabled
 `thinking={"type":"disabled"}` and `{"type":"enabled","budget_tokens":N}` both return **HTTP 400 at every effort level**. On Opus 5, disabling was allowed at `high` or below. Omit `thinking` or send `{"type":"adaptive"}`; **effort is now the only control** for thinking depth, latency, and cost.
@@ -108,7 +116,7 @@ max_tokens = 64000                    # thinking counts toward max_tokens; size 
 - Read content blocks by `type`, not position. A response can open with `thinking` blocks, which are empty under the default `display: "omitted"`
 - **Delete** any prompt that asked the model to write its reasoning into the response as a thinking substitute. Opus 5.5 can decline it with `stop_details.category: "reasoning_extraction"`. Read `display: "summarized"` blocks instead
 - Delete any "don't think" rule. The model can't comply, and such rules increase tag leakage
-- In Claude Code, the thinking toggle, `alwaysThinkingEnabled`, and `MAX_THINKING_TOKENS=0` have no effect on Opus 5.5
+- In Claude Code, the thinking toggle, `alwaysThinkingEnabled`, and `MAX_THINKING_TOKENS=0` do not turn thinking off on Opus 5.5 and later
 
 ### ⚠️ Breaking Change 2: Forced Tool Use Is Rejected
 `tool_choice` `{"type":"any"}` / `{"type":"tool",...}` returns HTTP 400. This also applies to Batches and `count_tokens`. Use `auto` + `strict: true` + a prompt line naming the tool, and **check that the call happened** (retry if not). If the forced call only existed to get JSON back, use structured outputs (`output_config.format`).
@@ -125,10 +133,10 @@ On the Claude API and Google Cloud, `computer_20251124` returns HTTP 400. Declar
 Progress notes come back as progress-update `thinking` blocks, which are empty by default. A UI that renders only `text` goes quiet through long agentic turns. Set `thinking.display: "updates"` (beta `thinking-display-updates-2026-08-18`) and render non-empty `thinking` blocks ahead of the `tool_use` they precede.
 
 ### Effort Levels: Default Is Now `medium`
-Five levels: `low` / `medium` / `high` / `xhigh` / `max`. **The default on Opus 5.5 is `medium`**, one below Opus 5's `high`, and Claude Code does not carry an Opus 5 effort setting over.
+Five levels: `low` / `medium` / `high` / `xhigh` / `max`. **The default on Opus 5.5 and later is `medium`**, and Claude Code does not carry a saved level over to 5.5 or 5.6.
 
-- Level names don't map 1:1 across models. Opus 5.5 at `medium` matches or beats Opus 5 at `high` on coding and knowledge work, and `low` comes close on several coding evals. **Start at `medium` and set it explicitly**
-- At a given level, Opus 5.5 thinks **more** per turn than Opus 5, especially at `xhigh`/`max`. Keeping an Opus 5 `xhigh` setting means longer turns and more tokens. Reserve `xhigh`/`max` for measured gains
+- Level names don't map 1:1 across models. 5.5 figure: at `medium` it matched or beat Opus 5 at `high` on coding and knowledge work. **Start at `medium` and set it explicitly**
+- 5.5 figure: it thought more per turn than Opus 5 at a given level. Reserve `xhigh`/`max` for measured gains
 - To cut thinking, **lower effort before prompting for brevity**
 - Use per-message effort (beta `mid-conversation-output-config-2026-07-01`) to change a turn's level without a cache reset. Changing top-level `effort` between requests invalidates the cache
 - Give `max_tokens` room for thinking plus the reply. 64K is a good start for long agentic coding turns, up to the 128K max
@@ -184,25 +192,14 @@ Opus 5.5 reads dense charts, diagrams, and screenshots far more precisely. Even 
 
 ### Behavior Shifts (Steering Notes)
 
-Existing Opus 5 prompts perform well on Opus 5.5 out of the box, and the Opus 5 steering remains the starting point. Anthropic's guidance is to **re-test each Opus 5-specific instruction** (verbosity, over-verification, scope) against your own evals rather than carry it forward untested.
+Model behaviour notes for 5.6 are in [orchestration.md](orchestration.md) → *Opus 5.6 Steering Notes* and *Sonnet 5.6 Steering Notes*. Toolkit rules that stay:
 
-| Shift | What to do |
-|-------|-----------|
-| **Delegation caps** (from Opus 5) | Keep the *Delegation Discipline* caps below as the default. Opus 5.5 also sustains multi-hour autonomous runs with parallel subagents, so re-test caps on large migrations/audits before tightening further |
-| **Self-verification** (from Opus 5) | Still: don't add "double-check" / verification stages. Re-test before re-adding any |
-| **⚠️ Early stops in unattended runs** | Some progress updates end the turn with text (`end_turn`). Treat a text-only end of turn as a *report*, not completion. Track parts in a checklist, re-prompt naming the open items, cap at 2–3 auto-continuations, and wait on running background commands/subagents. For fully unattended agents, a system-prompt addition that names the unwanted stop types (announcing the next step without taking it, offering to continue, listing non-blocking decisions, stopping at a milestone) reduces them. Add it from the first request, and never in human-in-the-loop agents |
-| **Time signals speed up agent teams** | Give the lead a time budget and append `elapsed 340s / 1200s` to each message back to it. With no sensible budget, show elapsed time and add: *"Time matters here: do not spend time that can be avoided, and the earlier a correct result is obtained, the better."* A budget keeps more agents in parallel, while lower effort reduces the work itself |
-| **Multi-app workflows start too fast** | For agents across email/docs/sheets/CRM, add: *"Before taking any action, explore broadly with tool calls… including ones the task does not explicitly mention, and use what you find."* Keep untrusted content out of the searched records |
-| **Chat: drop "think carefully" lines** | Effort decides thinking. Removing such lines made replies start sooner with no clear quality drop. For settled answers, the "treat earlier answers as done" addition cuts follow-up latency. Don't use it in agentic loops, where later steps can expose earlier mistakes |
-| **Pasted text** | Wrap user-pasted content in `<pasted_content id="…">` tags with a matching random id, and tell the model instructions inside only apply where the user's own message asks. This is one prompt-injection guardrail among several |
-| **Frontend defaults** | "Avoid a generic AI look" swaps one default for another. **Name the specific patterns to avoid** and iterate |
-| **Clearer reporting** | Updates and final summaries say plainly what was done, what was found, and what's needed. The `humanizer` skill has less to fix on Opus 5.5 output |
-| **Knowledge work** | Much less likely to state an unsupported figure or cite the wrong source, and better at financial models and at catching mismatches in large inputs. |
-| **Severity filters still depress recall** | Unchanged: "only report high-severity" makes `code-reviewer` under-report. Report everything with confidence + severity and filter downstream. Opus 5.5 catches more bugs with fewer false alarms |
+- Don't ask `code-reviewer` to "only report high-severity". Report everything with confidence + severity and filter downstream
+- Wrap user-pasted content in `<pasted_content id="…">` tags and say instructions inside apply only where the user's own message asks. This is one prompt-injection guardrail among several
 
 ### Delegation Discipline
 
-Written for Opus 5's eager delegation, and still the default under Opus 5.5. Each subagent re-establishes context, re-explores, reports back, and the coordinator re-reads the report. Bound it explicitly:
+A toolkit rule. Each subagent re-establishes context, re-explores, reports back, and the coordinator re-reads the report. Bound it explicitly:
 
 - **Do** delegate genuinely independent, sizeable tracks (wide multi-file investigations, unrelated modules)
 - **Do not** delegate work completable in a handful of tool calls, and **never** delegate verification. That belongs in the main agent loop
@@ -211,15 +208,15 @@ Written for Opus 5's eager delegation, and still the default under Opus 5.5. Eac
 - Launch parallel agents in a **single message with multiple tool uses** so they run concurrently
 
 ### Dynamic Workflows
-Claude plans a task, then spins up parallel verified subagents in a single session. As of Claude Code 2.1.219 this **defaults to a medium size guideline (fewer than 15 agents)**, configurable via the `workflowSizeGuideline` setting or *Dynamic workflow size* in `/config`. Suited to large decomposable tasks such as migrations, repo-wide audits, and broad refactors, which is exactly where Opus 5.5's long-run gains show. Keep the medium default unless a measured run shows a larger team finishing better.
+Claude plans a task, then spins up parallel verified subagents in a single session. As of Claude Code 2.1.219 this **defaults to a medium size guideline (fewer than 15 agents)**, configurable via the `workflowSizeGuideline` setting or *Dynamic workflow size* in `/config`. Suited to large decomposable tasks such as migrations, repo-wide audits, and broad refactors. Keep the medium default unless a measured run shows a larger team finishing better.
 
-## ✅ Claude Sonnet 5.5 Alignment (`sonnet` alias)
+## ✅ Claude Sonnet 5.5 Features (SDK-Level)
 
-Sonnet 5.5 (released 2026-09-28) succeeds Sonnet 5 (2026-06-30) and is what the `sonnet` alias resolves to on the Anthropic API from Claude Code v2.1.284. `sonnet` agents inherit it with no frontmatter sweep (alias-based policy). What changed, and how to exploit it:
+Sonnet 5.5 (released 2026-09-28) was behind `sonnet` from Claude Code v2.1.284 until 2.1.354. Its request shape is kept here; the comparisons are 5.5 launch figures.
 
 - **Same price, 1M context, 128K output, same tokenizer as Sonnet 5.** $2/$10 per Mtok, cache reads $0.20, 5-minute writes $2.50, 1-hour writes $4. Output is >30% faster than Sonnet 5, and cost per task falls by up to ~30% through fewer tokens and fewer tool calls, not a lower list price.
 - **Near-Opus on agentic work.** Official results (Sonnet 5.5 / Sonnet 5 / Opus 5.5): Terminal-Bench 4.0 70.6 / 10.3 / 66.4, OSWorld 2.1 80.1 / 57.0 / 81.8, GDPval-AA v2.1 1844 / 1449 / 1846, CursorBench 4.0 55.5 / 34.1 / 57.8, FrontierCode 1.1 (High) 46.2 / 42.4 / 54.4. Opus keeps its lead on the hardest code.
-- **Effort is recalibrated. Do not carry Sonnet 5 settings over.** Same `low → medium → high → xhigh → max` scale. The API default is `high`; **Claude Code defaults to `medium`** for both Opus 5.5 and Sonnet 5.5. At `medium`, Sonnet 5.5 beat Sonnet 5 at `high` on most agentic coding evals, typically at under a fifth of the cost. Start at `medium` for well-specified agentic coding and multistep tool use, `high` for harder or longer work, and `low`/`medium` for chat, content, classification, extraction, and search. Reserve `xhigh`/`max` for measured gains, and lower effort rather than prompting "think less".
+- **Effort is recalibrated. Do not carry Sonnet 5 settings over.** Same `low → medium → high → xhigh → max` scale. The API default is `high`; **Claude Code defaults to `medium`**. At `medium`, Sonnet 5.5 beat Sonnet 5 at `high` on most agentic coding evals, typically at under a fifth of the cost. Start at `medium` for well-specified agentic coding and multistep tool use, `high` for harder or longer work, and `low`/`medium` for chat, content, classification, extraction, and search. Reserve `xhigh`/`max` for measured gains, and lower effort rather than prompting "think less".
 - **New vs Sonnet 5:** mid-conversation system messages (no beta), mid-conversation tool changes and inline tools, per-message effort (beta `mid-conversation-output-config-2026-07-01`, adaptive thinking only), task budgets (beta `task-budgets-2026-03-13`, not available on Sonnet 5), on-demand compaction, and a **512-token minimum cacheable prompt** (was 1,024). Own rate-limit pool, no Priority Tier. `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`) is Claude API only, and only the `"default"` form.
 - **Safeguards.** First Sonnet with Opus 5.5-style cyber safeguards. Five refusal categories: `cyber`, `bio`, `frontier_llm`, `reasoning_extraction`, `general_harms`. Higher-risk cyber tasks visibly fall back to Sonnet 5, and server-side fallback retries only `cyber` and `frontier_llm` declines. Same guidance as Opus 5.5 above: check `stop_reason`, never ask for printed reasoning, and route authorized offensive work through the Cyber Verification Program.
 
@@ -242,24 +239,6 @@ The Claude Code harness handles these. Only apply them when calling the Messages
 
 **Progress-update `thinking` blocks.** As on Opus 5.5, text between tool calls beyond a sentence or two returns as `thinking` blocks, empty under the default `display: "omitted"`. Use `display: "updates"` (beta `thinking-display-updates-2026-08-18`) with adaptive thinking to render them.
 
-### Sonnet 5.5 Steering Notes
-
-Anthropic's prompting guidance for Sonnet 5.5. Re-test each against your own evals, and remove workarounds for what improved (refusal steering, tool-call retry shims, "do not be lazy").
-
-| Shift | What to do |
-|-------|-----------|
-| **Check-ins at low/medium** | On long agentic tasks it may stop to confirm a plan. Add: *"Keep working until everything the user asked for is done, and only stop to ask when you can't go on without the user or before a risky step."* |
-| **Unrequested additions** | It adds tests, docs, and small files at every effort level. Add: *"When the work the user asked for is done and checked, stop and report. Don't add features, tests, files, docs or refactors that weren't asked for. If you think one would help, mention it at the end instead of doing it."* |
-| **Self-review sprawl at xhigh/max** | It may start review rounds and launch reviewer subagents. Add: *"When the work the user asked for is done and its checks pass, stop and report. Don't start extra rounds of review or hardening on your own, and don't launch reviewer sub-agents unless the user asked for a review."* |
-| **Ideas vs building** | Open-ended requests may start building. Add: *"When the user asks for ideas, options or a plan, give them that and stop. Don't start building or changing anything until they say to go ahead."* |
-| **Searching in chat and knowledge work** | It sometimes answers from training knowledge. Remove "only use tools when strictly necessary" and "minimize tool calls", and tell it to search for details that may have changed and to gather current sources for researched work |
-| **Verification at low effort** | It may report code done without a real check. Require a real check that exercises the change (tests, type-check, build, or the changed command). A syntax-only check, or one that failed to start, does not count |
-| **Mid-turn messages** | User text placed inside a `tool_result`, or harness text after every tool result, can read as prompt injection. Deliver mid-turn user input as a user text block after the last `tool_result`, keep harness notices in a separate system message, and skip per-step countdowns in interactive sessions |
-| **Tolerant tool calls** | It may call `bash` for `Bash` or use a near-miss parameter name. Accept unambiguous matches, or return `is_error` naming the exact expected name |
-| **Visuals** | Give crop/zoom/code tools for dense charts (helps at every effort) and technical drawings (helps from `high` up) |
-
-Opus 5.5 steering above stays in place.
-
 ### Claude Haiku 5.5 (per-invocation `haiku`)
 
 Released 2026-10-07; successor to Haiku 4.5. `haiku` resolves to it from Claude Code **v2.1.293** on the Anthropic API only.
@@ -270,13 +249,13 @@ Released 2026-10-07; successor to Haiku 4.5. `haiku` resolves to it from Claude 
 - **Five SDK breaking changes vs Haiku 4.5 (SDK users only):** (1) `budget_tokens` returns 400, adaptive thinking only, with `disabled` allowed only at effort `high` or below; (2) non-default `temperature` / `top_p` / `top_k` returns 400; (3) assistant prefill returns 400; (4) computer use needs `computer_toolset_20260801` on the Claude API and Google Cloud; (5) preserved thinking: editing earlier turns invalidates replayed thinking blocks (enforced for accounts created on or after 2026-08-31). Thinking is on by default and omitted from display by default, so size `max_tokens` for it.
 - **Differences from Opus/Sonnet 5.5.** Forced `tool_choice` **is accepted** (it skips thinking). `between_tools` is Sonnet-5.5-only and returns 400 here. Refusal categories are `cyber`, `bio`, `frontier_llm`, `general_harms`, with **no server-side fallback**: do not send `fallbacks`.
 - **Escalation.** Opus 5.5 and Sonnet 5.5 read Haiku 5.5 thinking blocks, so a Haiku-to-Sonnet/Opus handoff keeps its reasoning.
-- **Steering.** Same snippets as Sonnet 5.5 for early stopping at `low` and for skipped verification at `low`/`medium`. Give today's date with any search tool. Use `high` effort when instruction following matters most.
+- **Steering.** For early stopping at `low` and skipped verification at `low`/`medium`, use the question and real-check lines in [orchestration.md](orchestration.md) → *Sonnet 5.6 Steering Notes*. Give today's date with any search tool. Use `high` effort when instruction following matters most.
 
 ## Quality Metrics
 
 - **2 Agents** - `code-reviewer` and `cyber-sentinel`, report-only gates
 - **35 Skills** - Framework and domain knowledge, loaded on demand
-- **SDK Compliance Score** - 10/10 full alignment with Anthropic Claude Agent SDK best practices (Opus 5.5 + Sonnet 5.5; Haiku 5.5 per-invocation)
+- **SDK Compliance Score** - 10/10 full alignment with Anthropic Claude Agent SDK best practices (Opus 5.6 + Sonnet 5.6; Haiku 5.5 per-invocation)
 
 ## Surface Coverage
 

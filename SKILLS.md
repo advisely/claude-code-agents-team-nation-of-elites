@@ -348,6 +348,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Items run one at a time in priority order and close only with proof; other problems are reported, not fixed
   - Only the user can change the scope, by sending `approve scope: <ID>` or `unlock scope`
   - Does not finish a cycle until what stays open is recorded in `KNOWN_ISSUES.md`, or you are told that nothing is (v5.1.0)
+  - Reads an approval strictly and tells back how it read it; does not finish while a file inside the scope is uncommitted (v5.2.0)
   - Covers model routing by alias, build and verify order, audit tools, cleanup, status tables, and stop conditions
   - Starting it authorizes commit, merge, push, deploy, and tag for the locked items once the gate passes; edit section 4 to change that
   - Works in Bash, Git Bash, and PowerShell; needs Node 18+ and git. Tests: `node --test skills/release-cycle/scripts/scope.test.mjs`
@@ -730,6 +731,9 @@ Before installing a skill:
 
 ### ✅ v5.1 (Released)
 - `release-cycle` reads `KNOWN_ISSUES.md` when a release is planned and does not finish a cycle until what stays open is recorded there (`finish --nothing-open` when nothing is)
+
+### ✅ v5.2 (Released)
+- The known issues recorded up to v5.1 are closed: the lock reads approvals strictly, the deploy scripts are hardened and tested on Linux, macOS and Windows runners, and every workflow skill records what stays open in `KNOWN_ISSUES.md`
 
 ### Next
 - Work down [KNOWN_ISSUES.md](KNOWN_ISSUES.md) release by release

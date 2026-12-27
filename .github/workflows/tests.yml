@@ -1,0 +1,81 @@
+# Runs the deploy and scope-lock test suites on the three systems the toolkit
+# supports. Kept small on purpose: it starts only when a script, a test or this
+# file changes, or when started by hand, and a newer run cancels an older one.
+name: tests
+
+on:
+  push:
+    paths:
+      - "scripts/**"
+      - "skills/release-cycle/scripts/**"
+      - ".github/workflows/tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Static checks
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+          shellcheck -S warning scripts/*.sh
+          bash scripts/check-version-consistency.sh
+      - name: Scope lock tests
+        run: node --test skills/release-cycle/scripts/scope.test.mjs
+      - name: Deploy tests, as a normal user
+        run: bash scripts/test-deploy.sh
+      - name: Deploy tests, as root (hand-over to another account)
+        run: |
+          sudo -H git config --global --add safe.directory "$PWD"
+          sudo -H bash scripts/test-deploy.sh
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tools on this runner
+        run: |
+          sw_vers
+          /bin/bash --version | head -1
+          bash --version | head -1
+          for t in setsid timeout runuser setpriv perl python3 node; do printf '%s: ' "$t"; command -v "$t" || echo missing; done
+      - name: Scope lock tests
+        run: node --test skills/release-cycle/scripts/scope.test.mjs
+      - name: Deploy tests, as a normal user (stock Bash 3.2)
+        run: /bin/bash scripts/test-deploy.sh
+      - name: Deploy tests, as root (hand-over to another account)
+        run: |
+          sudo -H git config --global --add safe.directory "$PWD"
+          sudo -H /bin/bash scripts/test-deploy.sh
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scope lock tests
+        run: node --test skills/release-cycle/scripts/scope.test.mjs
+      - name: Deploy tests, Windows PowerShell 5.1, elevated
+        shell: cmd
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\test-deploy.ps1
+      - name: Deploy tests, PowerShell 7, elevated
+        shell: cmd
+        run: pwsh.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\test-deploy.ps1

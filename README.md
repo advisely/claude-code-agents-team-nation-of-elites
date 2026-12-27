@@ -11,7 +11,7 @@ Take work from concept to production with skills loaded on demand and roles writ
 [![Agents](https://img.shields.io/badge/agents-2-blueviolet?style=for-the-badge&logo=robot&logoColor=white)](docs/rules/delegation.md)
 [![Skills](https://img.shields.io/badge/skills-35-green?style=for-the-badge&logo=bookopen&logoColor=white)](SKILLS.md)
 [![License](https://img.shields.io/badge/license-MIT-orange?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE.md)
-[![Version](https://img.shields.io/badge/version-5.1.0-red?style=for-the-badge&logo=semanticrelease&logoColor=white)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-5.2.0-red?style=for-the-badge&logo=semanticrelease&logoColor=white)](CHANGELOG.md)
 [![Opus](https://img.shields.io/badge/Claude_Opus-5.6-9B59B6?style=for-the-badge&logo=anthropic&logoColor=white)](https://platform.claude.com/docs/en/models/opus-5-6/overview)
 [![Sonnet](https://img.shields.io/badge/Claude_Sonnet-5.6-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://platform.claude.com/docs/en/models/sonnet-5-6/overview)
 [![Haiku](https://img.shields.io/badge/Claude_Haiku-5.5-2E86C1?style=for-the-badge&logo=anthropic&logoColor=white)](https://www.anthropic.com/claude-haiku-5-5)
@@ -240,8 +240,8 @@ Full rules: [docs/rules/delegation.md](docs/rules/delegation.md).
 
 | Feature | Description |
 |:---|:---|
-| **[Claude Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview)** | `opus` alias resolves to `claude-opus-5-6` on the Anthropic API (released 2026-12-21). Long-running agentic coding and knowledge work at $4/$20 per Mtok, 1M context, 128K output. Thinking always on, **default effort `medium`**, same thinking, effort and tool-choice settings as Opus 5.5. Both gate agents run on it |
-| **[Claude Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview)** | `sonnet` alias resolves to `claude-sonnet-5-6` on the Anthropic API (released 2026-12-21) — the default workhorse at $2/$10 per Mtok (Opus is exactly 2×), 1M context, 128K output, **default effort `medium`**. On Bedrock, Vertex, Foundry, and Claude Platform on AWS check what the alias resolves to and pin `ANTHROPIC_DEFAULT_SONNET_MODEL` |
+| **[Claude Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview)** | `opus` alias resolves to `claude-opus-5-6` (Claude Code v2.1.354+, Anthropic API; released 2026-12-21). Long-running agentic coding and knowledge work at $4/$20 per Mtok, 1M context, 128K output. Thinking always on, **default effort `medium`**, same thinking, effort and tool-choice settings as Opus 5.5. Both gate agents run on it |
+| **[Claude Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview)** | `sonnet` alias resolves to `claude-sonnet-5-6` (Claude Code v2.1.354+, Anthropic API; released 2026-12-21) — the default workhorse at $2/$10 per Mtok (Opus is exactly 2×), 1M context, 128K output, **default effort `medium`**. On Bedrock, Vertex, Foundry, and Claude Platform on AWS check what the alias resolves to and pin `ANTHROPIC_DEFAULT_SONNET_MODEL` |
 | **[Claude Haiku 5.5](https://www.anthropic.com/claude-haiku-5-5)** | `haiku` alias resolves to `claude-haiku-5-5` (Claude Code v2.1.293+, Anthropic API) — **per-invocation only**, never in frontmatter (both shipped agents are `opus`). $0.10/$0.50 per Mtok at ≤100K-token prompts (20× cheaper than Sonnet), 1M context, 128K output, fastest Claude model at standard speed. The coordinator passes `model: haiku` for read-only sweeps, log/CI digests, bulk extraction or classification, and council pre-reads. Terminal-Bench 4.0 39.2% vs Sonnet 5.5's 70.6% at its launch, so never for edits, review, security, or architecture. Third-party providers: pin `ANTHROPIC_DEFAULT_HAIKU_MODEL` |
 | **Subagent Coordination** | Parallel processing with isolated context windows; background by default, nested to depth 3. [delegation.md](docs/rules/delegation.md) allows at most 2 workers in parallel |
 | **Dynamic Workflows** | Plan a task, then spin up parallel verified subagents in one session. Defaults to a medium size guideline (<15 agents) via `workflowSizeGuideline` |
@@ -459,7 +459,7 @@ If you find this project useful:
 
 <div align="center">
 
-**Nation of Elites v5.1.0** -- Claude Opus 5.6 + Sonnet 5.6 + Haiku 5.5 | 2 Agents | 35 Skills | Council of Experts | Claude Code + Cowork | Dynamic Workflows | /loop Recurring Tasks | Task Budgets | Adaptive Thinking | Official Plugins | Agent Teams | Semgrep SAST
+**Nation of Elites v5.2.0** -- Claude Opus 5.6 + Sonnet 5.6 + Haiku 5.5 | 2 Agents | 35 Skills | Council of Experts | Claude Code + Cowork | Dynamic Workflows | /loop Recurring Tasks | Task Budgets | Adaptive Thinking | Official Plugins | Agent Teams | Semgrep SAST
 
 *[Yassine Boumiza](https://boumiza.com)*
 

@@ -53,7 +53,12 @@ Steps 10–11 are the reasoning passes: **simplification** (behavior-preserving 
 2. Update README if API changes
 3. Add changelog entry
 4. Document any configuration changes
-5. **OUTPUT**: Documentation updates made
+5. Record what stays open in `KNOWN_ISSUES.md` (see below)
+6. **OUTPUT**: Documentation updates made, and the rows added to or deleted from `KNOWN_ISSUES.md`
+
+## Record What Stays Open
+
+In Phase 7. Give every item this run noticed and did not fix a row in the project's `KNOWN_ISSUES.md` (create it if missing: ID, area, severity, issue, found in), and delete the rows it fixed. That covers review findings left open, checks that did not run, accepted risks and blocked work. The project's CLAUDE.md links to the file. Leave out secrets, and in a public repo machine paths, account names and other projects. Never write an unfixed vulnerability in exploitable detail: the row says "details given to the owner privately", and the owner gets the details in the report. If nothing stays open, say so in the report.
 
 ## Checkpoint Protocol
 
@@ -85,7 +90,7 @@ Each phase must pass before proceeding:
 - **Edge Cases**: No unhandled scenarios
 - **Simplification**: Functionality preserved (tests still pass)
 - **Review**: No critical issues
-- **Documentation**: All changes documented
+- **Documentation**: All changes documented, and every open item has a row in `KNOWN_ISSUES.md`
 
 ## Rollback Protocol
 
