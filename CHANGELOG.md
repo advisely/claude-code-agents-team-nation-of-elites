@@ -72,9 +72,13 @@ that file again.
   cache from an earlier deploy existed**: the cache was updated from the
   address it was first cloned from, and that source was deployed again. A
   cache whose origin is not the address given is now replaced, with a
-  warning. A folder you name yourself with `--repo-dir` (`-RepoDir`) is
-  never replaced for this: it may be a checkout of yours, so it is kept,
-  updated from its own address, and the warning says so. Found by deploying this release from a branch onto a machine
+  warning. A folder you name yourself with `--repo-dir` (`-RepoDir`) may
+  be a checkout of yours and is never replaced. In Bash it is left exactly
+  as it is whenever it holds another address, cannot be fast-forwarded or
+  is no clone at all (it used to be deleted and cloned again), and that run
+  clones into a private folder, so what is installed is still what
+  `--repo-url` names. PowerShell keeps such a folder too, but updates and
+  deploys from it, with a warning. Found by deploying this release from a branch onto a machine
   that still had the v5.1.0 cache; v5.1.0 has the defect too.
 
 ### Fixed: Bash deploy

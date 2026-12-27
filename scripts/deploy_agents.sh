@@ -465,6 +465,19 @@ url_holds_secret() {
   case "$scheme" in ''|ssh|git+ssh) return 1 ;; *) return 0 ;; esac
 }
 
+# A folder the caller named with --repo-dir may be a checkout of theirs. It is
+# filled when it is missing or empty, and updated when it is a clone of the
+# address asked for and can be fast-forwarded. In every other case it is left
+# exactly as it is and this run clones into a private directory, so nothing of
+# the caller's is deleted and what is deployed is what --repo-url names.
+leave_named_cache() {  # what is wrong with it
+  warn "$REPO_DIR $1. It is yours and is left as it is; using a private temporary clone for this run."
+  [[ -n "$PRIVATE_CACHE" ]] || PRIVATE_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/noe-cache.XXXXXX")"
+  REPO_DIR="$PRIVATE_CACHE/repo"
+  AGENTS_SRC="$REPO_DIR/agents"
+  SKILLS_SRC="$REPO_DIR/skills"
+}
+
 clone_or_update_repo() {
   banner "📦 Grocery Run — Syncing Recipes (git)"
   local shared="" norm
@@ -495,29 +508,32 @@ clone_or_update_repo() {
   # A .git directory can exist yet be unusable — an interrupted clone, a
   # corrupted index, or a tree copied across filesystems. `[[ -d .git ]]` alone
   # is not enough; ask git whether it can actually resolve the repository.
-  local need_clone=true
+  local need_clone=true named=false came_from
+  # Named by the caller, and not already swapped for a private one above.
+  if [[ "$REPO_DIR_GIVEN" == true && -z "$PRIVATE_CACHE" ]]; then named=true; fi
   if [[ -d "$REPO_DIR/.git" ]] && git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1; then
     # A cache keeps the address it was cloned from. Updating it would fetch
-    # from there, whatever --repo-url says now. The script's own cache is
-    # replaced; a folder the caller named may be a checkout of theirs and is
-    # kept and updated from its own address, with a warning.
-    local came_from
+    # from there, whatever --repo-url says now.
     came_from="$(git -C "$REPO_DIR" config --get remote.origin.url 2>/dev/null || true)"
-    if [[ "$came_from" != "$REPO_URL" && "$REPO_DIR_GIVEN" == true ]]; then
-      warn "$REPO_DIR was cloned from another address than --repo-url. It is yours, so it is not replaced and is updated from its own."
-    fi
-    if [[ "$came_from" != "$REPO_URL" && "$REPO_DIR_GIVEN" != true ]]; then
-      warn "The cache at $REPO_DIR was cloned from another address — replacing it"
+    if [[ "$came_from" != "$REPO_URL" ]]; then
+      if [[ "$named" == true ]]; then leave_named_cache "was cloned from another address than --repo-url"
+      else warn "The cache at $REPO_DIR was cloned from another address — replacing it"; fi
     elif info "🛒 Updating pantry at $REPO_DIR"; git -C "$REPO_DIR" fetch --all --prune >/dev/null 2>&1 \
        && git -C "$REPO_DIR" pull --ff-only >/dev/null 2>&1; then
       need_clone=false
+    elif [[ "$named" == true ]]; then
+      leave_named_cache "could not be updated (diverged, shallow, or offline)"
     else
-      # Diverged branch, shallow clone, detached HEAD, or offline. The cache is
-      # disposable, so discard it rather than failing the deploy under `set -e`.
+      # Diverged branch, shallow clone, detached HEAD, or offline. The script's
+      # own cache is disposable, so discard it rather than fail the deploy.
       warn "Update failed (diverged, shallow, or offline) — re-cloning"
     fi
-  elif [[ -e "$REPO_DIR" ]]; then
-    warn "Cache at $REPO_DIR is not a valid git clone — replacing it"
+  elif [[ -e "$REPO_DIR" || -L "$REPO_DIR" ]]; then
+    if [[ "$named" == true ]] && { [[ ! -d "$REPO_DIR" || -L "$REPO_DIR" ]] || [[ -n "$(ls -A "$REPO_DIR" 2>/dev/null)" ]]; }; then
+      leave_named_cache "is not a git clone"
+    else
+      warn "Cache at $REPO_DIR is not a valid git clone — replacing it"
+    fi
   fi
 
   if [[ "$need_clone" == true ]]; then

@@ -1161,15 +1161,36 @@ check 'the second deploy exits 0' code_is 0
 check 'says the cache is replaced' says 'was cloned from another address — replacing it'
 check 'the cache now comes from the address that was given' test "$(git -C "$CACHE2" config --get remote.origin.url)" = "$DEV"
 check 'what is installed comes from there' has "$H/skills/zz-other-source/SKILL.md"
-# A folder the caller names may be a checkout of theirs: kept, with a warning.
+# A folder the caller names may be a checkout of theirs: it is never deleted,
+# and what is deployed is still what --repo-url names.
 touch "$CACHE2/not-committed-work"
 H="$(newhome other-source-given)"
 OUT="$($BOUND bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$CACHE2" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
-check 'a --repo-dir the caller named: exits 0' code_is 0
-check 'a --repo-dir the caller named: says it is kept' says 'It is yours, so it is not replaced'
-check 'a --repo-dir the caller named: nothing in it is lost' has "$CACHE2/not-committed-work"
-check 'a --repo-dir the caller named: it still comes from its own address' test "$(git -C "$CACHE2" config --get remote.origin.url)" = "$DEV"
-git -C "$DEV" reset -q --hard HEAD~1
+check 'a --repo-dir from another address: exits 0' code_is 0
+check 'a --repo-dir from another address: says it is left as it is' says 'was cloned from another address than --repo-url. It is yours and is left as it is'
+check 'a --repo-dir from another address: nothing in it is lost' has "$CACHE2/not-committed-work"
+check 'a --repo-dir from another address: it still comes from its own address' test "$(git -C "$CACHE2" config --get remote.origin.url)" = "$DEV"
+check 'a --repo-dir from another address: what is installed is what --repo-url names' lacks "$H/skills/zz-other-source"
+check 'a --repo-dir from another address: the gates are installed' has "$H/agents/cyber-sentinel.md"
+# The same when it cannot be updated: it used to be deleted and cloned again.
+git -C "$CACHE2" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m 'a local commit'
+git -C "$DEV" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m 'and one upstream'
+H="$(newhome diverged-given)"
+OUT="$($BOUND bash "$SCRIPT" --repo-url "$DEV" --repo-dir "$CACHE2" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+check 'a --repo-dir that cannot be updated: exits 0' code_is 0
+check 'a --repo-dir that cannot be updated: says it is left as it is' says 'could not be updated (diverged, shallow, or offline). It is yours and is left as it is'
+check 'a --repo-dir that cannot be updated: nothing in it is lost' has "$CACHE2/not-committed-work"
+check 'a --repo-dir that cannot be updated: its own commit is still there' test "$(git -C "$CACHE2" log -1 --format=%s)" = 'a local commit'
+check 'a --repo-dir that cannot be updated: the deploy comes from the address' has "$H/skills/zz-other-source/SKILL.md"
+# And when it is a folder with something else in it.
+mkdir -p "$WORK/named-other"; echo keep > "$WORK/named-other/mine.txt"
+H="$(newhome notclone-given)"
+OUT="$($BOUND bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$WORK/named-other" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+check 'a --repo-dir that is no clone: exits 0' code_is 0
+check 'a --repo-dir that is no clone: says it is left as it is' says 'is not a git clone. It is yours and is left as it is'
+check 'a --repo-dir that is no clone: nothing in it is lost' test "$(cat "$WORK/named-other/mine.txt")" = keep
+check 'a --repo-dir that is no clone: the gates are installed' has "$H/agents/cyber-sentinel.md"
+git -C "$DEV" reset -q --hard HEAD~2
 
 CASE='a clone that fails, with a password in the address'
 OUT="$($BOUND bash "$SCRIPT" --repo-url 'https://user:secretpw@127.0.0.1:1/x?token=qsecret' --repo-dir "$WORK/cache-noclone" \
