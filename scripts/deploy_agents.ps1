@@ -16,10 +16,12 @@
     write to the cache, the run clones into a new private folder and removes it
     at the end.
 
-    An elevated run never reuses the default cache (your unelevated programs can
-    write to it, and git obeys the config and hooks in it): it clones into a
-    private folder that only SYSTEM and administrators can write to. A -RepoDir
-    that can be written without elevation is refused in an elevated run.
+    An elevated run uses no existing clone, neither the default cache nor a
+    -RepoDir: your unelevated programs can write to them, and git obeys the
+    config and hooks it finds there. It clones afresh into a private folder under
+    ProgramData that only SYSTEM and administrators can write to, and git reads
+    no settings of your own (a proxy or URL rewrite in your .gitconfig has no
+    effect there; the system configuration still applies).
 
 .PARAMETER ClaudeDirOverride
     Explicit Claude install to deploy to. Always wins. Use this on machines with
@@ -96,6 +98,11 @@ $StartDir = (Get-Location -PSProvider FileSystem).ProviderPath
 # this script owns. A directory the caller named is theirs, may be a live
 # working tree, and is never ours to delete.
 $RepoDirIsOurs = -not $PSBoundParameters.ContainsKey('RepoDir')
+
+# Folders on this machine that the caller named as a source to clone from.
+$NamedSources = @()
+if ($PSBoundParameters.ContainsKey('RepoUrl')) { $NamedSources += $RepoUrl }
+if ($env:NOE_OFFICIAL_SKILLS_URL) { $NamedSources += $env:NOE_OFFICIAL_SKILLS_URL }
 
 # --- Source paths (fixed) ---
 $AgentsSrc = Join-Path $RepoDir "agents"
@@ -224,6 +231,16 @@ function Invoke-Native {
         [string[]]$Arguments = @(),
         [switch]$Quiet
     )
+    $restore = @{}
+    if ($Exe -eq 'git' -and $script:Elevated) {
+        # Your unelevated programs can write your git settings: an elevated git
+        # reads none of them, and runs no hook or file watcher.
+        if ($Arguments.Count -gt 1 -and $Arguments[0] -eq 'clone') {
+            $Arguments = @('clone', '--template=') + @($Arguments[1..($Arguments.Count - 1)])
+        }
+        $Arguments = @('-c', 'core.hooksPath=NUL', '-c', 'core.fsmonitor=false') + @(Get-SafeDirectoryArgs) + $Arguments
+        $restore = Set-EmptyGitHome
+    }
     $previous = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
@@ -239,6 +256,7 @@ function Invoke-Native {
         $code = 1
     } finally {
         $ErrorActionPreference = $previous
+        foreach ($name in @($restore.Keys)) { [Environment]::SetEnvironmentVariable($name, $restore[$name]) }
     }
     if (-not $Quiet -and $output) {
         $output | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
@@ -247,6 +265,46 @@ function Invoke-Native {
         ExitCode = if ($null -eq $code) { 0 } else { $code }
         Output   = ($output | Out-String).Trim()
     }
+}
+
+# git refuses a repository that another account owns, and without your settings
+# it knows no exception. These are for this one call and name exact folders:
+# the private clone, and the source folders the caller named.
+function Get-SafeDirectoryArgs {
+    $folders = @()
+    if ($script:PrivateCache) { $folders += (Join-Path $script:PrivateCache "repo") }
+    foreach ($source in $NamedSources) {
+        if (Test-Path -LiteralPath $source -PathType Container) { $folders += (Resolve-Path -LiteralPath $source).ProviderPath }
+    }
+    $all = @()
+    foreach ($folder in $folders) {
+        foreach ($form in @($folder, (Get-LongPath $folder))) {
+            $path = ($form -replace '\\', '/').TrimEnd('/')
+            $all += $path
+            $all += "$path/.git"
+        }
+    }
+    return @($all | Select-Object -Unique | ForEach-Object { '-c'; "safe.directory=$_" })
+}
+
+# For one git call of an elevated run: HOME and its like become an empty folder
+# in the private one, which only an elevated process can write. Returns what the
+# variables were. The profile the script itself goes by is not affected.
+function Set-EmptyGitHome {
+    if (-not $script:PrivateCache) { $script:PrivateCache = New-PrivateCache }
+    $folder = Join-Path $script:PrivateCache "git-home"
+    $config = Join-Path $script:PrivateCache "gitconfig"
+    if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder | Out-Null }
+    if (-not (Test-Path -LiteralPath $config)) { New-Item -ItemType File -Path $config | Out-Null }
+    $drive = [System.IO.Path]::GetPathRoot($folder).TrimEnd('\')
+    $values = @{ HOME = $folder; USERPROFILE = $folder; HOMEDRIVE = $drive
+        HOMEPATH = $folder.Substring($drive.Length); GIT_CONFIG_GLOBAL = $config }
+    $was = @{}
+    foreach ($name in $values.Keys) {
+        $was[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $values[$name])
+    }
+    return $was
 }
 
 # [Environment]::UserInteractive stays true under `powershell -NonInteractive`,
@@ -1038,13 +1096,11 @@ function Test-RetiredNames {
 # --- The repo cache ---
 # "" when only this account, SYSTEM and administrators can change an existing
 # cache folder; otherwise why it is not trusted. git obeys the config and the
-# hooks it finds there. With -AdminOnly this account is not trusted either: its
-# unelevated programs must not be able to change what an elevated run obeys.
-function Get-CacheDoubt($Path, [switch]$AdminOnly) {
+# hooks it finds there. (An elevated run uses no existing clone at all.)
+function Get-CacheDoubt($Path) {
     if (Test-IsLink $Path) { return "it is a link" }
     if ($script:Elevated -and (Get-LinkOnTheWay $Path)) { return "it is reached through a link" }
-    $trusted = @('S-1-5-18', 'S-1-5-32-544')
-    if (-not $AdminOnly) { $trusted += [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+    $trusted = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
     try {
         $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
         $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
@@ -1061,12 +1117,34 @@ function Get-CacheDoubt($Path, [switch]$AdminOnly) {
     return ""
 }
 
-# A new folder under TEMP that nobody can have made first (its name is not
+# Where the private folder is made. TEMP is the user's own, so its unelevated
+# programs could move a folder in it aside and put theirs in its place: an
+# elevated run goes where they cannot, and stops if that cannot be shown.
+function Get-PrivateParent {
+    if (-not $script:Elevated) { return $env:TEMP }
+    $parent = $env:ProgramData
+    if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { $parent = Join-Path $env:SystemRoot "Temp" }
+    # SYSTEM, administrators, TrustedInstaller.
+    $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $safe = $false
+    try {
+        if (-not (Get-LinkOnTheWay $parent)) {
+            $safe = $trusted -contains (Get-Acl -LiteralPath $parent -ErrorAction Stop).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+        }
+    } catch { $safe = $false }
+    if (-not $safe) {
+        Write-Error "This run is elevated and cannot show that $parent is safe for its private folder (it must be no link, and owned by SYSTEM, administrators or TrustedInstaller). Nothing was deployed."
+        exit 1
+    }
+    return $parent
+}
+
+# A new folder that nobody can have made first (its name is not
 # guessable), with permissions for this account, SYSTEM and administrators only
 # from the moment it exists. In an elevated run it is for SYSTEM and
 # administrators alone.
 function New-PrivateCache {
-    $path = Join-Path $env:TEMP ("noe-cache-" + [guid]::NewGuid().ToString("N"))
+    $path = Join-Path (Get-PrivateParent) ("noe-cache-" + [guid]::NewGuid().ToString("N"))
     $security = New-Object System.Security.AccessControl.DirectorySecurity
     $security.SetAccessRuleProtection($true, $false)
     $inherit = [System.Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit"
@@ -1169,30 +1247,36 @@ try {
 # Before the first call to git.
 if ($script:Elevated) { Protect-ElevatedEnvironment }
 
-if ($RepoDirIsOurs) {
+# An elevated run uses no existing clone, not even one the caller named.
+if ($script:Elevated -and -not $RepoDirIsOurs) {
+    Write-Warn "-RepoDir is not used in an elevated run: cloning afresh into a private folder."
+    $script:PrivateCache = New-PrivateCache
+    $RepoDir = Join-Path $script:PrivateCache "repo"
+    $RepoDirIsOurs = $true
+} elseif ($RepoDirIsOurs) {
     $RepoDir = Select-CacheDir $RepoDir
-    $AgentsSrc = Join-Path $RepoDir "agents"
-    $SkillsSrc = Join-Path $RepoDir "skills"
 }
+$AgentsSrc = Join-Path $RepoDir "agents"
+$SkillsSrc = Join-Path $RepoDir "skills"
 
 $RepoDir = Assert-SafeCachePath $RepoDir
 $needClone = $true
 
-# A directory the caller named is never swapped for another: an elevated run
-# that cannot trust it stops. One still to be made takes after its parent.
-if (-not $RepoDirIsOurs -and $script:Elevated) {
-    $existing = $RepoDir
-    while ($existing -and -not (Test-Path -LiteralPath $existing)) { $existing = Split-Path $existing -Parent }
-    $why = if ($existing) { Get-CacheDoubt $existing -AdminOnly } else { "it could not be read" }
-    if ($why) {
-        Write-Error "Refusing to use -RepoDir ${RepoDir}: this run is elevated, and $existing can be changed without elevation ($why). git obeys the config and hooks it finds there. Omit -RepoDir, or name a folder that only administrators can write to."
-        exit 1
-    }
-}
-
 $repoState = Get-GitRepoState $RepoDir
 
+# A clone keeps the address it was made from, and an update fetches from there
+# whatever -RepoUrl says now.
+$otherSource = $false
 if ($repoState -eq "valid") {
+    $otherSource = (Invoke-Native git @("-C", $RepoDir, "config", "--get", "remote.origin.url") -Quiet).Output -cne $RepoUrl
+}
+
+if ($repoState -eq "valid" -and $otherSource -and $RepoDirIsOurs) {
+    Write-Warn "The cache at $RepoDir was cloned from another address - replacing it"
+} elseif ($repoState -eq "valid") {
+    if ($otherSource -and $PSBoundParameters.ContainsKey('RepoUrl')) {
+        Write-Warn "$RepoDir was cloned from another address than -RepoUrl. It is yours, so it is not replaced and is updated from its own."
+    }
     Write-Info "Updating existing clone at $RepoDir"
     $fetch = Invoke-Native git @("-C", $RepoDir, "fetch", "--all", "--prune") -Quiet
     $pull  = Invoke-Native git @("-C", $RepoDir, "pull", "--ff-only") -Quiet

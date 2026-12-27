@@ -117,12 +117,15 @@ that file again.
 - A repo cache that another account can write to, or one in a `TEMP` outside
   your profile, is not used: the clone goes to a private folder that is
   removed when the run ends (KI-004).
-- An elevated run never reuses the default cache: it clones into a private
-  folder for SYSTEM and administrators only, and refuses a `-RepoDir` that
-  can be written without elevation. Before git runs it drops `GIT_*` and
-  `XDG_CONFIG_HOME` and points `USERPROFILE` and `HOME` at the profile of
-  the account's token, so another account's git settings are not obeyed.
-  Official skills are cloned into a private folder too.
+- An elevated run always clones fresh into a private folder under
+  `ProgramData` that only SYSTEM and administrators can touch (not under
+  the user's `TEMP`, where the same user's other programs could swap it).
+  `-RepoDir` and an existing cache are not used there; a warning says so.
+  Its git calls get an empty home and settings file and no hooks, so the
+  user's own `.gitconfig` is not obeyed: a proxy or URL rewrite set there
+  does not apply to an elevated run (the system-wide git settings do).
+  `GIT_*` variables are dropped. Official skills are cloned into a private
+  folder too.
 - A failed validation exits 2, as documented (it exited 1). A failed
   `-ForceWipe` backup no longer leaves an install without its agents: both
   backups are written before anything is deleted. A failed clone does not

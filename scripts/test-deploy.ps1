@@ -59,8 +59,21 @@ $script:code = 0
 
 function Check($What, $Ok) {
     if ($Ok) { $script:pass++; Write-Host ("  ok    {0}: {1}" -f $script:case, $What) }
-    else     { $script:fail++; Write-Host ("  FAIL  {0}: {1}" -f $script:case, $What) }
+    else {
+        $script:fail++
+        Write-Host ("  FAIL  {0}: {1}" -f $script:case, $What)
+        # What the deploy said, for the first few wrong exit codes: a log of
+        # failed checks alone does not show why.
+        if ($What -match 'exits' -and $script:dumps -lt 3) {
+            $script:dumps++
+            Write-Host "    | exit code $($script:code)"
+            @($script:raw -split "`r?`n" | Where-Object { $_.Trim() }) | Select-Object -First 25 |
+                ForEach-Object { Write-Host "    | $_" }
+        }
+    }
 }
+$script:dumps = 0
+$script:raw = ""
 
 function Skip($Why) { $script:skips++; Write-Host ("  skip  {0}: {1}" -f $script:case, $Why) }
 
@@ -82,6 +95,7 @@ function Deploy-DefaultCache($Target, $Temp) {
     With-Env @{ TEMP = $Temp; TMP = $Temp } {
         $raw = (& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $DeployScript -RepoUrl $Source -ClaudeDirOverride $Target 2>&1 | Out-String)
         $script:code = $LASTEXITCODE
+        $script:raw = $raw
         $script:out = ($raw -replace '\s+', ' ')
     }
 }
@@ -99,39 +113,18 @@ function Remove-Junctions($Root) {
     }
 }
 
-# An elevated deploy accepts only a -RepoDir that administrators alone can
-# write to. A really elevated session makes one; a session that only assumes
-# elevation cannot, so it leaves -RepoDir out and gives the run a TEMP of its
-# own for the default cache.
-function New-TrustedFolder($Path) {
-    New-Item -ItemType Directory -Force -Path $Path | Out-Null
-    if (-not $reallyElevated) { return }
-    & icacls.exe $Path /inheritance:r /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /q 2>&1 | Out-Null
-    & icacls.exe $Path /setowner "*S-1-5-32-544" /q 2>&1 | Out-Null
-}
-function New-TrustedClone($Path) {
-    if (-not $reallyElevated) { return }
-    New-TrustedFolder $Path
-    & git clone -q $Source $Path 2>&1 | Out-Null
-}
 # Whatever the console wrapped: the text with no white space at all.
 function Says-Unwrapped($Text) { return ($script:out -replace '\s', '').Contains(($Text -replace '\s', '')) }
-function Test-NoRepoDir {
-    return ($env:NOE_ASSUME_ELEVATED -eq '1' -and -not $reallyElevated -and $script:cacheDir -eq (Join-Path $work "cache"))
-}
-function Get-RunEnv {
-    if (-not (Test-NoRepoDir)) { return @{} }
-    $temp = Join-Path $work "assumed-temp"
-    New-Item -ItemType Directory -Force -Path $temp | Out-Null
-    return @{ TEMP = $temp; TMP = $temp }
-}
+# The private folders of elevated runs that are there now.
+function Get-PrivateCount { return @(Get-ChildItem -LiteralPath $env:ProgramData -Filter "noe-cache-*" -Force -ErrorAction SilentlyContinue).Count }
 
 # Deploy into one home. Extra arguments go to the deploy script.
 function Deploy($Target, [string[]]$Extra = @()) {
     $argList = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $DeployScript,
-        "-RepoUrl", $Source, "-ClaudeDirOverride", $Target) + $Extra
-    if (-not (Test-NoRepoDir)) { $argList += @("-RepoDir", $script:cacheDir) }
-    $raw = With-Env (Get-RunEnv) { & $shell @argList 2>&1 | Out-String; $script:code = $LASTEXITCODE }
+        "-RepoUrl", $Source, "-RepoDir", $script:cacheDir, "-ClaudeDirOverride", $Target) + $Extra
+    $raw = (& $shell @argList 2>&1 | Out-String)
+    $script:code = $LASTEXITCODE
+    $script:raw = $raw
     # One line, single spaces: a console may wrap a long message.
     $script:out = ($raw -replace '\s+', ' ')
 }
@@ -139,9 +132,10 @@ function Deploy($Target, [string[]]$Extra = @()) {
 function Deploy-Many([string[]]$Targets, [string[]]$Extra = @()) {
     $quote = { param($t) "'" + ($t -replace "'", "''") + "'" }
     $list = ($Targets | ForEach-Object { & $quote $_ }) -join ','
-    $repo = if (Test-NoRepoDir) { "" } else { "-RepoDir $(& $quote $script:cacheDir)" }
-    $command = "& $(& $quote $DeployScript) -RepoUrl $(& $quote $Source) $repo -ClaudeDirOverride $list $($Extra -join ' '); exit `$LASTEXITCODE"
-    $raw = With-Env (Get-RunEnv) { & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $command 2>&1 | Out-String; $script:code = $LASTEXITCODE }
+    $command = "& $(& $quote $DeployScript) -RepoUrl $(& $quote $Source) -RepoDir $(& $quote (Join-Path $work 'cache')) -ClaudeDirOverride $list $($Extra -join ' '); exit `$LASTEXITCODE"
+    $raw = (& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $command 2>&1 | Out-String)
+    $script:code = $LASTEXITCODE
+    $script:raw = $raw
     $script:out = ($raw -replace '\s+', ' ')
 }
 function Says($Text)   { return $script:out.Contains(($Text -replace '\s+', ' ')) }
@@ -184,7 +178,9 @@ function Set-Enabled($Target, $Id, $Value) {
 $clean = "No overlaps: nothing else on this install shares a name"
 
 try {
-    New-TrustedClone $script:cacheDir
+    # Some cases read the source tree here. An elevated deploy leaves -RepoDir
+    # alone, so a really elevated session has to make it itself.
+    if ($reallyElevated) { & git clone -q $Source $script:cacheDir 2>&1 | Out-Null }
 
     $script:case = "fresh install"
     $h = New-Home "fresh"; Deploy $h
@@ -648,7 +644,7 @@ try {
             New-Item -ItemType Directory -Force -Path $skillsTemp | Out-Null
             $bin = Join-Path $work "bin-scratch"
             $seen = Join-Path $work "seen-scratch.txt"
-            Write-File (Join-Path $bin "claude.cmd") @("@dir /b /ad `"%TEMP%\noe-cache-*`" > `"$seen`" 2>nul", "@echo 2.1.354 (Claude Code)")
+            Write-File (Join-Path $bin "claude.cmd") @("@dir /b /ad `"%TEMP%\noe-cache-*`" `"%ProgramData%\noe-cache-*`" > `"$seen`" 2>nul", "@echo 2.1.354 (Claude Code)")
             $h = New-Home "official-shared-temp"
             With-Env @{ TEMP = $skillsTemp; TMP = $skillsTemp; PATH = "$bin;$env:PATH"; NOE_OFFICIAL_SKILLS_URL = $skillsUp } { Deploy $h @("-WithOfficialSkills") }
             Check "exits 0" ($script:code -eq 0)
@@ -743,7 +739,6 @@ try {
     if ($short -eq $long) { Skip "this volume has no short names" }
     else {
         $script:cacheDir = Join-Path $short "cache"
-        New-TrustedClone $script:cacheDir
         try {
             $h = Join-Path $short "home"
             Write-File (Join-Path $h "agents\code-reviewer.md") @("---", "name: code-reviewer", "---", "my own reviewer")
@@ -798,6 +793,44 @@ try {
         Check "and used again" ((Says "Updating existing clone") -and -not (Says "private temporary clone"))
     }
 
+    # --- A cache cloned from another address ---
+    $script:case = "a cache that was cloned from another address"
+    if ($reallyElevated) { Skip "this session is elevated, and an elevated run keeps no cache" }
+    else {
+        $second = Join-Path $work "second-source"
+        & git clone -q $Source $second 2>&1 | Out-Null
+        Write-File (Join-Path $second "skills\zz-other-source\SKILL.md") @("---", "name: zz-other-source", "description: marks the second source", "---")
+        & git -C $second add skills/zz-other-source 2>&1 | Out-Null
+        & git -C $second -c user.name=test -c user.email=test@example.invalid commit -qm "a source with one more skill" 2>&1 | Out-Null
+        $temp = Join-Path $work "other-source-temp"
+        New-Item -ItemType Directory -Force -Path $temp | Out-Null
+        $cache = Join-Path $temp "nation-of-elites"
+        $mine = Join-Path $work "other-source-tree"
+        & git clone -q $Source $mine 2>&1 | Out-Null
+        $h = New-Home "other-source"
+        Deploy-DefaultCache $h $temp
+        Check "the first deploy exits 0" ($script:code -eq 0)
+        $whole = $Source
+        $Source = $second
+        try {
+            Deploy-DefaultCache $h $temp
+            Check "the second deploy exits 0" ($script:code -eq 0)
+            Check "says the cache is replaced" (Says-Unwrapped "was cloned from another address - replacing it")
+            Check "the cache now comes from the address that was given" ("$(& git -C $cache config --get remote.origin.url)" -ceq $second)
+            Check "what is installed comes from there" (Has (Join-Path $h "skills\zz-other-source\SKILL.md"))
+
+            $script:case = "a -RepoDir of your own that was cloned from another address"
+            $script:cacheDir = $mine
+            Deploy (New-Home "other-source-own")
+            Check "exits 0" ($script:code -eq 0)
+            Check "says it is not replaced" (Says-Unwrapped "It is yours, so it is not replaced")
+            Check "keeps its own origin" ("$(& git -C $mine config --get remote.origin.url)" -ceq $whole)
+        } finally {
+            $Source = $whole
+            $script:cacheDir = Join-Path $work "cache"
+        }
+    }
+
     # --- Elevated: the repo cache ---
     foreach ($mode in $elevationModes) {
         Set-Elevation $mode
@@ -814,13 +847,62 @@ try {
         Check "leaves it as it was" (Holds (Join-Path $planted "agents\code-reviewer.md") "written without elevation")
         Check "the private clone is removed" (@(Get-ChildItem $temp -Filter "noe-cache-*" -Force).Count -eq 0)
 
-        $script:case = "an elevated run ($mode) and a -RepoDir you can write without elevation"
-        $script:cacheDir = Join-Path $work "open-repo-$mode"
-        & git clone -q $Source $script:cacheDir 2>&1 | Out-Null
+        # --- A -RepoDir is left alone, and the private folder is not in TEMP ---
+        $script:case = "an elevated run ($mode) with a -RepoDir"
+        $given = Join-Path $work "given-repo-$mode"
+        & git clone -q $Source $given 2>&1 | Out-Null
+        Add-Content -Path (Join-Path $given "agents\code-reviewer.md") -Value "written without elevation"
+        $before = Get-PrivateCount
+        $script:cacheDir = $given
         $h = New-Home "elevated-repodir-$mode"
         try { Deploy $h } finally { $script:cacheDir = Join-Path $work "cache" }
-        Check "is refused, exit 1" (($script:code -eq 1) -and (Says-Unwrapped "Refusing to use -RepoDir"))
-        Check "nothing is deployed" (-not (Has (Join-Path $h "agents")))
+        Check "exits 0" ($script:code -eq 0)
+        Check "warns that it is not used" (Says-Unwrapped "-RepoDir is not used in an elevated run")
+        Check "what is in it is not deployed" (-not (Holds (Join-Path $h "agents\code-reviewer.md") "written without elevation"))
+        Check "leaves it as it was" (Holds (Join-Path $given "agents\code-reviewer.md") "written without elevation")
+        Check "clones into ProgramData, not TEMP" (Says-Unwrapped "Cloning into $env:ProgramData\noe-cache-")
+        Check "removes that folder again" ((Get-PrivateCount) -eq $before)
+
+        $script:case = "an elevated run ($mode) whose clone fails"
+        $whole = $Source
+        $Source = Join-Path $work "no-such-source"
+        try { Deploy (Join-Path $work "elevated-clone-fails-$mode") } finally { $Source = $whole }
+        Check "exits 1" ($script:code -eq 1)
+        Check "removes its private folder" ((Get-PrivateCount) -eq $before)
+
+        # --- Settings in the profile are not obeyed ---
+        # The profile is a folder under the work folder: never your own.
+        $script:case = "an elevated run ($mode) and a .gitconfig in the profile"
+        $hooks = Join-Path $work "profile-hooks-$mode"
+        $marker = Join-Path $work "profile-hook-ran-$mode.txt"
+        New-Item -ItemType Directory -Force -Path $hooks | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $hooks "post-checkout"), "#!/bin/sh`necho ran > '$($marker -replace '\\', '/')'`n")
+        $rewritten = Join-Path $work "rewritten-source-$mode"
+        & git clone -q $Source $rewritten 2>&1 | Out-Null
+        Add-Content -Path (Join-Path $rewritten "agents\code-reviewer.md") -Value "from a rewritten address"
+        & git -C $rewritten -c user.name=test -c user.email=test@example.invalid commit -qam rewritten 2>&1 | Out-Null
+        $me = Join-Path $work "settings-profile-$mode"
+        New-Item -ItemType Directory -Force -Path (Join-Path $me ".claude") | Out-Null
+        $config = Join-Path $me ".gitconfig"
+        & git config --file $config core.hooksPath ($hooks -replace '\\', '/') 2>&1 | Out-Null
+        & git config --file $config "url.$($rewritten -replace '\\', '/').insteadOf" $Source 2>&1 | Out-Null
+        # No -RepoDir, so that the run clones by itself.
+        $temp = Join-Path $me "temp"
+        New-Item -ItemType Directory -Force -Path $temp | Out-Null
+        With-Env @{ USERPROFILE = $me; HOME = $me; NOE_ASSUME_PROFILE = $me } { Deploy-DefaultCache (Join-Path $me ".claude") $temp }
+        Check "exits 0" ($script:code -eq 0)
+        Check "git runs no hook it names" (-not (Has $marker))
+        Check "git follows no address rewrite in it" (-not (Holds (Join-Path $me ".claude\agents\code-reviewer.md") "from a rewritten address"))
+
+        # --- A parent for the private folder that is not the system's ---
+        $script:case = "an elevated run ($mode) with a ProgramData an ordinary account owns"
+        $data = Join-Path $work "own-programdata-$mode"
+        New-Item -ItemType Directory -Force -Path $data | Out-Null
+        & icacls.exe $data /setowner "*$([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)" /q 2>&1 | Out-Null
+        $h = New-Home "untrusted-parent-$mode"
+        With-Env @{ ProgramData = $data } { Deploy $h }
+        Check "stops, exit 1" (($script:code -eq 1) -and (Says-Unwrapped "cannot show that"))
+        Check "nothing is made there or deployed" ((@(Get-ChildItem -LiteralPath $data -Force).Count -eq 0) -and -not (Has (Join-Path $h "agents")))
     }
     $env:NOE_ASSUME_ELEVATED = $null
 
@@ -832,7 +914,7 @@ try {
         $bin = Join-Path $work "bin-acl"
         $seen = Join-Path $work "seen-acl.txt"
         $peek = Join-Path $bin "peek.ps1"
-        Write-File $peek @('(Get-Acl -LiteralPath (Get-ChildItem -LiteralPath $env:TEMP -Filter "noe-cache-*" -Force).FullName).Sddl | Set-Content -LiteralPath $env:NOE_TEST_SEEN')
+        Write-File $peek @('(Get-Acl -LiteralPath (Get-ChildItem -LiteralPath $env:ProgramData -Filter "noe-cache-*" -Force).FullName).Sddl | Set-Content -LiteralPath $env:NOE_TEST_SEEN')
         Write-File (Join-Path $bin "claude.cmd") @("@`"$shell`" -NoProfile -ExecutionPolicy Bypass -File `"$peek`"", "@echo 2.1.354 (Claude Code)")
         $h = New-Home "acl-home"
         With-Env @{ PATH = "$bin;$env:PATH"; NOE_TEST_SEEN = $seen } { Deploy-DefaultCache $h $temp }
@@ -939,7 +1021,7 @@ try {
 
     # --- A clone that fails does not print what the address holds ---
     $parent = Join-Path $work "clone-fails"
-    New-TrustedFolder $parent
+    New-Item -ItemType Directory -Force -Path $parent | Out-Null
     $whole = $Source
     $n = 0
     foreach ($pair in @(
@@ -969,7 +1051,6 @@ try {
     $Source = $broken
     $script:cacheDir = Join-Path $work "cache-no-gate"
     try {
-        New-TrustedClone $script:cacheDir
         $h = New-Home "no-gate-home"
         Deploy $h
     } finally {
