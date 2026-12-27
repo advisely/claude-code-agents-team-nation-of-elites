@@ -472,10 +472,8 @@ url_holds_secret() {
 # the caller's is deleted and what is deployed is what --repo-url names.
 leave_named_cache() {  # what is wrong with it
   warn "$REPO_DIR $1. It is yours and is left as it is; using a private temporary clone for this run."
-  [[ -n "$PRIVATE_CACHE" ]] || PRIVATE_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/noe-cache.XXXXXX")"
+  PRIVATE_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/noe-cache.XXXXXX")"
   REPO_DIR="$PRIVATE_CACHE/repo"
-  AGENTS_SRC="$REPO_DIR/agents"
-  SKILLS_SRC="$REPO_DIR/skills"
 }
 
 clone_or_update_repo() {
@@ -501,9 +499,6 @@ clone_or_update_repo() {
     PRIVATE_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/noe-cache.XXXXXX")"
     REPO_DIR="$PRIVATE_CACHE/repo"
   fi
-  # What is read from the cache is read from the path that was judged.
-  AGENTS_SRC="$REPO_DIR/agents"
-  SKILLS_SRC="$REPO_DIR/skills"
 
   # A .git directory can exist yet be unusable — an interrupted clone, a
   # corrupted index, or a tree copied across filesystems. `[[ -d .git ]]` alone
@@ -553,6 +548,9 @@ clone_or_update_repo() {
       exit 1
     fi
   fi
+  # What is read from the cache is read from the path that was judged and used.
+  AGENTS_SRC="$REPO_DIR/agents"
+  SKILLS_SRC="$REPO_DIR/skills"
   success "Pantry stocked"
 }
 

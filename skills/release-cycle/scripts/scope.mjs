@@ -243,7 +243,7 @@ const commands = {
     if (silent.length) refuse(`These open rows come first:\n${silent.map((s) => `  ${s.id} (${s.where})`).join('\n')}\nPick them, or give a reason for each: --skip "ID=reason"`);
     const next = { ...state, phase: 'active', lockedAt: new Date().toISOString(), base: git(repo.root, 'rev-parse', 'HEAD'), roadmaps, items, skipped,
       shared: o.shared ? checkGlobs(repo, o.shared) : [],
-      dirtyAtLock: [...lines(git(repo.root, 'diff', '--name-only', 'HEAD')), ...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))] };
+      dirtyAtLock: [...lines(git(repo.root, 'diff', '--name-only', '--no-renames', 'HEAD')),...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))] };
     next.dirtyHashes = hashesOf(repo, next.dirtyAtLock);
     if (!o.dryRun) save(repo, next);
     return `${o.dryRun ? 'DRY RUN, nothing saved\n' : ''}${describe(next)}\n${hookState(repo, next)}`;

@@ -324,6 +324,10 @@ test('finish does not strand uncommitted work inside the scope', () => {
   again.git('add', 'src/cart.js'); again.git('commit', '-qm', 'fee');
   again.put('src/format.js', '2'); again.git('add', 'src/format.js'); again.put('src/format.js', '1');
   assert.match(again.run('finish', '--nothing-open').text, /Not committed, inside the scope:\s+src\/format\.js/);
+  // A rename staged before the lock: its old path was already changed then, like its new one.
+  const moved = fixture(); moved.git('mv', 'src/cart.js', 'src/basket.js');
+  assert.ok(moved.lock('CART-SHIP=fee').ok); moved.run('start', 'CART-SHIP', '--paths', 'src/**'); moved.run('done', 'CART-SHIP', '--proof', 'tests pass');
+  assert.match(moved.run('finish', '--nothing-open').text, /Cycle finished/);
 });
 test('a commit that stages by itself cannot take files that were changed before the lock', () => {
   const f = fixture(); f.put('src/format.js', 'changed before the lock, not in scope');

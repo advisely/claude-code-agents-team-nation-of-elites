@@ -104,10 +104,6 @@ $NamedSources = @()
 if ($PSBoundParameters.ContainsKey('RepoUrl')) { $NamedSources += $RepoUrl }
 if ($env:NOE_OFFICIAL_SKILLS_URL) { $NamedSources += $env:NOE_OFFICIAL_SKILLS_URL }
 
-# --- Source paths (fixed) ---
-$AgentsSrc = Join-Path $RepoDir "agents"
-$SkillsSrc = Join-Path $RepoDir "skills"
-
 # ── Which Claude install are we targeting? ───────────────────────────────────
 # $env:USERPROFILE alone is wrong on any machine with more than one account, or
 # when the script is run elevated as a different user. Resolve deliberately and
@@ -615,12 +611,12 @@ $script:OverlapTotal    = 0     # every target of this run
 $script:SkippedTargets  = @()   # installs this run refused to write to
 $script:DeployedTargets = @()   # installs this run deployed to
 $script:BackupFailures  = 0     # installs given up because a backup failed
-# NOE_ASSUME_ELEVATED=1 lets the tests reach the elevated rule; it can only add refusals.
-$script:Elevated = ($env:NOE_ASSUME_ELEVATED -eq '1') -or ([System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
-$script:RunFailure = 0   # exit code for the end of a run in which an install was not deployed
-$script:PrivateCache = ""
 # Elevated in fact, not only assumed so by the tests.
 $script:ReallyElevated = ([System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+# NOE_ASSUME_ELEVATED=1 lets the tests reach the elevated rule; it can only add refusals.
+$script:Elevated = ($env:NOE_ASSUME_ELEVATED -eq '1') -or $script:ReallyElevated
+$script:RunFailure = 0   # exit code for the end of a run in which an install was not deployed
+$script:PrivateCache = ""
 $script:AgentNotes = @()  # another plugin's agents with our names, for the plugin being scanned
 
 function Add-RunFailure($Code) { if ($script:RunFailure -eq 0) { $script:RunFailure = $Code } }
@@ -780,12 +776,6 @@ function Test-IsLink($Path) {
 # Removes the link itself. What it points to is not touched.
 function Remove-Link($Path) {
     (Get-Item -LiteralPath $Path -Force).Delete()
-}
-
-# Removes something this deploy installed. A link in its place is removed as a
-# link: a recursive delete would empty the folder it points to.
-function Remove-Managed($Path) {
-    Remove-Tree $Path
 }
 
 # A target as one absolute path, for the checks and for every write alike
@@ -1405,7 +1395,7 @@ if ($ForceWipe) {
         foreach ($rel in $managedAgents) {
             if (-not (Test-ManagedPath $rel)) { continue }
             $target = Join-Path $AgentsDst $rel
-            if (Test-Path $target) { Remove-Managed $target }
+            if (Test-Path $target) { Remove-Tree $target }
         }
         Remove-EmptyFolders $AgentsDst
     }
@@ -1415,7 +1405,7 @@ if ($ForceWipe) {
         foreach ($name in $managedSkills) {
             if (-not (Test-ManagedPath $name -NameOnly)) { continue }
             $target = Join-Path $SkillsDst $name
-            if (Test-Path $target) { Remove-Managed $target }
+            if (Test-Path $target) { Remove-Tree $target }
         }
     }
 
@@ -1472,7 +1462,7 @@ if (Test-Path $AgentsDst) {
                 if (-not (Test-ManagedPath $rel)) { continue }
                 $target = Join-Path $AgentsDst $rel
                 if (Test-Path $target) {
-                    Remove-Managed $target
+                    Remove-Tree $target
                     Write-Info "Removed stale managed agent: $rel"
                 }
             }
@@ -1531,7 +1521,7 @@ if (Test-Path $SkillsSrc) {
                 if (-not (Test-ManagedPath $name -NameOnly)) { continue }
                 $target = Join-Path $SkillsDst $name
                 if (Test-Path $target) {
-                    Remove-Managed $target
+                    Remove-Tree $target
                     Write-Info "Removed retired Nation of Elites skill: $name"
                 }
             }
