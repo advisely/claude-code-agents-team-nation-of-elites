@@ -189,7 +189,23 @@ that file again.
   Opus delegation, effort comparisons.
 
 ### Tests
-TEST_SECTION
+All counts are from the last commit that changed a script or a test.
+- **Lock** (`node --test`): 33 tests, 32 pass, 1 skipped, on this machine
+  and on the Linux, macOS and Windows runners.
+- **Bash deploy suite:** Linux runner 231 passed as a user and 422 as root;
+  macOS runner 214 and 402 (15 skip lines for tools macOS lacks); local run
+  as root 426. 0 failed everywhere.
+- **PowerShell deploy suite:** Windows runner, elevated, 310 passed, 0
+  failed, 6 skipped on Windows PowerShell 5.1 and on PowerShell 7; local
+  run without elevation on Windows PowerShell 5.1, 275 passed, 0 failed, 2
+  skipped. The cases that skip under elevation run in the local run.
+- **Static checks:** `bash -n`, `shellcheck -S warning`, the PowerShell
+  parser on both scripts, gitleaks, Trivy, version consistency and
+  `verify-consolidation.sh`: all clean.
+- **Reviews:** two rounds each by `code-reviewer` and `cyber-sentinel`.
+- **Not run:** a separate simplify pass, mutation tests, and PowerShell 7
+  without elevation. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for these and
+  for the systems no run covered.
 
 ### Files
 `skills/release-cycle/scripts/scope.mjs`, `skills/release-cycle/scripts/scope.test.mjs`,
