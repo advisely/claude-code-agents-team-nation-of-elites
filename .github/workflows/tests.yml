@@ -41,6 +41,7 @@ jobs:
           for f in scripts/*.sh; do bash -n "$f"; done
           shellcheck -S warning scripts/*.sh
           bash scripts/check-version-consistency.sh
+          bash scripts/gen-published-skills.sh --check
       - name: Dev tools (pinned by package-lock.json)
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Scope lock, property and mutation-check tests
