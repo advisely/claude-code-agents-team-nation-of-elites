@@ -66,6 +66,9 @@ that file again.
   changed at the lock; it used to slip into the commit (found in review).
   An untracked file from before the lock does not block `git commit -a`,
   which cannot take it.
+- A file renamed and staged before the lock is no longer reported by
+  `finish` as this cycle's uncommitted work: its old path now counts as
+  changed before the lock, like its new one (found by the simplify pass).
 
 ### Fixed: both deploy scripts
 - **A different `--repo-url` (`-RepoUrl`) was silently ignored when a repo
@@ -190,7 +193,7 @@ that file again.
 
 ### Tests
 All counts are from the last commit that changed a script or a test.
-- **Lock** (`node --test`): 33 tests, 32 pass, 1 skipped, on this machine
+- **Lock** (`node --test`): 34 tests, 33 pass, 1 skipped, on this machine
   and on the Linux, macOS and Windows runners.
 - **Bash deploy suite:** Linux runner 231 passed as a user and 422 as root;
   macOS runner 214 and 402 (15 skip lines for tools macOS lacks); local run
@@ -203,9 +206,19 @@ All counts are from the last commit that changed a script or a test.
   parser on both scripts, gitleaks, Trivy, version consistency and
   `verify-consolidation.sh`: all clean.
 - **Reviews:** two rounds each by `code-reviewer` and `cyber-sentinel`.
-- **Not run:** a separate simplify pass, mutation tests, and PowerShell 7
-  without elevation. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for these and
-  for the systems no run covered.
+- **Simplify pass:** by an agent that did not write the code, on the lock
+  and both deploy scripts. Ten findings: four small ones applied (dead or
+  repeated lines, no behaviour change), six deferred, and one defect
+  fixed (the rename above).
+- **Mutation check of the lock:** 32 single changes made by hand to the
+  logic this release touched (approval reading, commit checks, unlock),
+  each run against the lock tests. 21 were caught at first; the 11 that
+  were not were all in the approval reading, and tests were added until
+  every one of the 32 is caught. No mutation tool was used, and the
+  deploy scripts had no mutation check.
+- **Not run:** PowerShell 7 without elevation. See
+  [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for this and for the systems no run
+  covered.
 
 ### Files
 `skills/release-cycle/scripts/scope.mjs`, `skills/release-cycle/scripts/scope.test.mjs`,

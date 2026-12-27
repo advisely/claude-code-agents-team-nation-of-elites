@@ -293,6 +293,39 @@ test('an approval fails closed on a refusing word, and the reading is told back'
   again.say('approve scope: NICE-IDEA');
   assert.match(again.lock('NICE-IDEA=x').text, /approved by the owner/);
 });
+test('every word on the approval lists does its job on its own', () => {
+  // Each line has one word that should stop it and nothing else that would: a list that loses a word fails here.
+  const f = fixture();
+  for (const word of ['no', 'not', 'never', 'none', 'nothing', 'neither', 'nor', 'but', 'bar', 'barring', 'except', 'excluding', 'without', 'unless',
+    'until', 'minus', 'instead', 'rejected', 'refused', 'declined', 'vetoed', 'deny', 'denied', 'denies', 'skip', 'omit', 'ignore', 'forget', 'hold',
+    'wait', 'later', 'paused', 'deferred', 'postponed', 'cancelled', 'dropped', 'removed', 'scrapped', 'avoid', 'dont', 'other than', 'apart from',
+    'aside from', 'save for', "isn't", 'isn’t']) {
+    assert.match(f.say(`approve scope: OTHER-2 - ok ${word} the docs`), /approved NOTHING/, word);
+  }
+  assert.match(f.say('approve scope: leave out the docs'), /approved NOTHING/);
+  for (const word of ['if', 'maybe', 'perhaps', 'against', 'away', 'alone', 'leave', 'think', 'decide', 'unsure', 'changed my mind']) {
+    assert.match(f.say(`approve scope: OTHER-2 - ok ${word} then`), /approved NOTHING/, word);
+  }
+  for (const word of ['actually', 'stop', 'sorry', 'oops', 'undo', 'revert', 'nope', 'nah', 'hmm']) {
+    assert.match(f.say(`approve scope: OTHER-2\n${word} the other one`), /approved NOTHING/, word);
+  }
+  assert.match(f.lock('OTHER-2=y').text, /not on the roadmap/, 'none of those lines approved it');
+  for (const word of ['also', 'and', 'plus', 'yes', 'ok', 'okay', 'approved', 'approve', 'go', 'proceed', 'ship']) {
+    assert.match(fixture().say(`approve scope: OTHER-2 - ${word} then`), /approved the IDs "other-2"/, word);
+  }
+  // An ID that is not plainly written approves nothing, and the reading says so.
+  assert.match(fixture().say('approve scope: OTHER-2/OTHER-3'), /approved NOTHING/);
+  assert.match(fixture().say('approve scope: OTHER-2..3'), /approved NOTHING/);
+  assert.doesNotMatch(fixture().say('approve scope: OTHER-2/OTHER-3 - ok'), /approved the IDs/);
+  // A sentence that names an ID approves nothing, also without a refusing word in it.
+  for (const line of ['OTHER-2 and OTHER-3', 'ship OTHER-2 now']) assert.match(fixture().say(`approve scope: ${line}`), /approved NOTHING/, line);
+  // Emphasis marks do not hide a refusing word, and a later line backs out on its second word too.
+  assert.match(fixture().say('approve scope: OTHER-2 - ok _not_ yet'), /approved NOTHING/);
+  assert.match(fixture().say('approve scope: OTHER-2\nreally not'), /approved NOTHING/);
+  // A second approval adds to the first.
+  const both = fixture(); both.say('approve scope: NICE-IDEA'); both.say('approve scope: OTHER-2');
+  assert.match(both.lock('NICE-IDEA=x', 'OTHER-2=y').text, /approved by the owner/);
+});
 test('the hook is registered for every tool it checks', async () => {
   const { readFileSync } = await import('node:fs');
   const skill = readFileSync(join(dirname(SCRIPT), '..', 'SKILL.md'), 'utf8');
