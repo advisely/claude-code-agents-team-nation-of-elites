@@ -10,7 +10,8 @@
 // --min-score. Exit 1: it does not, or the lines hold no valid mutant. Exit 2: the check could not run.
 // Without --syntax a .sh file is checked with bash -n (on Windows that needs a bash which takes Windows paths,
 // such as Git Bash). Other files get no check: a mutant that does not parse counts as killed there.
-// Text inside quotes is mutated like code, and here-documents are not recognised.
+// Not mutated: Bash "=~"; PowerShell "-is", "-isnot" and the case-marked forms ("-cmatch", "-clike", "-ieq" and
+// the like; only "-ceq" and "-cne" are). Text inside quotes and in here-documents is mutated like code.
 //
 // A mutant of a script that deletes or re-owns files can act outside the test fixtures. So the check refuses to
 // run as root without --allow-root; use a throwaway container or VM for that. The same holds for an elevated
@@ -135,6 +136,9 @@ function rules(powershell, code) {
   ];
 }
 
+/** A line of block keywords and closers only has nothing to mutate, so it is not a gap. */
+const onlyBlockWords = (code) => code.replace(/;;|[{});]/g, ' ').split(/\s+/).every((word) => /^(|fi|else|then|do|done|esac)$/.test(word));
+
 /** The mutants of the wanted lines, and the wanted code lines that gave none. */
 function mutants(lines, wanted, powershell) {
   const comment = comments(lines, powershell);
@@ -159,7 +163,7 @@ function mutants(lines, wanted, powershell) {
     while (p >= 0 && comment[p]) p--;
     const previous = p >= 0 ? codeOf(lines[p].replace(/\r$/, ''), powershell) : '';
     if (simpleStatement(code, previous, powershell)) out.push({ line: n, column: 0, what: 'line deleted', lines: lines.toSpliced(n - 1, 1) });
-    if (out.length === before && code.trim()) bare.push(n);
+    if (out.length === before && !onlyBlockWords(code)) bare.push(n);
   }
   return { all: out, bare };
 }
@@ -222,7 +226,7 @@ function execute(command, path, seconds, log) {
 
 async function main(argv) {
   const o = options(argv);
-  if (process.getuid?.() === 0 && !o.allowRoot) {
+  if (!o.list && process.getuid?.() === 0 && !o.allowRoot) {
     stop('not run as root: a mutant of a script that deletes or re-owns files can act outside the test fixtures. Use a throwaway container or VM, and give --allow-root there.');
   }
   let source, mode;

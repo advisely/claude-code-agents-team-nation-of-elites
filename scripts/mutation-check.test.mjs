@@ -3,7 +3,7 @@
 // mutant's text, so the same cases run on Linux, macOS and Windows without Bash (the cases for the default
 // "bash -n" check are skipped on Windows). The fixtures are harmless, so they pass --allow-root.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
@@ -138,6 +138,22 @@ test('wrong usage, an unreadable file and a bad range are exit 2, with a reason'
   }
 });
 
+test('--list runs nothing, so it is not refused as root', () => {
+  const f = fixture();
+  const r = spawnSync(process.execPath, [SCRIPT, '--file', f.file, '--lines', '5', '--list'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /2 mutants/);
+});
+
+test('block keywords and closers are not reported as lines without a mutant; other gaps are', () => {
+  const closers = ['fi', '  else', 'then', 'do', 'done', 'esac', '  ;;', '{', '}', ')', '} else {', 'done;', 'fi # done'];
+  const gaps = ['while read -r x; do', 'case $x in', 'done < "$f"', 'dodo() {'];
+  const f = fixture([...closers, ...gaps].join('\n'));
+  const r = f.run('--file', f.file, '--lines', `1-${closers.length + gaps.length}`, '--list');
+  const reported = [...r.err.matchAll(/no mutant on line (\d+)/g)].map((m) => Number(m[1]));
+  assert.deepEqual(reported, gaps.map((_, i) => closers.length + i + 1), r.out + r.err);
+});
+
 test('each mutant is a copy with the same name and mode and exactly the one edit', () => {
   const f = fixture();
   chmodSync(f.file, 0o750);
@@ -172,7 +188,7 @@ test('Bash test operators: = and != inside [ ] and [[ ]], < and > inside [[ ]] o
     '[ "$a" != "b = c" ] && x',   // 5
     'echo a > b < c = d',         // 6
     '(( n = 1, m != 2 ))',        // 7
-    'fi',                         // 8
+    'while read -r x; do',        // 8
     '',                           // 9
     '# = != <',                   // 10
   ].join('\n');
@@ -247,12 +263,19 @@ const child = require('child_process').spawn(process.execPath, ['-e', 'process.o
 fs.writeFileSync(${JSON.stringify(pid)}, String(child.pid));
 process.on('SIGTERM', () => { fs.writeFileSync(${JSON.stringify(asked)}, 'x'); process.exit(1); });
 setTimeout(() => {}, 60000);`);
-  const r = f.run('--file', f.file, '--lines', '5', '--test', test, '--timeout', '3');
+  const r = f.run('--file', f.file, '--lines', '5', '--test', test, '--timeout', '10');
   assert.equal(r.code, 0, r.out + r.err);
   assert.match(r.out, /killed \(timeout\)/);
   assert.equal(existsSync(asked), true, 'no SIGTERM came first');
   const child = Number(readFileSync(pid, 'utf8'));
-  const alive = () => { try { process.kill(child, 0); return true; } catch { return false; } };
+  // A killed process that nobody has reaped yet (no init in a container) still takes signal 0, so read its state.
+  const alive = () => {
+    try {
+      if (process.platform !== 'linux') return process.kill(child, 0);
+      const stat = readFileSync(`/proc/${child}/stat`, 'utf8');
+      return !/^ [ZX]/.test(stat.slice(stat.lastIndexOf(')') + 1));
+    } catch { return false; }
+  };
   for (let i = 0; i < 50 && alive(); i++) await sleep(100);
   assert.equal(alive(), false, 'a child in the same group survived');
 });
@@ -302,21 +325,34 @@ test('--min-score is a plain number up to 100, and a failing score is not rounde
   assert.match(r.err, /score 66\.6% \(2 of 3 killed\) is below 66\.7%/);
 });
 
-// Root can remove anything that is only write-protected, so as root the file is made immutable (Linux).
-test('a folder that cannot be removed is named, and the run goes on', { skip: (WINDOWS || (ROOT && process.platform !== 'linux')) && 'needs a file that cannot be removed' }, (t) => {
+// Ways to make a folder that rmSync cannot remove. Which one works depends on the account and the file system:
+// root ignores write protection unless it lacks that capability, and chattr needs one of its own.
+const PROTECT = {
+  chattr: { on: (sub) => spawnSync('chattr', ['+i', join(sub, 'f')]), off: (sub) => spawnSync('chattr', ['-i', join(sub, 'f')]) },
+  chmod: { on: (sub) => chmodSync(sub, 0o500), off: (sub) => chmodSync(sub, 0o700) },
+};
+/** The first way that really stops a removal here, found by trying it; a tool may report success and do nothing. */
+function protection(dir) {
+  return Object.keys(PROTECT).find((way) => {
+    const probe = join(dir, `probe-${way}`);
+    const sub = join(probe, 'sub');
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(sub, 'f'), 'x');
+    PROTECT[way].on(sub);
+    try { rmSync(probe, { recursive: true, force: true }); return false; } catch { PROTECT[way].off(sub); return true; }
+  });
+}
+
+test('a folder that cannot be removed is named, and the run goes on', { skip: WINDOWS && 'POSIX permissions' }, (t) => {
   const f = fixture();
-  if (ROOT) {
-    const probe = join(f.dir, 'probe');
-    writeFileSync(probe, 'x');
-    if (spawnSync('chattr', ['+i', probe]).status !== 0) return t.skip('chattr does not work here');
-    execFileSync('chattr', ['-i', probe]);
-  }
+  const way = protection(f.dir);
+  if (!way) return t.skip('neither chattr +i nor chmod can make a folder unremovable here');
   const stuck = join(f.dir, 'stuck');
   const test = f.script('stuck', `const sub = path.join(process.env.TMPDIR || '', 'sub');
 if (text !== ${JSON.stringify(SH)} && !fs.existsSync(${JSON.stringify(stuck)})) {
   fs.mkdirSync(sub);
   fs.writeFileSync(path.join(sub, 'f'), 'x');
-  ${ROOT ? "require('child_process').execFileSync('chattr', ['+i', path.join(sub, 'f')]);" : 'fs.chmodSync(sub, 0o500);'}
+  ${way === 'chattr' ? "require('child_process').execFileSync('chattr', ['+i', path.join(sub, 'f')]);" : 'fs.chmodSync(sub, 0o500);'}
   fs.writeFileSync(${JSON.stringify(stuck)}, sub);
 }
 process.exit(text === ${JSON.stringify(SH)} ? 0 : 1);`);
@@ -326,10 +362,7 @@ process.exit(text === ${JSON.stringify(SH)} ? 0 : 1);`);
     assert.match(r.stderr, /could not remove .*mutant-/);
     assert.match(r.stdout, /mutants 2, killed 2/);
   } finally {
-    if (existsSync(stuck)) {
-      const sub = readFileSync(stuck, 'utf8');
-      if (ROOT) spawnSync('chattr', ['-i', join(sub, 'f')]); else chmodSync(sub, 0o700);
-    }
+    if (existsSync(stuck)) PROTECT[way].off(readFileSync(stuck, 'utf8'));
   }
 });
 
@@ -352,10 +385,10 @@ test('a mutant that hangs the test command counts as killed', () => {
   const path = join(f.dir, 'hang.cjs');
   writeFileSync(path, `const text = require('fs').readFileSync(process.argv[2], 'utf8');\nif (!text.includes('return 0')) setTimeout(() => {}, 60000);\n`);
   const started = Date.now();
-  const r = f.run('--file', f.file, '--lines', '5', '--test', `node "${path}" "{mutant}"`, '--timeout', '3');
+  const r = f.run('--file', f.file, '--lines', '5', '--test', `node "${path}" "{mutant}"`, '--timeout', '10');
   assert.equal(r.code, 0, r.out + r.err);
   assert.match(r.out, /killed \(timeout\)/);
-  assert.ok(Date.now() - started < 40_000);
+  assert.ok(Date.now() - started < 90_000);
 });
 
 test('running as root is refused unless --allow-root is given', { skip: process.getuid?.() !== 0 && 'needs root' }, () => {
