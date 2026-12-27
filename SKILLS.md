@@ -349,6 +349,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Only the user can change the scope, by sending `approve scope: <ID>` or `unlock scope`
   - Does not finish a cycle until what stays open is recorded in `KNOWN_ISSUES.md`, or you are told that nothing is (v5.1.0)
   - Reads an approval strictly and tells back how it read it; does not finish while a file inside the scope is uncommitted (v5.2.0)
+  - Refuses `done`, `finish`, tag and deploy until tests, simplify, review, security and mutation have a recorded proof for each item, and the gate for the cycle; only your typed `approve skip: <ID> <step>` leaves one out (v5.3.0)
   - Covers model routing by alias, build and verify order, audit tools, cleanup, status tables, and stop conditions
   - Starting it authorizes commit, merge, push, deploy, and tag for the locked items once the gate passes; edit section 4 to change that
   - Works in Bash, Git Bash, and PowerShell; needs Node 18+ and git. Tests: `node --test skills/release-cycle/scripts/scope.test.mjs`

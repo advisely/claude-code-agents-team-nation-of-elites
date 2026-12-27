@@ -5,6 +5,101 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2026-12-27] - Quality Steps Are Enforced (v5.3.0)
+
+Three rows of `KNOWN_ISSUES.md` (KI-045, KI-046, KI-047), the first step of
+the order of work in `REFACTOR.md`. What this release found and left open is
+in `KNOWN_ISSUES.md` again.
+
+### Changed behaviour to know about
+- **`release-cycle` asks for proof of each quality step (KI-045).** An item
+  closes, and a cycle is tagged, deployed and finished, only when `tests`,
+  `simplify`, `review`, `security` and `mutation` each have a recorded proof
+  for every item, and `gate` for the cycle:
+  `prove <ID> <step> --proof "..."` (`tests` also needs `--red "..."`, the
+  proof that a regression test fails without the fix) and
+  `prove gate --proof "..."`. A text that says the step was not run is
+  refused. A step is left out only by the owner, who types
+  `approve skip: <ID> <step>` (or `approve skip: gate`); the lock tells Claude
+  how it read the message and Claude repeats it. A skip is shown as a skip,
+  never as a pass, and a cycle with a skip cannot finish as "nothing open".
+  A `review`, `security` or `gate` proof goes stale when a file it covered
+  changes or goes away afterwards. Subagents cannot record proofs or close
+  items.
+- **The lock's guard sees more.** Tags and deploys are refused while proofs
+  are missing: `git tag`, `gh release create`, a push that carries tags,
+  `publish`, and a deploy-named script run through `node`, `npx`, `python`
+  and the like. Syntax checks of a deploy script (`bash -n`, `node --check`),
+  its `--help`, and test scripts stay free.
+- **A deploy stops before it replaces a skill you edited (KI-047).** Both
+  deploy scripts compare each installed skill that carries one of our names
+  with the source, with every published version (`scripts/published-skills.txt`)
+  and with what the last deploy wrote (`.noe-skill-prints` in the install). A
+  skill that matches none of them was edited on that machine: the install is
+  left untouched and the run ends with **exit code 5**, naming the skills.
+  `--keep-local-skills` (`-KeepLocalSkills`) deploys everything else and
+  leaves them; `--replace-local-skills` (`-ReplaceLocalSkills`) backs them up
+  and installs ours. `--force-wipe` alone does not override the stop. Until
+  now such a skill was overwritten without a word. A skill the toolkit no
+  longer ships is still removed, after the backup of the skills folder.
+- **The security gate of `pipeline-quality` has four parts.** Step 4d scans
+  for secrets with gitleaks: the commits of the branch, what is staged, and
+  the uncommitted files. Any finding blocks.
+
+### Added
+- **Pipeline steps (KI-046), in `pipeline-quality`:** a Tool Matrix (each
+  audit tool runs once, at the step that owns it), shellcheck and hadolint at
+  Step 1, squawk on new SQL migrations, mutation tests scoped to the changed
+  decision logic and property tests, a visible-and-usable check with axe at
+  360, 768 and 1280 px in every supported language, and a Trivy scan.
+- **In both `pipeline-full-build-*` skills:** a docs freshness, board sync and
+  release completion step (11c cloud, 13c desktop), a 24-hour cleanup limited
+  to this project's own things, and a final summary for every release.
+- **A local rules file.** The three pipeline skills read `OPERATING_RULES.md`
+  from the project root or from `~/.claude/` when it exists. It may add steps
+  and never removes one. In a clone of someone else's project it is shown to
+  the owner before it is followed.
+- **`scripts/gen-published-skills.sh`** writes and checks
+  `scripts/published-skills.txt` from every tag and the work tree; CI fails
+  when the list is out of date, and now runs when any skill changes.
+- **Audit tools for this repo's own code:** Stryker and fast-check for the
+  lock (`package.json`, `stryker.config.json`, `tests/lock/`),
+  `scripts/mutation-check.mjs` for the Bash and PowerShell deploy scripts
+  (line ranges, never as root outside a throwaway container), and
+  PSScriptAnalyzer (errors) in the Windows CI job. `npm test` runs in every
+  CI job. They are development tools: nothing of them is deployed.
+
+### Changed
+- Cloud pipeline: host-wide housekeeping on the server (journal, old logs,
+  build cache) is for a server that serves this app alone; on a shared server
+  it is skipped. Step 7b does not lint a Dockerfile again that Step 1 already
+  linted unchanged.
+
+### Tests
+- Lock: 40 new tests (74 in all), 6 property tests with fast-check. Each new
+  behaviour has a test that fails on the v5.2.0 script.
+- Bash deploy suite: 76 new checks (502 in all). PowerShell suite: 56 new
+  checks. The new cases fail on the v5.2.0 scripts.
+- `scripts/mutation-check.mjs`: 23 tests.
+- One code review and one security review over the whole release, one fix
+  round; mutation tests on the decision logic only. What they left open is in
+  `KNOWN_ISSUES.md`.
+
+### Files
+`skills/release-cycle/scripts/scope.mjs`, `skills/release-cycle/scripts/scope.test.mjs`,
+`skills/release-cycle/SKILL.md`, `skills/pipeline-quality/SKILL.md`,
+`skills/pipeline-full-build-cloud/SKILL.md`, `skills/pipeline-full-build-desktop/SKILL.md`,
+`skills/pr-ready/SKILL.md`, `skills/security-audit/SKILL.md`,
+`scripts/deploy_agents.sh`, `scripts/deploy_agents.ps1`, `scripts/test-deploy.sh`,
+`scripts/test-deploy.ps1`, `scripts/gen-published-skills.sh` (new),
+`scripts/published-skills.txt` (new), `scripts/mutation-check.mjs` (new),
+`scripts/mutation-check.test.mjs` (new), `scripts/PSScriptAnalyzerSettings.psd1` (new),
+`tests/lock/scope.property.test.mjs` (new), `package.json` (new),
+`package-lock.json` (new), `stryker.config.json` (new), `.gitignore`,
+`.github/workflows/tests.yml`, `docs/rules/release-process.md`, `README.md`,
+`SKILLS.md`, `CHANGELOG.md`, `KNOWN_ISSUES.md`, `REFACTOR.md`,
+`.claude-plugin/plugin.json`.
+
 ## [2026-12-26] - The Known Issues Are Closed (v5.2.0)
 
 Every row that `KNOWN_ISSUES.md` held after v5.1.0 (KI-001 to KI-024) is
