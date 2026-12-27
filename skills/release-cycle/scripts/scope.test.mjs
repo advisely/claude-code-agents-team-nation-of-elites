@@ -1,7 +1,7 @@
 // Run: node --test scope.test.mjs   (SCOPE_TEST_SHARD=0/4 runs every fourth test, so four processes can share the work)
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import nodeTest, { after } from 'node:test';
@@ -754,4 +754,114 @@ test('every command is pre-approved for both shells', () => {
   for (const command of commands) {
     for (const shell of ['Bash', 'PowerShell']) assert.match(skill, new RegExp(`- ${shell}\\(node "\\$\\{CLAUDE_SKILL_DIR\\}/scripts/scope\\.mjs" ${command}( \\*)?\\)`), `${shell} ${command}`);
   }
+});
+test('proofs do not pass on a tree that lost the proven work', () => {
+  const f = fixture(); f.git('checkout', '-qb', 'feature');
+  assert.ok(f.lock('CART-SHIP=fee').ok); assert.ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,test/**').ok);
+  proven(f, 'CART-SHIP', { file: 'src/cart.js' });
+  allowed(f, SHIPS);
+  f.git('checkout', '-q', 'main');
+  denied(f, SHIPS, /CART-SHIP: review STALE[^;]*src\/cart\.js[\s\S]*gate STALE/);
+  assert.match(f.run('prove', 'gate', '--proof', 'full gate passed on main').text, /REFUSED[\s\S]*CART-SHIP[\s\S]*not in this tree/);
+  assert.match(f.run('finish', '--nothing-open').text, /REFUSED[\s\S]*STALE/);
+  assert.match(prove(f, 'CART-SHIP', 'review').text, /REFUSED[\s\S]*approve skip: CART-SHIP review/);
+  f.git('checkout', '-q', 'feature');
+  allowed(f, SHIPS);
+});
+test('a fix reverted after the gate stops the deploy', () => {
+  const f = started();
+  work(f, 'src/cart.js'); proven(f);
+  work(f, 'src/cart.js', '1');
+  denied(f, SHIPS, /review STALE[^;]*src\/cart\.js/);
+  ok(prove(f, 'CART-SHIP', 'review')); ok(prove(f, 'CART-SHIP', 'security')); proveGate(f);
+  allowed(f, SHIPS);
+});
+test('an item whose changes were all reverted on purpose is not stuck', () => {
+  const f = started(); proven(f);
+  f.git('rm', '-q', 'test/cart.test.js'); f.git('commit', '-qm', 'take it out');
+  denied(f, SHIPS, /review STALE/);
+  const skip = 'approve skip: CART-SHIP review, CART-SHIP security, gate';
+  for (const r of [prove(f, 'CART-SHIP', 'review'), f.run('prove', 'gate', '--proof', 'full gate passed on main')]) assert.ok(!r.ok && r.text.includes(skip), r.text);
+  f.say(skip);
+  allowed(f, SHIPS);
+  record(f);
+  ok(f.run('finish'));
+});
+test('a file dirty at the lock is covered by the proofs once it is committed', () => {
+  const f = fixture(); f.put('src/cart.js', 'older work');
+  assert.ok(f.lock('CART-SHIP=fee').ok); assert.ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,test/**').ok);
+  proven(f);
+  allowed(f, SHIPS);
+  f.git('add', 'src/cart.js'); f.git('commit', '-qm', 'older work, unchanged');
+  denied(f, SHIPS, /review STALE[^;]*src\/cart\.js/);
+});
+test('a retargeted symlink makes the review stale', { skip: process.platform === 'win32' }, () => {
+  const f = started(); mkdirSync(join(f.dir, 'test'));
+  const link = join(f.dir, 'test/link'); symlinkSync('../src/format.js', link);
+  f.git('add', 'test/link'); f.git('commit', '-qm', 'link');
+  proveSteps(f);
+  assert.match(stepsOf(f), /review ok \|/);
+  rmSync(link); symlinkSync('../src/cart.js', link); // the same content behind another name
+  assert.match(stepsOf(f), /review STALE/);
+});
+test('a moved submodule pointer makes the review stale', () => {
+  const f = started();
+  const sub = (...a) => execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...a], { cwd: join(f.dir, 'test/sub'), stdio: 'ignore' });
+  f.put('test/sub/a', '1'); sub('init', '-q'); sub('add', '-A'); sub('commit', '-qm', 'one');
+  f.git('add', 'test/sub'); f.git('commit', '-qm', 'add sub');
+  proveSteps(f);
+  assert.match(stepsOf(f), /review ok \|/);
+  f.put('test/sub/a', '2'); sub('commit', '-qam', 'two');
+  assert.match(stepsOf(f), /review STALE/);
+});
+test('a tracked path replaced by a FIFO neither hangs the lock nor counts as proven', { skip: process.platform === 'win32', timeout: 60_000 }, () => {
+  const f = started(); work(f); proveSteps(f);
+  const fifo = join(f.dir, 'src/cart.js'); rmSync(fifo); execFileSync('mkfifo', [fifo]);
+  const run = (...a) => spawnSync('node', [SCRIPT, ...a], { cwd: f.dir, encoding: 'utf8', timeout: 15_000 });
+  try {
+    assert.match(run('status').stdout ?? '', /review STALE/);
+    assert.equal(run('prove', 'CART-SHIP', 'review', '--proof', 'review passed again').status, 0);
+    assert.match(run('status').stdout, /review STALE/);
+  } finally {
+    try { closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK)); } catch { /* nobody is reading it */ }
+  }
+});
+test('words inside a message are not read as a tag or a deploy', () => {
+  const f = started();
+  allowed(f, [
+    'git commit -m "feat (deploy_agents.sh)"',
+    'git commit -qm "fix: stop early\n\ndeploy_agents.sh stops on an error"',
+    "git commit -F - <<'EOF'\nfix: stop early\n\nsee `scripts/deploy_agents.sh` for it\nEOF",
+    'git commit -m "$(cat <<\'EOF\'\nfix: stop early (git tag v1)\nEOF\n)"',
+    'node scope.mjs prove CART-SHIP review --proof "read the diff (git tag v1)"',
+    'node scope.mjs block CART-SHIP --why="waits (bash deploy.sh)"',
+  ]);
+  denied(f, [
+    'git commit -m x && git tag v1',
+    'git commit -m "x" ; bash deploy.sh',
+    'git commit -m "x $(bash deploy.sh)"',
+    "bash <<'EOF'\ngit tag v1\nEOF",
+    'echo "use -m" ; git tag v1 ; echo "done"',
+    "echo x # don't\ngit commit -m 'y' && git tag v1",
+  ], /not proven/);
+});
+test('the checks that prove the gate run before it is proven', () => {
+  const f = started();
+  allowed(f, [
+    'bash -n scripts/deploy_agents.sh', 'sh -n scripts/deploy_agents.sh', 'node --check deploy.mjs', 'node -c deploy.mjs', 'timeout 60 node --check deploy.mjs',
+    'timeout 60 shellcheck scripts/deploy_agents.sh', 'sudo -u nobody shellcheck -S warning scripts/deploy_agents.sh', 'time cat scripts/deploy_agents.sh',
+    'bash scripts/deploy_agents.sh --help', 'bash scripts/deploy_agents.sh -h 2>&1 | head', 'bash scripts/deploy_agents.sh --list-homes', './deploy.sh --help',
+    'git tag -d v1', 'git tag --delete v1', 'git tag -l', 'git tag --list',
+  ]);
+  denied(f, [
+    'bash scripts/deploy_agents.sh', 'git tag v1', 'sudo -n bash scripts/deploy_agents.sh', 'bash -x scripts/deploy_agents.sh',
+    'bash scripts/deploy_agents.sh --help --strict', 'timeout 60 bash scripts/deploy_agents.sh', 'node deploy.mjs -c x', 'bash -n deploy.sh && bash deploy.sh',
+  ], /not proven/);
+  f.put('src/format.js', '2'); f.git('add', '-A'); f.git('commit', '-qm', 'drift');
+  denied(f, ['bash -n scripts/deploy_agents.sh', 'git tag -d v1'], /src\/format\.js/);
+});
+test('gh release with options before create is still a release', () => {
+  const f = started();
+  denied(f, ['gh release -R owner/repo create v1', 'gh release --repo owner/repo new v1'], /not proven/);
+  allowed(f, ['gh release -R owner/repo list', 'gh release view v1', 'gh release list']);
 });

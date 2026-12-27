@@ -66,7 +66,8 @@
 
 .PARAMETER KeepLocalSkills
     Leave locally edited skills as they are and deploy everything else. They are
-    also exempt from -ForceWipe.
+    also exempt from -ForceWipe. A skill the toolkit no longer ships is still
+    removed, after the backup of the skills folder.
 
 .PARAMETER ReplaceLocalSkills
     Back each locally edited skill up, then replace it. Not together with

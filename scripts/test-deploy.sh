@@ -1060,6 +1060,21 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'says which are dropped' grep -q 'Run through sudo: not using .*GIT_TEMPLATE_DIR' <<<"$OUT"
   check 'the hook is not run' lacks "$WORK/env-hook-ran"
 
+  CASE='PERL variables under sudo, when the hash tool is shasum'
+  # shasum is a Perl script: without sha256sum, root must not call it before the
+  # PERL variables are dropped. The stand-in notes what each call was given.
+  H="$(newhome perl-env)"
+  REAL_SHA="$(command -v sha256sum || command -v shasum)"
+  write "$R/perlbin/sha256sum" '#!/bin/sh' 'exit 127'
+  write "$R/perlbin/shasum" '#!/bin/sh' "echo \"perl5opt=\${PERL5OPT+set}\" >> '$R/drop/perl-env'" \
+    "case \"$REAL_SHA\" in *sha256sum) shift 2 ;; esac" "exec '$REAL_SHA' \"\$@\""
+  chmod +x "$R/perlbin/sha256sum" "$R/perlbin/shasum"
+  SUDO_USER=nobody PERL5OPT=-w PATH="$R/perlbin:$PATH" run_root --repo-dir "$WORK/cache-perl" --claude-dir "$H"
+  check 'exits 0' code_is 0
+  check 'says it is dropped' grep -q 'Run through sudo: not using .*PERL5OPT' <<<"$OUT"
+  check 'shasum is used' grep -qxF 'perl5opt=' "$R/drop/perl-env"
+  check 'and never with PERL5OPT' test -z "$(grep -xF 'perl5opt=set' "$R/drop/perl-env")"
+
   CASE="root's git settings file that is another account's"
   mkdir -p "$R/roothome"
   write "$R/theirs/gitconfig" '[init]' "  templateDir = $R/theirs/tpl"; chown nobody "$R/theirs/gitconfig"

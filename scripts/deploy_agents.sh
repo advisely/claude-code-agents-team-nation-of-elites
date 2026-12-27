@@ -21,7 +21,9 @@ set -euo pipefail
 #   are, and the run ends with exit code 5. When installs fail for different
 #   reasons, the first failure decides the code.
 #     --keep-local-skills     leave those skills as they are, deploy the rest
-#                             (also exempts them from --force-wipe)
+#                             (also exempts them from --force-wipe). A skill the
+#                             toolkit no longer ships is still removed, after
+#                             the backup of the skills folder
 #     --replace-local-skills  back each one up, then replace it
 #   --force-wipe alone does not override the stop.
 #
@@ -637,10 +639,14 @@ managed_skill_name() {  # name from the skills manifest
 # bytes. scripts/gen-published-skills.sh and deploy_agents.ps1 compute the same.
 
 HASH_TOOL=""       # empty: no fingerprints, so any difference counts as an edit
-if [[ "$(printf '' | sha256sum 2>/dev/null || true)" == e3b0c442* ]]; then HASH_TOOL=sha256sum
-elif [[ "$(printf '' | shasum -a 256 2>/dev/null || true)" == e3b0c442* ]]; then HASH_TOOL=shasum
-elif [[ "$(printf '' | openssl dgst -sha256 2>/dev/null || true)" == *e3b0c442* ]]; then HASH_TOOL=openssl
-fi
+# Called by main(), after a root run has dropped the PERL* variables: shasum is
+# a Perl script, so no hash tool may run before that.
+find_hash_tool() {
+  if [[ "$(printf '' | sha256sum 2>/dev/null || true)" == e3b0c442* ]]; then HASH_TOOL=sha256sum
+  elif [[ "$(printf '' | shasum -a 256 2>/dev/null || true)" == e3b0c442* ]]; then HASH_TOOL=shasum
+  elif [[ "$(printf '' | openssl dgst -sha256 2>/dev/null || true)" == *e3b0c442* ]]; then HASH_TOOL=openssl
+  fi
+}
 
 LOCAL_EDITED=""        # this install's locally edited skills, one name per line
 KNOWN_PRINTS=""        # "<fingerprint> <name>" lines that are no local edit
@@ -2238,6 +2244,8 @@ main() {
       fi
     fi
   fi
+
+  find_hash_tool
 
   # One install, handed over by a root run: the source is already here, and
   # the machine-wide checks belong to the run that handed it over.
