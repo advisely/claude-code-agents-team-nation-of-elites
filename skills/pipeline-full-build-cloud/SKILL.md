@@ -26,22 +26,22 @@ These environment variables are assumed throughout. Set them per app before runn
 
 | Var | Meaning | Example |
 |-----|---------|---------|
-| `VPS_HOST` | SSH target for the production box | `deploy@72.60.115.212` |
-| `REMOTE_APP_DIR` | This app's directory on the VPS | `/srv/clearpath` |
+| `VPS_HOST` | SSH target for the production box | `deploy@203.0.113.10` |
+| `REMOTE_APP_DIR` | This app's directory on the VPS | `/srv/myapp` |
 | `COMPOSE_FILE` | Compose file for this app | `docker-compose.prod.yml` |
-| `APP_CONTAINER` | Running container name for this app | `clearpath-api` |
-| `APP_IMAGE` | Image repo:tag base for this app | `registry.example.com/clearpath` |
-| `APP_PREFIX` | Container-name prefix that scopes this app on a shared box | `clearpath-` |
-| `COMPOSE_PROJECT` | Compose project name; scopes the Step 13 image prune by label. Defaults to `basename $REMOTE_APP_DIR` | `clearpath` |
+| `APP_CONTAINER` | Running container name for this app | `myapp-api` |
+| `APP_IMAGE` | Image repo:tag base for this app | `registry.example.com/myapp` |
+| `APP_PREFIX` | Container-name prefix that scopes this app on a shared box | `myapp-` |
+| `COMPOSE_PROJECT` | Compose project name; scopes the Step 13 image prune by label. Defaults to `basename $REMOTE_APP_DIR` | `myapp` |
 | `APP_VERSION` | **Lives in `$REMOTE_APP_DIR/.env` on the VPS, not in your shell.** The compose file must resolve `image: ${APP_IMAGE}:${APP_VERSION}`; deploy rewrites it forward, rollback rewrites it back. This is what makes the rollback real | `2026.07.26` |
-| `DB_CONTAINER`, `DB_USER`, `DB_NAME` | Postgres container and credentials for the remote dump | `clearpath-db`, `clearpath`, `clearpath_prod` |
+| `DB_CONTAINER`, `DB_USER`, `DB_NAME` | Postgres container and credentials for the remote dump | `myapp-db`, `myapp`, `myapp_prod` |
 | `DOMAIN` | Public hostname for health checks and production E2E | `app.example.com` |
-| `STAGING_HOST` | SSH target for the staging box (Step 7d); may equal `VPS_HOST` | `deploy@72.60.115.213` |
+| `STAGING_HOST` | SSH target for the staging box (Step 7d); may equal `VPS_HOST` | `deploy@203.0.113.11` |
 | `STAGING_COMPOSE_FILE` | Compose file for the staging stack | `docker-compose.staging.yml` |
 | `STAGING_DB` | Local database Step 7d restores the production dump into | `staging_db` |
 | `E2E_ADMIN_TOKEN` | Teardown credential for production E2E accounts; absent → that step records `NOT RUN` | — |
 
-**Why this table exists.** A real Hostinger VPS running this pattern hosts several unrelated apps behind one nginx — clearpath, resumeflex, and others each get their own `APP_CONTAINER`/`APP_PREFIX`/`REMOTE_APP_DIR`. Every scoped command below depends on these being set correctly for *this* app; an unset or wrong `APP_PREFIX` is how a cleanup step reaches into a neighbor.
+**Why this table exists.** A real VPS running this pattern hosts several unrelated apps behind one nginx, and each gets its own `APP_CONTAINER`/`APP_PREFIX`/`REMOTE_APP_DIR`. Every scoped command below depends on these being set correctly for *this* app; an unset or wrong `APP_PREFIX` is how a cleanup step reaches into a neighbor.
 
 ## Stack Detection
 
@@ -416,7 +416,7 @@ gh release create "v$new" --title "v$new" --generate-notes
 
 ## Step 8: Deploy to Production (VPS + docker compose)
 
-The first irreversible-feeling step — irreversible only if the rollback target is captured wrong. This is a recorded failure mode, not a hypothetical: `resumeflex/deploy-cloud.sh` carries a comment recording a real incident on 2026-07-30 where a cleanup pass counted image *rows* (`docker images`, one row per tag) instead of image *IDs*, and deleted its own rollback target because a repository with three tags pointing at two images made the third row look like a distinct, disposable image. Capturing and cleaning up **by image ID**, not by tag, is not a style preference — it is the fix for that incident.
+The first irreversible-feeling step — irreversible only if the rollback target is captured wrong. This is a recorded failure mode, not a hypothetical: one project's deploy script carries a comment recording a real incident where a cleanup pass counted image *rows* (`docker images`, one row per tag) instead of image *IDs*, and deleted its own rollback target because a repository with three tags pointing at two images made the third row look like a distinct, disposable image. Capturing and cleaning up **by image ID**, not by tag, is not a style preference — it is the fix for that incident.
 
 **Reversibility is a property of the compose file, not of the rollback command.**
 Retagging an image name the compose file never references and running `up -d`
@@ -719,7 +719,7 @@ ssh "$VPS_HOST" "docker images '$APP_IMAGE' --format '{{.ID}} {{.Tag}}'" \
     done
 ```
 
-**Never run** `docker system prune -a` or any `--volumes` prune. Volumes hold the database and uploads, and a host-wide prune reaches every sibling app on the box — clearpath, resumeflex, and anything else sharing this VPS.
+**Never run** `docker system prune -a` or any `--volumes` prune. Volumes hold the database and uploads, and a host-wide prune reaches every sibling app on the box, which is anything else sharing this VPS.
 
 ### VPS housekeeping (host-level, non-destructive to app data)
 
@@ -781,7 +781,7 @@ fi
 | 9 Production E2E | PASS | 45s | login/write/read/logout via temp account, torn down |
 | 10 Post-Deploy Verify | PASS | 900s | health OK, version match, 5xx nominal |
 | 11 Documentation | DONE | 25s | CHANGELOG, README, CLAUDE.md updated |
-| 12 Worker Purge | DONE | 5s | 0 stale workers in clearpath- scope |
+| 12 Worker Purge | DONE | 5s | 0 stale workers in myapp- scope |
 | 13 Cleanup | DONE | 20s | 2 dangling layers pruned, 3 backups kept |
 
 ### Artifacts

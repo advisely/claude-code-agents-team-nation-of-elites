@@ -170,6 +170,11 @@ that file again.
 - Tests for `--all-homes` discovery, the target chosen under `sudo`, and
   links swapped during a hand-over (KI-013).
 
+### Examples made neutral
+- `pipeline-full-build-cloud` and two design notes under `docs/superpowers/`
+  now use neutral example names (`myapp`, app A, app B) and addresses from
+  the documentation range (`203.0.113.x`). No procedure text changed.
+
 ### Model notes (KI-015)
 - `docs/rules/orchestration.md` and `docs/rules/sdk-compliance.md` are
   rewritten for Opus 5.6 and Sonnet 5.6. A behaviour claim stays only if

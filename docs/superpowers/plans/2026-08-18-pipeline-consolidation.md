@@ -395,7 +395,7 @@ Every severity blocks. Debt is defined concretely so this is enforceable rather 
 ```bash
 # Test count must not fall versus the previous release
 prev=$(git show "$(git describe --tags --abbrev=0)":package.json 2>/dev/null | grep -c . || echo 0)
-# (project-specific: resumeflex has `npm run check:docs -- --test-count=<n>`)
+# (project-specific: one project has `npm run check:docs -- --test-count=<n>`)
 
 # No newly-skipped tests
 git diff "$(git describe --tags --abbrev=0)"...HEAD -- '*test*' '*spec*' \
@@ -490,7 +490,7 @@ ssh "$VPS_HOST" "docker exec $DB_CONTAINER pg_dump -U $DB_USER -Fc $DB_NAME" \
 # Tag rows are not images: a repository with three tags pointing at two
 # images makes the third row the second image, and a cleanup that counts
 # rows deletes the rollback target. That is a recorded incident, not a
-# hypothetical — resumeflex lost its rollback target this way on 2026-07-30.
+# hypothetical — one project lost its rollback target this way.
 ROLLBACK_ID=$(ssh "$VPS_HOST" "docker inspect --format='{{.Image}}' $APP_CONTAINER")
 ssh "$VPS_HOST" "docker tag $ROLLBACK_ID $APP_IMAGE:rollback-previous"
 echo "$ROLLBACK_ID" > .previous-deployed-version
@@ -939,6 +939,6 @@ git fetch origin && git rev-list --count HEAD..origin/main   # expect 0
 
 ## Self-Review
 
-**Spec coverage:** §1 → Tasks 3–7. §1a → Task 6. §2 → Task 3. §2b → Tasks 1, 3, 9. §3 → Task 4. §4 → Task 5. §5 → Tasks 7, 9. §6 → Tasks 8, 9. §7 → Task 2. §8 files-to-modify → Tasks 2–9. §9 files-to-delete → Task 7. §10 out-of-scope → honoured; no task touches clearpath or resumeflex. All seven acceptance criteria are encoded in `scripts/verify-consolidation.sh` and run in Task 9.
+**Spec coverage:** §1 → Tasks 3–7. §1a → Task 6. §2 → Task 3. §2b → Tasks 1, 3, 9. §3 → Task 4. §4 → Task 5. §5 → Tasks 7, 9. §6 → Tasks 8, 9. §7 → Task 2. §8 files-to-modify → Tasks 2–9. §9 files-to-delete → Task 7. §10 out-of-scope → honoured; no task touches the two apps. All seven acceptance criteria are encoded in `scripts/verify-consolidation.sh` and run in Task 9.
 
 **Known deviation from the spec:** §1a lists `qa-engineer` among the frontmatter sweeps; it is already clean, so Task 6 changes two agent files rather than three. Recorded inline in Task 6.

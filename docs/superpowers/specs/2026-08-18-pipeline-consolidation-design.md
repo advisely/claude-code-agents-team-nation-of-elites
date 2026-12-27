@@ -22,29 +22,29 @@ accumulated documentation drift, adding a permanent gate so the drift cannot sil
 ## Context & Constraints
 
 These facts were established by reading the operator's actual deployment scripts
-(`~/projects/clearpath`, `~/projects/resumeflex`) and drive most decisions below.
+(two production apps, called app A and app B here) and drive most decisions below.
 
-1. **There is no Kubernetes.** Both production apps deploy to a single Hostinger VPS
-   (`72.60.115.212`) via SSH + `docker compose`. clearpath rsyncs source and builds remotely;
-   resumeflex deploys an image with a `rollback-previous` tag. The current
+1. **There is no Kubernetes.** Both production apps deploy to a single VPS
+   via SSH + `docker compose`. App A rsyncs source and builds remotely;
+   app B deploys an image with a `rollback-previous` tag. The current
    `pipeline-full-build-cloud` is written `kubectl`-first, so its deploy and rollback contract
    does not exist for this operator.
 
-2. **The VPS is multi-app.** clearpath, resumeflex, editorinchief and boumiza.com share the host
+2. **The VPS is multi-app.** Several unrelated apps share the host
    and its nginx. Any operation scoped to "the machine" rather than "this app" reaches into a
-   neighbour. `resumeflex/deploy-cloud.sh` records a real incident on **2026-07-30** where
+   neighbour. App B's deploy script records a real incident where
    cleanup deleted its own rollback target by counting image *rows* instead of image *IDs*.
 
-3. **The operator has a standing 8-step pipeline** in `resumeflex/CLAUDE.md`
+3. **The operator has a standing 8-step pipeline** in app B's project instructions
    ("Quality Pipeline — 8 Steps (MANDATORY)"): develop → `eslint --fix` → parallel analysis in a
    single message (`code-simplifier` ∥ `cyber-sentinel` ∥ `code-reviewer`) → remediate including
    pre-existing → opportunistic scan → `qa-engineer` coverage + edge → build → docs. This becomes
    the spine of `pipeline-quality`.
 
-4. **Tooling is asymmetric.** clearpath has `knip.jsonc` and a pnpm/turbo monorepo; resumeflex has
+4. **Tooling is asymmetric.** App A has `knip.jsonc` and a pnpm/turbo monorepo; app B has
    Playwright + `e2e/` but no knip. Steps must detect, not assume.
 
-5. **Stale test servers are a known hazard.** `resumeflex/CLAUDE.md` documents that a suite can
+5. **Stale test servers are a known hazard.** App B's project instructions document that a suite can
    silently pass against a sibling app's server on the shared box, which is why Playwright pins
    its own port and asserts health first.
 
@@ -162,7 +162,7 @@ principle: the point is that nothing is carried quietly, not that nothing is eve
 
 #### 2e. Step 13 — no-regression gate (blocking)
 
-- Test count must not decrease versus the previous release (resumeflex already has
+- Test count must not decrease versus the previous release (app B already has
   `check:docs --test-count` for exactly this).
 - No new `.skip` / `.only` / `xit` without justification.
 - Coverage must not fall.
@@ -209,7 +209,7 @@ passing locally. Everything else stays local.
 
 Justification from project history: the v6.7.x contact-form failure was a `src/proxy.ts` 401 that
 no local test could observe; a Playwright run against production is what found it
-(`resumeflex/CHANGELOG.md:1251`).
+(recorded in app B's changelog).
 
 #### 3b. Prod E2E safety requirements
 
@@ -330,7 +330,7 @@ the subagent to do it.
 
 ### 10. Out of Scope
 
-- `clearpath/deploy-cloud.sh` and `resumeflex/deploy-cloud.sh` are **not** modified. They informed
+- The deploy scripts of app A and app B are **not** modified. They informed
   this design; changing them is separate work in separate repositories.
 - No agent roster changes, no model/frontmatter changes beyond the `skills:` sweep and the
   severity scale.
