@@ -9,7 +9,8 @@ on:
   push:
     paths:
       - "scripts/**"
-      - "skills/release-cycle/scripts/**"
+      # Every skill: scripts/published-skills.txt must be regenerated when one changes.
+      - "skills/**"
       - "tests/**"
       - "package.json"
       - "package-lock.json"
