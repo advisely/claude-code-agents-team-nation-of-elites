@@ -1,6 +1,8 @@
-# Runs the deploy and scope-lock test suites on the three systems the toolkit
-# supports. Kept small on purpose: it starts only when a script, a test or this
-# file changes, or when started by hand, and a newer run cancels an older one.
+# Runs the deploy, scope-lock, property and mutation-check test suites on the three
+# systems the toolkit supports, and lints the PowerShell scripts on Windows. Kept
+# small on purpose: it starts only when a script, a test, the dev-tool manifest or
+# this file changes, or when started by hand, and a newer run cancels an older one.
+# Stryker does not run here: run it by hand on the lines that changed.
 name: tests
 
 on:
@@ -8,6 +10,10 @@ on:
     paths:
       - "scripts/**"
       - "skills/release-cycle/scripts/**"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - "stryker.config.json"
       - ".github/workflows/tests.yml"
   workflow_dispatch:
 
@@ -27,13 +33,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
       - name: Static checks
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
           shellcheck -S warning scripts/*.sh
           bash scripts/check-version-consistency.sh
-      - name: Scope lock tests
-        run: node --test skills/release-cycle/scripts/scope.test.mjs
+      - name: Dev tools (pinned by package-lock.json)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Scope lock, property and mutation-check tests
+        run: npm test
       - name: Deploy tests, as a normal user
         run: bash scripts/test-deploy.sh
       - name: Deploy tests, as root (hand-over to another account)
@@ -49,14 +60,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
       - name: Tools on this runner
         run: |
           sw_vers
           /bin/bash --version | head -1
           bash --version | head -1
           for t in setsid timeout runuser setpriv perl python3 node; do printf '%s: ' "$t"; command -v "$t" || echo missing; done
-      - name: Scope lock tests
-        run: node --test skills/release-cycle/scripts/scope.test.mjs
+      - name: Dev tools (pinned by package-lock.json)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Scope lock, property and mutation-check tests
+        run: npm test
       - name: Deploy tests, as a normal user (stock Bash 3.2)
         run: /bin/bash scripts/test-deploy.sh
       - name: Deploy tests, as root (hand-over to another account)
@@ -71,8 +87,28 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Scope lock tests
-        run: node --test skills/release-cycle/scripts/scope.test.mjs
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Dev tools (pinned by package-lock.json)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Scope lock, property and mutation-check tests
+        run: npm test
+      # The probe holds one Error on purpose: an analyzer that reports nothing at all must not pass the job.
+      - name: PowerShell lint (PSScriptAnalyzer, errors only)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0
+          $settings = Join-Path $PWD 'scripts\PSScriptAnalyzerSettings.psd1'
+          if (-not (Invoke-ScriptAnalyzer -ScriptDefinition 'ConvertTo-SecureString x -AsPlainText -Force' -Settings $settings)) { throw 'PSScriptAnalyzer missed the planted error' }
+          $found = @(Get-ChildItem -Path scripts -Filter *.ps1 | ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Settings $settings })
+          $found | Format-Table ScriptName, Line, Severity, RuleName, Message -AutoSize -Wrap
+          if ($found.Count) { throw "PSScriptAnalyzer: $($found.Count) error(s)" }
+          'PSScriptAnalyzer: no errors'
       - name: Deploy tests, Windows PowerShell 5.1, elevated
         shell: cmd
         run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\test-deploy.ps1

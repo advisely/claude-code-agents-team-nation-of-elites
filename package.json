@@ -1,0 +1,19 @@
+{
+  "name": "noe-dev-tools",
+  "private": true,
+  "description": "Test and audit tools for this repository. Nothing here is shipped.",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "test": "node --test skills/release-cycle/scripts/scope.test.mjs \"tests/**/*.test.mjs\" scripts/mutation-check.test.mjs",
+    "test:lock": "node --test skills/release-cycle/scripts/scope.test.mjs",
+    "test:property": "node --test tests/lock/scope.property.test.mjs",
+    "test:mutation-check": "node --test scripts/mutation-check.test.mjs",
+    "mutate:lock": "stryker run"
+  },
+  "devDependencies": {
+    "@stryker-mutator/core": "10.2.0",
+    "fast-check": "5.0.1"
+  }
+}
