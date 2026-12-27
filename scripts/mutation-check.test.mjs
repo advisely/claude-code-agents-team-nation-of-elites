@@ -12,7 +12,6 @@ import { fileURLToPath } from 'node:url';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'mutation-check.mjs');
 const WINDOWS = process.platform === 'win32';
-const ROOT = process.getuid?.() === 0;
 const made = [];
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true, maxRetries: 3 })));
