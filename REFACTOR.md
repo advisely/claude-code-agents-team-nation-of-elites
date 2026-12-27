@@ -123,3 +123,27 @@ One pass covered every tracked file on 2026-12-26 (v5.2.0): a search for secrets
    and 8 pattern skills have not been looked at since v3.
 7. **Gate agents.** The two files every review depends on have had no review of their own
    since v5.0.0.
+
+## 7. Order of work (agreed with the owner on 2026-12-27)
+
+Each step is its own release cycle. A step is done when its cells above are updated
+with proof. Models: `sonnet` writes fixes and tests; `opus` does the review, security
+and failure-handling passes; `council-of-experts` for the design in step 1 and for any
+disputed finding.
+
+1. **v5.3.0, decided earlier (KI-045, KI-046, KI-047):** the lock enforces the quality
+   steps and only the owner can approve skipping one; the owner's pipeline sections go
+   into the toolkit; the deploy stops before replacing a locally edited skill. First,
+   so that every later step runs under enforcement.
+2. **The lock, whole file:** full review, security review and failure-handling pass
+   (L1, L5 and L7 have had none), and a mutation tool in place of the hand check.
+3. **Failure-handling pass of both deploy scripts,** the root and elevated blocks first
+   (B7, B8, P7).
+4. **Whole-block review and security review** of the deploy blocks v5.2.0 mostly left
+   untouched (B4, B5, B6, P5, P8, P9), and of the fixes made after its last review
+   round (KI-025).
+5. **Measured coverage:** line coverage and a mutation tool in the gate for the lock
+   and both deploy suites.
+6. **The two check scripts and the two gate agents:** tests and a review of their own.
+7. **Skills:** the pipelines and small workflows run end to end; the six deferred
+   simplify findings (KI-044); the 8 pattern skills not looked at since v3.
