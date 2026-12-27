@@ -900,9 +900,15 @@ try {
         New-Item -ItemType Directory -Force -Path $data | Out-Null
         & icacls.exe $data /setowner "*$([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)" /q 2>&1 | Out-Null
         $h = New-Home "untrusted-parent-$mode"
-        With-Env @{ ProgramData = $data } { Deploy $h }
-        Check "stops, exit 1" (($script:code -eq 1) -and (Says-Unwrapped "cannot show that"))
-        Check "nothing is made there or deployed" ((@(Get-ChildItem -LiteralPath $data -Force).Count -eq 0) -and -not (Has (Join-Path $h "agents")))
+        if ($reallyElevated) { Skip "a really elevated run takes the folder from Windows and cannot be pointed elsewhere" }
+        else {
+            With-Env @{ NOE_TEST_PRIVATE_PARENT = $data } { Deploy $h }
+            Check "stops, exit 1" (($script:code -eq 1) -and (Says-Unwrapped "cannot show that"))
+            Check "nothing is made there or deployed" ((@(Get-ChildItem -LiteralPath $data -Force).Count -eq 0) -and -not (Has (Join-Path $h "agents")))
+            # The variable alone does not move it: the folder comes from Windows.
+            With-Env @{ ProgramData = $data } { Deploy $h }
+            Check "a changed ProgramData variable is not followed" (($script:code -eq 0) -and (@(Get-ChildItem -LiteralPath $data -Force).Count -eq 0))
+        }
     }
     $env:NOE_ASSUME_ELEVATED = $null
 

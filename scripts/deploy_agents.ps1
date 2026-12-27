@@ -1122,18 +1122,32 @@ function Get-CacheDoubt($Path) {
 # elevated run goes where they cannot, and stops if that cannot be shown.
 function Get-PrivateParent {
     if (-not $script:Elevated) { return $env:TEMP }
-    $parent = $env:ProgramData
-    if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { $parent = Join-Path $env:SystemRoot "Temp" }
+    # The system's own folders, asked from Windows and not read from the
+    # environment. Only a run whose elevation the tests merely assume may be
+    # pointed elsewhere.
+    $parent = [Environment]::GetFolderPath('CommonApplicationData')
+    if (-not $script:ReallyElevated -and $env:NOE_TEST_PRIVATE_PARENT) { $parent = $env:NOE_TEST_PRIVATE_PARENT }
+    if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { $parent = Join-Path ([Environment]::GetFolderPath('Windows')) "Temp" }
     # SYSTEM, administrators, TrustedInstaller.
     $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    # Delete a child, delete, change permissions, take ownership, generic all:
+    # what lets an account move a folder in it aside. Creating is not among them.
+    $moving = 0x100D0040
     $safe = $false
     try {
         if (-not (Get-LinkOnTheWay $parent)) {
-            $safe = $trusted -contains (Get-Acl -LiteralPath $parent -ErrorAction Stop).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+            $acl = Get-Acl -LiteralPath $parent -ErrorAction Stop
+            $safe = $trusted -contains $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+            foreach ($rule in @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
+                if ($rule.AccessControlType -ne 'Allow' -or -not ([int]$rule.FileSystemRights -band $moving)) { continue }
+                # A rule for the children only says nothing about this folder.
+                if ([int]$rule.PropagationFlags -band [int][System.Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+                if ($trusted -notcontains $rule.IdentityReference.Value) { $safe = $false }
+            }
         }
     } catch { $safe = $false }
     if (-not $safe) {
-        Write-Error "This run is elevated and cannot show that $parent is safe for its private folder (it must be no link, and owned by SYSTEM, administrators or TrustedInstaller). Nothing was deployed."
+        Write-Error "This run is elevated and cannot show that $parent is safe for its private folder (it must be no link, owned by SYSTEM, administrators or TrustedInstaller, and no other account may delete or re-permission what is in it). Nothing was deployed."
         exit 1
     }
     return $parent
