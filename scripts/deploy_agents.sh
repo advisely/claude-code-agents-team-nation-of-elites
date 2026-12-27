@@ -67,6 +67,7 @@ REPO_DIR_DEFAULT="$HOME/.cache/nation-of-elites"
 
 REPO_URL="$REPO_URL_DEFAULT"
 REPO_DIR="$REPO_DIR_DEFAULT"
+REPO_DIR_GIVEN=false
 FORCE_WIPE=false
 WITH_OFFICIAL_SKILLS=false
 STRICT=false
@@ -82,7 +83,7 @@ while [[ $# -gt 0 ]]; do
     --repo-url)
       REPO_URL="${2:-}"; shift 2;;
     --repo-dir)
-      REPO_DIR="${2:-}"; shift 2;;
+      REPO_DIR="${2:-}"; REPO_DIR_GIVEN=true; shift 2;;
     --claude-dir)
       [[ -n "${2:-}" ]] || { echo "--claude-dir needs a directory" >&2; exit 1; }
       CLAUDE_DIR_ARGS+=("$2"); shift 2;;
@@ -497,8 +498,15 @@ clone_or_update_repo() {
   local need_clone=true
   if [[ -d "$REPO_DIR/.git" ]] && git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1; then
     # A cache keeps the address it was cloned from. Updating it would fetch
-    # from there, whatever --repo-url says now.
-    if [[ "$(git -C "$REPO_DIR" config --get remote.origin.url 2>/dev/null)" != "$REPO_URL" ]]; then
+    # from there, whatever --repo-url says now. The script's own cache is
+    # replaced; a folder the caller named may be a checkout of theirs and is
+    # kept and updated from its own address, with a warning.
+    local came_from
+    came_from="$(git -C "$REPO_DIR" config --get remote.origin.url 2>/dev/null || true)"
+    if [[ "$came_from" != "$REPO_URL" && "$REPO_DIR_GIVEN" == true ]]; then
+      warn "$REPO_DIR was cloned from another address than --repo-url. It is yours, so it is not replaced and is updated from its own."
+    fi
+    if [[ "$came_from" != "$REPO_URL" && "$REPO_DIR_GIVEN" != true ]]; then
       warn "The cache at $REPO_DIR was cloned from another address — replacing it"
     elif info "🛒 Updating pantry at $REPO_DIR"; git -C "$REPO_DIR" fetch --all --prune >/dev/null 2>&1 \
        && git -C "$REPO_DIR" pull --ff-only >/dev/null 2>&1; then

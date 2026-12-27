@@ -72,7 +72,9 @@ that file again.
   cache from an earlier deploy existed**: the cache was updated from the
   address it was first cloned from, and that source was deployed again. A
   cache whose origin is not the address given is now replaced, with a
-  warning. Found by deploying this release from a branch onto a machine
+  warning. A folder you name yourself with `--repo-dir` (`-RepoDir`) is
+  never replaced for this: it may be a checkout of yours, so it is kept,
+  updated from its own address, and the warning says so. Found by deploying this release from a branch onto a machine
   that still had the v5.1.0 cache; v5.1.0 has the defect too.
 
 ### Fixed: Bash deploy

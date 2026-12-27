@@ -1150,17 +1150,25 @@ DEPLOY_CWD="$WORK/big-manifest" dev_deploy "$(newhome big-manifest-home)"
 check 'is not read' says "$WORK/big-manifest/CLAUDE.md names 1 $RETIRED"
 
 CASE='a cache that was cloned from another address'
-H="$(newhome other-source)"
-OUT="$($BOUND bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$WORK/cache-two" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+H="$(newhome other-source)"; mkdir -p "$WORK/home-two"; CACHE2="$WORK/home-two/.cache/nation-of-elites"
+OUT="$(HOME="$WORK/home-two" $BOUND bash "$SCRIPT" --repo-url "$ROOT" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
 check 'the first deploy exits 0' code_is 0
 write "$DEV/skills/zz-other-source/SKILL.md" '---' 'name: zz-other-source' 'description: marks the second source' '---'
 git -C "$DEV" add skills/zz-other-source
 git -C "$DEV" -c user.name=test -c user.email=test@example.invalid commit -qm 'a source with one more skill'
-OUT="$($BOUND bash "$SCRIPT" --repo-url "$DEV" --repo-dir "$WORK/cache-two" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+OUT="$(HOME="$WORK/home-two" $BOUND bash "$SCRIPT" --repo-url "$DEV" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
 check 'the second deploy exits 0' code_is 0
-check 'says the cache is replaced' says 'was cloned from another address'
-check 'the cache now comes from the address that was given' test "$(git -C "$WORK/cache-two" config --get remote.origin.url)" = "$DEV"
+check 'says the cache is replaced' says 'was cloned from another address — replacing it'
+check 'the cache now comes from the address that was given' test "$(git -C "$CACHE2" config --get remote.origin.url)" = "$DEV"
 check 'what is installed comes from there' has "$H/skills/zz-other-source/SKILL.md"
+# A folder the caller names may be a checkout of theirs: kept, with a warning.
+touch "$CACHE2/not-committed-work"
+H="$(newhome other-source-given)"
+OUT="$($BOUND bash "$SCRIPT" --repo-url "$ROOT" --repo-dir "$CACHE2" --claude-dir "$H" </dev/null 2>&1)"; CODE=$?
+check 'a --repo-dir the caller named: exits 0' code_is 0
+check 'a --repo-dir the caller named: says it is kept' says 'It is yours, so it is not replaced'
+check 'a --repo-dir the caller named: nothing in it is lost' has "$CACHE2/not-committed-work"
+check 'a --repo-dir the caller named: it still comes from its own address' test "$(git -C "$CACHE2" config --get remote.origin.url)" = "$DEV"
 git -C "$DEV" reset -q --hard HEAD~1
 
 CASE='a clone that fails, with a password in the address'
