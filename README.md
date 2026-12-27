@@ -333,7 +333,7 @@ The deploy script auto-detects and offers to configure these official Anthropic 
 |:---|:---|
 | security-audit | OWASP Top 10 checklist |
 | semgrep-sast | SAST scanning + MCP plugin |
-| pipeline-quality | Universal quality gate — lint, types, build, 3-part security gate, tests, happy/non-happy/edge matrix, dead code, dep audit, simplify + severity-rated review. Stops before git |
+| pipeline-quality | Universal quality gate — lint, types, build, 4-part security gate (reviewer hook, Semgrep, reasoning pass, gitleaks), tests, happy/non-happy/edge matrix, dead code, dep audit, simplify + severity-rated review. Stops before git |
 | pipeline-full-build-cloud | Standalone release chain for web/API apps on a VPS or container platform — failsafe backup with remote DB dump, quality gate, container build with SBOM and CVE gate, staging validation against a restored production schema, deploy over SSH, production smoke, one-command rollback, app-scoped cleanup |
 | pipeline-full-build-desktop | Standalone release chain for installable desktop apps — failsafe backup, quality gate, native module rebuilds against the Electron ABI, code signing and notarization, packaged-binary launch/offline/clean-VM validation, staged update-feed publish, telemetry gate, local cleanup |
 | github-actions | CI/CD templates |

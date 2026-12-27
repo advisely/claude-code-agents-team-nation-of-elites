@@ -16,6 +16,10 @@ A complete, standalone release chain for web/API apps and background services de
 - Shipping to a shared multi-app VPS via `docker compose`, or a Kubernetes cluster as the secondary path
 - Serverless and PaaS targets (adapt Step 8's deploy mechanics; the rest applies unchanged)
 
+## Local rules
+
+If `OPERATING_RULES.md` exists in the project root or in `~/.claude/`, read it before the first step (the project's file wins over the user's). It decides how a step is done here: models, tools, boards, report format, order. It may add steps. It never removes one: a step of this pipeline is left out only on the owner's word in the conversation, and is then recorded as skipped by the owner, not as passed. Say in the report which local rules were applied.
+
 ## Target Agents
 
 - `cyber-sentinel` — Image CVE gate and SBOM review
@@ -80,7 +84,7 @@ Phase 4 — SHIP
   Step 10: Post-Deploy Verification & Rollback Gate
 
 Phase 5 — DOCUMENT
-  Step 11: Documentation (project docs, then Claude docs)
+  Step 11: Documentation (project docs, Claude docs, then freshness and sync)
 
 Phase 6 — RECLAIM
   Step 12: Purge CPU-Eating Workers (local + VPS)
@@ -188,9 +192,9 @@ git clone "$BACKUP_ROOT/repo-$STAMP.bundle" /tmp/restore-check && rm -rf /tmp/re
 /pipeline-quality
 ```
 
-Runs stack detection, lint, type check, build, the three-part security gate, tests, the happy/non-happy/edge case matrix, local E2E, dead code detection, dependency audit, and the reasoning phase (parallel simplification + severity-rated review with remediation) — Steps 0–14 of that skill, in full. This step does not inline any of those checks; it consumes the PASS/FAIL result.
+Runs stack detection, lint, type check, build, the four-part security gate, tests, the happy/non-happy/edge case matrix, local E2E, dead code detection, dependency audit, and the reasoning phase (parallel simplification + severity-rated review with remediation) — Steps 0–14 of that skill, in full. This step does not inline any of those checks; it consumes the PASS/FAIL result.
 
-**Gate rule:** any 🔴 Critical or 🟠 High finding, any Semgrep ERROR, any HIGH `/security-review` finding, or any changed behavior missing a non-happy-path or edge case test blocks the pipeline. `NOT RUN` is recorded and carried forward — it is never treated as a pass.
+**Gate rule:** any 🔴 Critical or 🟠 High finding, any Semgrep ERROR, any HIGH `/security-review` finding, any gitleaks finding, or any changed behavior missing a non-happy-path or edge case test blocks the pipeline. `NOT RUN` is recorded and carried forward — it is never treated as a pass.
 
 ---
 
@@ -308,7 +312,9 @@ export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
 Checks specific to a containerized/compose deploy that the universal quality gate has no reason to know about.
 
 ```bash
-# Dockerfile lint — non-root user, pinned base, no secrets in layers
+# Dockerfile lint — non-root user, pinned base, no secrets in layers.
+# Skip hadolint when pipeline-quality Step 1 already linted this Dockerfile
+# and it has not changed since: no audit runs twice on unchanged input.
 hadolint Dockerfile
 grep -qE '^USER ' Dockerfile || echo "BLOCK: container runs as root"
 grep -nE '^(ENV|ARG).*(SECRET|PASSWORD|TOKEN|KEY)=' Dockerfile && echo "BLOCK: secret baked into image"
@@ -655,6 +661,21 @@ wc -w CLAUDE.md
 
 **Gate rule:** every agent, skill, and file path named in `CLAUDE.md` or `docs/rules/*.md` must resolve.
 
+### 11c — Docs Freshness, Board Sync and Release Completion
+
+**Docs freshness.** Bring each of these up to date where the project has it:
+
+- Help or support page, and the AI chat grounding content
+- Changelog and lessons learned
+- Deploy scripts and their docs
+- `PACKAGES.md`, in step with the package manifest
+- The project's `CLAUDE.md`, kept short (detail moves to linked files)
+- Technical debt: fixed, or recorded in `KNOWN_ISSUES.md` (and on the board if the project has one)
+
+**Board and roadmap sync.** When the project has a board or roadmap, update it at the start of the release, at each stage change and at the end — not only at this step.
+
+**Release completion.** Run what `pipeline-quality` did not run, once. Never a second audit on unchanged input.
+
 ---
 
 # Phase 6 — RECLAIM
@@ -723,6 +744,8 @@ ssh "$VPS_HOST" "docker images '$APP_IMAGE' --format '{{.ID}} {{.Tag}}'" \
 
 ### VPS housekeeping (host-level, non-destructive to app data)
 
+**Only on a server that serves this app alone.** On a shared server skip this block: the logs and the build cache belong to every app on it, and the 24-hour cleanup below removes only this project's things.
+
 ```bash
 ssh "$VPS_HOST" bash -s <<'REMOTE'
 journalctl --vacuum-time=14d
@@ -736,6 +759,16 @@ REMOTE
 # This app's release directories only — keep the newest 3
 ssh "$VPS_HOST" "ls -1dt ${REMOTE_APP_DIR}/releases/* 2>/dev/null | tail -n +4 | xargs -r rm -rf"
 ```
+
+### 24-hour cleanup
+
+Remove only this project's things older than 24 hours, on the local machine and on the server:
+
+- Dangling images, and build cache where it can be scoped to this project (a shared cache cannot: leave it)
+- Stopped containers and stale workers, found by the compose project label
+- Old build output (such as `.next*`), test results and temp folders
+
+**Never** volumes, databases, client files, backups, or anything of another project. **Always keep** the running image, the rollback image and the latest backup.
 
 ### Backup retention — the failsafe rule
 
@@ -780,7 +813,7 @@ fi
 | 8 Deploy to Prod | DONE | 90s | compose up -d --build; rollback target image ID a1b2c3d |
 | 9 Production E2E | PASS | 45s | login/write/read/logout via temp account, torn down |
 | 10 Post-Deploy Verify | PASS | 900s | health OK, version match, 5xx nominal |
-| 11 Documentation | DONE | 25s | CHANGELOG, README, CLAUDE.md updated |
+| 11 Documentation | DONE | 25s | CHANGELOG, README, CLAUDE.md updated; freshness list and board synced |
 | 12 Worker Purge | DONE | 5s | 0 stale workers in myapp- scope |
 | 13 Cleanup | DONE | 20s | 2 dangling layers pruned, 3 backups kept |
 
@@ -792,6 +825,18 @@ fi
 - One command: rewrite `APP_VERSION` in `$REMOTE_APP_DIR/.env` to the recorded previous version and `docker compose up -d --no-build` on `$VPS_HOST`
 - Reversibility asserted at deploy time: `$COMPOSE_FILE` must resolve `image: ${APP_IMAGE}:${APP_VERSION}`
 - Rollback target recorded twice: the version pin (what rollback rewrites) and the image ID (what keeps Step 13 from pruning it)
+
+### Final Summary (every release)
+- New features: ...
+- Fixes: ...
+- Other items: ...
+- Open items, each with its `KNOWN_ISSUES.md` row: [item] — [ID]
+
+| Item | Action | Status | Progress | ETA |
+|------|--------|--------|----------|-----|
+
+| Model | Subagent tokens | Share |
+|-------|-----------------|-------|
 ```
 
 ## Relationship to Other Skills

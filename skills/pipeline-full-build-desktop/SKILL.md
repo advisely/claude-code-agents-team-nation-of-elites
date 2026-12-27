@@ -15,6 +15,10 @@ The core difference from a server release: a cloud deploy ships to infrastructur
 - Releasing an Electron + Python hybrid (bundled interpreter or sidecar)
 - Any build whose output is a **signed installer that runs on an end user's machine**
 
+## Local rules
+
+If `OPERATING_RULES.md` exists in the project root or in `~/.claude/`, read it before the first step (the project's file wins over the user's). It decides how a step is done here: models, tools, boards, report format, order. It may add steps. It never removes one: a step of this pipeline is left out only on the owner's word in the conversation, and is then recorded as skipped by the owner, not as passed. Say in the report which local rules were applied.
+
 ## Target Agents
 
 - `cyber-sentinel` — Code signing, notarization, and supply chain verification
@@ -81,7 +85,7 @@ Phase 4 — SHIP
   Step 12: Post-Publish Verification & Rollback Gate
 
 Phase 5 — DOCUMENT
-  Step 13: Documentation (project docs, then Claude docs)
+  Step 13: Documentation (project docs, Claude docs, then freshness and sync)
 
 Phase 6 — RECLAIM
   Step 14: Purge CPU-Eating Workers (local only)
@@ -195,9 +199,9 @@ git clone "$BACKUP_ROOT/repo-$STAMP.bundle" /tmp/restore-check && rm -rf /tmp/re
 /pipeline-quality
 ```
 
-Runs stack detection, lint, type check, build, the three-part security gate, tests, the happy/non-happy/edge case matrix, local E2E, dead code detection, dependency audit, and the reasoning phase (parallel simplification + severity-rated review with remediation) — Steps 0–14 of that skill, in full. This step does not inline any of those checks; it consumes the PASS/FAIL result.
+Runs stack detection, lint, type check, build, the four-part security gate, tests, the happy/non-happy/edge case matrix, local E2E, dead code detection, dependency audit, and the reasoning phase (parallel simplification + severity-rated review with remediation) — Steps 0–14 of that skill, in full. This step does not inline any of those checks; it consumes the PASS/FAIL result.
 
-**Gate rule:** any 🔴 Critical or 🟠 High finding, any Semgrep ERROR, any HIGH `/security-review` finding, or any changed behavior missing a non-happy-path or edge case test blocks the pipeline. `NOT RUN` is recorded and carried forward — it is never treated as a pass.
+**Gate rule:** any 🔴 Critical or 🟠 High finding, any Semgrep ERROR, any HIGH `/security-review` finding, any gitleaks finding, or any changed behavior missing a non-happy-path or edge case test blocks the pipeline. `NOT RUN` is recorded and carried forward — it is never treated as a pass.
 
 ### Desktop additions to the quality gate
 
@@ -611,6 +615,21 @@ wc -w CLAUDE.md
 
 **Gate rule:** every agent, skill, and file path named in `CLAUDE.md` or `docs/rules/*.md` must resolve.
 
+### 13c — Docs Freshness, Board Sync and Release Completion
+
+**Docs freshness.** Bring each of these up to date where the project has it:
+
+- Help or support page, and the AI chat grounding content
+- Changelog and lessons learned
+- Deploy scripts and their docs
+- `PACKAGES.md`, in step with the package manifest
+- The project's `CLAUDE.md`, kept short (detail moves to linked files)
+- Technical debt: fixed, or recorded in `KNOWN_ISSUES.md` (and on the board if the project has one)
+
+**Board and roadmap sync.** When the project has a board or roadmap, update it at the start of the release, at each stage change and at the end — not only at this step.
+
+**Release completion.** Run what `pipeline-quality` did not run, once. Never a second audit on unchanged input.
+
 ---
 
 # Phase 6 — RECLAIM
@@ -670,6 +689,16 @@ find dist -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppI
 
 **Never** delete the current or previous release's signed artifacts, and never prune below the last remaining backup — Step 12's feed halt depends on the previous release still existing, and the failsafe invariant depends on the last backup.
 
+### 24-hour cleanup
+
+Remove only this project's things older than 24 hours, on the local machine only. The unpacked build folders and compile cache that Step 15 removes above are this release's own leftovers and go at once; the 24-hour limit covers everything else:
+
+- Dangling images, and build cache where it can be scoped to this project (a shared cache cannot: leave it)
+- Stopped containers and stale workers, found by the compose project label
+- Old build output (such as `.next*`), test results and temp folders
+
+**Never** volumes, databases, client files, backups, or anything of another project. **Always keep** the running image, the rollback image and the latest backup, as well as the current and previous release artifacts.
+
 ### Backup retention — the failsafe rule
 
 ```bash
@@ -718,7 +747,7 @@ fi
 | 10 Release Version | DONE | 5s | v2026.07.26 tagged and pushed |
 | 11 Distribution | DONE | 60s | feed serves v2026.07.26, checksum match, clean-VM smoke OK, rollout 10% |
 | 12 Post-Publish Verify | PASS | 900s | crash-free sessions nominal, adoption rising |
-| 13 Documentation | DONE | 25s | CHANGELOG, README, CLAUDE.md updated |
+| 13 Documentation | DONE | 25s | CHANGELOG, README, CLAUDE.md updated; freshness list and board synced |
 | 14 Worker Purge | DONE | 5s | 0 stale local workers |
 | 15 Cleanup | DONE | 20s | build caches cleared, 2 surplus backups pruned, current+previous artifacts retained |
 
@@ -733,6 +762,18 @@ fi
 ### Rollback
 - No server-side rollback. Staged at 10%; feed can be halted (Step 12) to stop further installs, but already-updated clients require a superseding release.
 - Previous release v[prev] artifacts retained for that purpose.
+
+### Final Summary (every release)
+- New features: ...
+- Fixes: ...
+- Other items: ...
+- Open items, each with its `KNOWN_ISSUES.md` row: [item] — [ID]
+
+| Item | Action | Status | Progress | ETA |
+|------|--------|--------|----------|-----|
+
+| Model | Subagent tokens | Share |
+|-------|-----------------|-------|
 ```
 
 ## Relationship to Other Skills

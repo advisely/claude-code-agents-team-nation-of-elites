@@ -222,7 +222,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
 
 - **pipeline-quality** - Universal quality gate pipeline - NEW in v3.6.0, consolidated in v4.0.0
   - Auto-detects project stack (Python, Node, Rust, Go, Ruby, PHP, Java)
-  - 15-step gate: deterministic checks (0-9) — lint, type check, build, **three-part security gate**, tests, **test case matrix**, local E2E (Playwright), dead code detection, dependency audit
+  - 15-step gate: deterministic checks (0-9) — lint, type check, build, **four-part security gate** (now with a gitleaks secret scan), tests, **test case matrix**, local E2E (Playwright), dead code detection, dependency audit
   - Security gate: `security-guidance` readiness probe → Semgrep SAST → `/security-review`; records **NOT RUN** rather than passing a check that never executed
   - Test case matrix enforces happy path, non-happy path, and edge case coverage per changed behavior — plus an assertion-quality check that catches tests which run but assert nothing
   - Reasoning fan-out (10-11): parallel simplification pass (behavior-preserving: reuse, efficiency, altitude, naming) and a severity-rated correctness/security/performance review delegated to the `code-reviewer` agent — any 🔴 Critical / 🟠 High finding blocks
