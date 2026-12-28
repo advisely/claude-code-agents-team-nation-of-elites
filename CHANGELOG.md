@@ -28,8 +28,8 @@ There is no v5.4.0.
   fact lives in one of the three files. The form is
   `skills/release-cycle/refactor-template.md`.
 - **`finish` refuses until the map is updated** after the last item that changed files
-  was closed, so a new, empty map does not pass. `--nothing-open` does not lift that. Writing the map is always in scope and
-  makes no proof stale; like `KNOWN_ISSUES.md`, it cannot be the roadmap.
+  was closed, so a new, empty map does not pass. `--nothing-open` does not lift that.
+  Writing the map is always in scope and makes no proof stale; like `KNOWN_ISSUES.md`, it cannot be the roadmap.
 - **Both deploy scripts warn when Node 18 or later is not on the PATH.** The exit
   code and the files deployed stay the same. An elevated Windows run does not look
   for Node, and a root run starts it only when no other account can change it.
@@ -48,7 +48,9 @@ There is no v5.4.0.
   for it. If your project already uses a `REFACTOR.md` or a `docs/refactor/` folder for
   something else, tell the session: the skill asks before it touches them, but the lock
   treats those paths as the map. Install Node 18 or later before starting `/release-cycle`.
-- Open: KI-063 (nothing checks yet that the map is complete), KI-065 to KI-068.
+- Not tested in this release: an elevated Windows deploy, PowerShell 7, and the scope lock
+  on Windows (KI-069; GitHub CI is no longer run).
+- Open: KI-063 (nothing checks yet that the map is complete), KI-065 to KI-069.
 
 ## Documentation Sweep (2026-12-28), released with 5.4.1
 

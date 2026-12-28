@@ -301,9 +301,9 @@ Which model each alias resolves to, since which Claude Code release, and what ch
 
 | System | Status |
 |:---|:---|
-| Linux | Tested in CI (Ubuntu), also as root, on every push that changes a script, a skill or a test |
+| Linux | Tested before each release, as an ordinary user and as root |
 | WSL2 | Where the toolkit is developed and deployed at each release; not a CI runner |
-| Windows | Tested in CI. The runner is always elevated, so the cases that need an ordinary session run only locally ([KNOWN_ISSUES.md](KNOWN_ISSUES.md), KI-033) |
+| Windows | Tested before each release with Windows PowerShell 5.1 in an ordinary session; elevated runs and PowerShell 7 were last tested with v5.3.0 ([KNOWN_ISSUES.md](KNOWN_ISSUES.md), KI-069) |
 | macOS | Not tested since v5.3.0 ([KNOWN_ISSUES.md](KNOWN_ISSUES.md), KI-030) |
 
 Agents and skills are plain Markdown files, so they read the same on every system; only the deploy scripts differ.
