@@ -24,17 +24,17 @@ allowed-tools:
   - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" finish)
 hooks:
   PreToolUse:
-    - matcher: "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor"
+    - matcher: "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent"
       hooks:
         - type: command
           onFailure: block
           command: >-
-            node -e "const fs=require('fs'),os=require('os'),p=require('path');const roots=[process.env.CLAUDE_CONFIG_DIR||p.join(os.homedir(),'.claude'),process.env.CLAUDE_PLUGIN_ROOT||'.'];const f=roots.map(r=>p.join(r,'skills/release-cycle/scripts/scope.mjs')).find(x=>fs.existsSync(x));process.argv.splice(1,0,f);import(require('url').pathToFileURL(f).href)" hook
+            node -e "const fs=require('fs'),os=require('os'),p=require('path');const roots=[process.env.CLAUDE_CONFIG_DIR||p.join(os.homedir(),'.claude'),process.env.CLAUDE_PLUGIN_ROOT||'.'];const f=roots.map(r=>p.join(r,'skills/release-cycle/scripts/scope.mjs')).find(x=>fs.existsSync(x));if(!f){console.error('release-cycle: its scope lock script was not found under '+roots.join(' or ')+'. Install the toolkit with its deploy script or as a plugin.');process.exit(1)}process.argv.splice(1,0,f);import(require('url').pathToFileURL(f).href)" hook
   UserPromptSubmit:
     - hooks:
         - type: command
           command: >-
-            node -e "const fs=require('fs'),os=require('os'),p=require('path');const roots=[process.env.CLAUDE_CONFIG_DIR||p.join(os.homedir(),'.claude'),process.env.CLAUDE_PLUGIN_ROOT||'.'];const f=roots.map(r=>p.join(r,'skills/release-cycle/scripts/scope.mjs')).find(x=>fs.existsSync(x));process.argv.splice(1,0,f);import(require('url').pathToFileURL(f).href)" hook
+            node -e "const fs=require('fs'),os=require('os'),p=require('path');const roots=[process.env.CLAUDE_CONFIG_DIR||p.join(os.homedir(),'.claude'),process.env.CLAUDE_PLUGIN_ROOT||'.'];const f=roots.map(r=>p.join(r,'skills/release-cycle/scripts/scope.mjs')).find(x=>fs.existsSync(x));if(!f){console.error('release-cycle: its scope lock script was not found under '+roots.join(' or ')+'. Install the toolkit with its deploy script or as a plugin.');process.exit(1)}process.argv.splice(1,0,f);import(require('url').pathToFileURL(f).href)" hook
 ---
 
 # Release cycle
@@ -49,7 +49,7 @@ The project's CLAUDE.md, release checklist and scripts win over this skill; tell
 
 `SCOPE` below means `node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs"`, run inside the project repo. While this skill is active, a hook refuses file edits, commits, pushes, tags and deploys that fall outside the lock.
 
-1. Run `SCOPE status`. If a scope is active, resume it. Do not start a new one. If it prints `HOOK NOT RUNNING`, stop and tell the owner: the lock guards nothing, and `lock` and `start` refuse until the hook is seen again. There are two causes: the skill was not started in this session (the owner types `/release-cycle`), or `node` is not on the PATH this Claude Code window started with. Node 18 or later must be installed before Claude Code starts; a window keeps the PATH it started with, so after installing Node the owner restarts Claude Code. Without `node`, every edit and command is refused while this skill is active; `/clear` or a new session ends that, and the owner's `unlock scope` works again once the hook runs. Never get around a missing `node` by calling it through a full path.
+1. Run `SCOPE status`. If a scope is active, resume it. Do not start a new one. If it prints `HOOK NOT RUNNING`, stop and give the owner that message; `lock` and `start` refuse until the hook runs. If instead every edit and command is refused, the message says what is missing. For `node`, tell the owner to install Node 18 or later if it is missing, then restart Claude Code: a window keeps the PATH it started with. `/clear` or a new session also ends the refusals; `unlock scope` cannot work until the hook runs. Never get around a missing `node` by calling it through a full path.
 2. Read the roadmap's open rows and the project's `KNOWN_ISSUES.md`, if it has one. A known issue enters the scope like any other item: as a roadmap row, or with the owner's `approve scope: <its ID>`; the file itself cannot be the roadmap. The lock reads only `KNOWN_ISSUES.md` at the repo root: if the project keeps such a list elsewhere, tell the owner. Tell the owner which known issues touch the items you lock, and which High ones are left out and why. Order: the owner's priorities above, then the project's own priority order. If it has none: unfinished work, QA defects, foundations and their fixes, then improvements. Close a milestone before opening another.
 3. Lock them in that order:
    `SCOPE lock --roadmap <file> --item "ID=what ships" --shared "CHANGELOG.md,package.json"`

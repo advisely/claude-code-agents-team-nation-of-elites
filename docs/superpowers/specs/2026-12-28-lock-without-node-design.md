@@ -46,6 +46,11 @@ is off without anyone deciding so breaks that rule for every step at once.
 - **No trap.** `/clear` or a new session ends the refusals; the skill text says so.
 - **`lock` and `start` refuse with a silent hook.** `prove`, `done`, `block`, `audit` and
   `finish` do not, so a cycle can always be closed.
+- **Not every new test fails on v5.3.0.** The tests of the refusals do; others guard
+  behaviour that had to stay (a cycle can still be closed, a wrong ID is still named).
+- **`Agent` is guarded too**, so work cannot be delegated around a hook that cannot run.
+- **The hook's mark is kept per repository, not per session.** Another session that used
+  the lock in the same repository within the last minute counts as a running hook.
 
 ## Questions the design started with
 

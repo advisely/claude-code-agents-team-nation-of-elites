@@ -70,8 +70,9 @@ function beat(repo, fromSubagent) {
   writeFileSync(join(repo.common, HEARTBEAT), JSON.stringify({ ...heartbeat(repo), [fromSubagent ? 'subagent' : 'main']: Date.now() }));
 }
 const HOOK_OFF = 'HOOK NOT RUNNING: out-of-scope edits will not be blocked. Tell the owner. Either the skill was not started in this session (the owner types /release-cycle), '
-  + 'or node is not on the PATH this Claude Code window started with (install Node 18 or later, then restart Claude Code: a window keeps the PATH it started with). Only "audit" protects the scope now.';
-const hookSilent = (repo) => { const { main = 0, subagent = 0 } = heartbeat(repo); return Date.now() - Math.max(main, subagent) > 60_000; };
+  + 'or node is not on the PATH this Claude Code window started with (install Node 18 or later, then restart Claude Code: a window keeps the PATH it started with). If this command waited over a minute for permission, run it once more first. Only "audit" protects the scope now.';
+/** A mark in the future or one that is no number counts as silent. */
+const hookSilent = (repo) => { const { main = 0, subagent = 0 } = heartbeat(repo); const age = Date.now() - Math.max(main, subagent); return !(age >= 0 && age <= 60_000); };
 /** Work begins only under a hook that was seen in the last minute. What closes or inspects a cycle stays free, so no cycle is left that cannot be ended. */
 const needHook = (repo, what) => { if (hookSilent(repo)) refuse(`${what} ${HOOK_OFF}`); };
 function hookState(repo, state) {
@@ -661,7 +662,7 @@ function interpreted(words) {
 /** A push that sends a tag publishes a release. */
 const pushesTag = (args) => args.some((w, n) => /^--(tags|follow-tags|mirror)$/.test(w) || w.includes('refs/tags/') || (w === 'tag' && n + 1 < args.length));
 /** Where a command commits, pushes, tags or deploys, and whether it also stages content the lock cannot see yet. */
-function guardedSteps(command, cwd, seen = { staged: false, changed: false }) {
+function guardedSteps(command, cwd, seen = { staged: false, changed: false, lockAt: [] }) {
   let dir = cwd;
   const found = [];
   for (const raw of command.split(/&&|\|\||[;|&\n()`]/)) {
@@ -695,6 +696,7 @@ function guardedSteps(command, cwd, seen = { staged: false, changed: false }) {
       const kind = untags ? 'untag' : makesTag || (words[i] === 'push' && pushesTag(rest)) ? 'tag' : words[i];
       if (['commit', 'push'].includes(words[i]) || makesTag) found.push({ kind, at, changed: seen.changed, adds: seen.staged, unseen: seen.staged || (words[i] === 'commit' && commitsUnstaged(rest)) });
     } else {
+      if (/scope\.mjs$/i.test(words[0] ?? '')) seen.lockAt.push(dir);
       const script = DEPLOY_SCRIPT.test(words[0] ?? '');
       const ships = script || (/^(pnpm|npm|yarn|bun)$/.test(tool) && words.slice(1).some((w) => /^(deploy|release|publish)([:\w-]*)$/.test(w)));
       const releases = tool === 'gh' && words.includes('release') && words.slice(words.indexOf('release') + 1).some((w) => /^(create|new)$/.test(w));
@@ -720,9 +722,10 @@ function onBash(command, cwd, session, fromSubagent) {
   if (callsScriptOddly(command)) return deny(`a command that names scope.mjs must run it with one of: ${Object.keys(commands).join(', ')}. Only Claude Code itself may call the hook; scope changes come from the owner's own message.`);
   if (command.includes(STATE) || command.includes(HEARTBEAT)) return deny('do not touch the lock files. Use the scope.mjs commands.');
   if (fromSubagent && RECORDS.test(unquoted(command))) return deny('only the coordinator records prove, done and block. Report what you ran and what it showed; the coordinator records it.');
-  const here = repoAt(cwd);
-  if (here && (fromSubagent || command.includes('scope.mjs'))) beat(here, fromSubagent);
-  for (const { at, unseen, changed, adds } of guardedSteps(command, cwd)) {
+  const seen = { staged: false, changed: false, lockAt: fromSubagent || command.includes('scope.mjs') ? [cwd] : [] };
+  const steps = guardedSteps(command, cwd, seen);
+  for (const dir of new Set(seen.lockAt)) { const repo = repoAt(dir); if (repo) beat(repo, fromSubagent); } // also where a "cd" leads
+  for (const { at, unseen, changed, adds } of steps) {
     const repo = repoAt(at);
     const state = repo && load(repo, session);
     if (state?.phase === 'unlocked') continue;
