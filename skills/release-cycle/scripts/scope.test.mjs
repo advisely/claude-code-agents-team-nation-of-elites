@@ -503,6 +503,11 @@ test('a pass that finds nothing to fix is proven by the updated map, when the it
   work(later, 'src/cart.js', 'a fix after all\n');
   const owed = STEPS.map((step) => `CART-SHIP: ${step} MISSING`).join('; ');
   assert.match(later.run('finish', '--nothing-open').text, new RegExp(owed), 'proofs of a pass do not cover code changed after it');
+  // An item that had code to prove is not a pass once that code is missing from the tree.
+  const lost = fixture(); ok(lost.lock('CART-SHIP=fix')); ok(lost.run('start', 'CART-SHIP', '--paths', 'src/cart.js,REFACTOR.md')); const before = lost.git('rev-parse', 'HEAD').trim();
+  proven(lost, 'CART-SHIP', { file: 'src/cart.js', gate: false }); lost.git('checkout', '-q', '-B', 'elsewhere', before); mapped(lost);
+  assert.match(prove(lost, 'CART-SHIP', 'review').text, /nothing to prove: no file of CART-SHIP differs/);
+  assert.match(lost.run('prove', 'gate', '--proof', 'full gate passed on main').text, /proofs for changes that are not in this tree/);
   const unnamed = started(); mapped(unnamed);
   assert.match(prove(unnamed, 'CART-SHIP', 'review').text, /nothing has changed in this item's files yet/, 'the item does not name the map');
 });
@@ -730,13 +735,13 @@ test('done names exactly the steps still missing, until all are proven', () => {
   assert.match(f.run('status').text, /steps: tests ok \| simplify ok \| review ok \| security ok \| mutation not needed\n[^]*gate: MISSING/);
 });
 test('mutation is owed only by an item from KNOWN_ISSUES.md and by a pass over REFACTOR.md', () => {
-  const issues = '| ID | Issue |\n| --- | --- |\n| KI-001 | the fee is rounded, see CART-SHIP |\n| **ki-002** | tax |\n';
+  const issues = '| ID | Issue |\n| --- | --- |\n| KI-001 | the fee is rounded, see CART-SHIP |\n| **ki-002** | tax |\nKI-003 | Security | Low | withheld |\n| [KI-004](https://example.com/a) | link |\n';
   const locked = (id, paths = 'src/cart.js') => {
     const f = fixture(); f.put('KNOWN_ISSUES.md', issues); f.git('add', '-A'); f.git('commit', '-qm', 'issues');
     f.say(`approve scope: ${id}`); ok(f.run('lock', '--roadmap', 'roadmap.md', '--item', `${id}=x`)); ok(f.run('start', id, '--paths', paths)); work(f); proveSteps(f, id, OWED);
     return f;
   };
-  for (const id of ['KI-001', 'KI-002']) {
+  for (const id of ['KI-001', 'KI-002', 'KI-003', 'KI-004']) {
     const f = locked(id);
     record(f, '| ID | Issue |\n'); // the fix takes the row out: the step stays owed
     assert.match(done(f, id).text, new RegExp(`${id} is not proven: ${id}: mutation MISSING\\. `));

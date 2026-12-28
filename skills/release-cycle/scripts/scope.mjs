@@ -145,7 +145,8 @@ const looksClosed = (line) => CLOSED_STATUS.test(statusCell(line)) || /^\s*[-*]\
 function knownIds(repo) {
   let text = '';
   try { text = git(repo.root, 'show', `HEAD:${ISSUES}`); } catch { return []; }
-  return text.split(/\r?\n/).filter((line) => /^\s*\|/.test(line)).map((line) => line.split('|')[1].replace(/[*`~]/g, '').trim().toLowerCase());
+  const firstCell = (line) => line.replace(/^\s*\|/, '').split('|')[0].replace(/\[([^\]]*)\]\([^)]*\)/, '$1').replace(/[*`~]/g, '').trim().toLowerCase();
+  return text.split(/\r?\n/).filter((line) => line.includes('|')).map(firstCell);
 }
 function readRoadmap(repo, path) {
   let text;
@@ -242,7 +243,8 @@ const PASS = 'updated by a pass';
 function changedBy(repo, state, item) {
   const globs = item.paths ?? [];
   const work = changedIn(repo, state, globs);
-  const pass = !Object.keys(work).length && globs.includes(MAP) && item.status !== 'blocked' && blobAt(repo, 'HEAD', MAP) !== (item.mapFrom ?? blobAt(repo, state.base, MAP));
+  const hadCode = STEPS.some((step) => Object.keys(item.steps?.[step]?.files ?? {}).some((f) => f !== MAP));
+  const pass = !Object.keys(work).length && !hadCode && globs.includes(MAP) && item.status !== 'blocked' && blobAt(repo, 'HEAD', MAP) !== (item.mapFrom ?? blobAt(repo, state.base, MAP));
   return pass ? { [MAP]: PASS } : work;
 }
 /** Closes an item. The map as it is now cannot yet hold the proofs of what the item changed, so finish asks for a newer one. */

@@ -349,7 +349,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Only the user can change the scope, by sending `approve scope: <ID>` or `unlock scope`
   - Does not finish a cycle until what stays open is recorded in `KNOWN_ISSUES.md`, or you are told that nothing is (v5.1.0)
   - Reads an approval strictly and tells back how it read it; does not finish while a file inside the scope is uncommitted (v5.2.0)
-  - Refuses `done`, `finish`, tag and deploy until tests, simplify, review, security and mutation have a recorded proof for each item, and the gate for the cycle; only your typed `approve skip: <ID> <step>` leaves one out (v5.3.0)
+  - Refuses `done`, `finish`, tag and deploy until tests, simplify, review and security have a recorded proof for each item (mutation too, where it is asked for), and the gate for the cycle; only your typed `approve skip: <ID> <step>` leaves one out (v5.3.0)
   - Creates and keeps a `REFACTOR.md` in your project: a map of the code by section and block, with what each block has been through and when. A cycle that changed code does not finish until the map is updated (v5.4.1)
   - Asks for mutation tests only for items from `KNOWN_ISSUES.md` and passes over `REFACTOR.md`, not for every feature (v5.4.1)
   - Refuses to start while its hook is not running, and refuses every edit and command when the hook cannot run (v5.4.1)
@@ -740,7 +740,7 @@ Before installing a skill:
 - The known issues recorded up to v5.1 are closed: the lock reads approvals strictly, the deploy scripts are hardened and tested on Linux, macOS and Windows runners, and every workflow skill records what stays open in `KNOWN_ISSUES.md`
 
 ### ✅ v5.3 (Released)
-- `release-cycle` refuses `done`, `finish`, tag and deploy until tests, simplify, review, security and mutation each have a recorded proof; only your typed `approve skip:` leaves a step out
+- `release-cycle` refuses `done`, `finish`, tag and deploy until tests, simplify, review and security (and mutation, for every item until v5.4.1) each have a recorded proof; only your typed `approve skip:` leaves a step out
 - A deploy stops before it replaces a skill you edited on that machine (exit code 5); `--keep-local-skills` or `--replace-local-skills` decides
 - macOS is no longer tested: CI runs on Linux and Windows
 
