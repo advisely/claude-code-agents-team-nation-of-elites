@@ -35,6 +35,11 @@ There is no v5.4.0.
   for Node, and a root run starts it only when no other account can change it.
 
 ### Changed
+- **Mutation tests are no longer asked for with every feature** (the owner's decision of
+  2026-12-28: they take hours and add up). `release-cycle` asks for them only when an item
+  comes from `KNOWN_ISSUES.md`, or is a pass over the code that names `REFACTOR.md`. For
+  other items the Mutation column of the map is the waiting list. Tests, simplify, review,
+  security and the gate stay required for every item.
 - This repository's `REFACTOR.md` follows the new form: function names in place of
   line ranges that went stale (KI-060).
 

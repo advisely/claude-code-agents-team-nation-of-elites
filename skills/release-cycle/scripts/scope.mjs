@@ -28,6 +28,9 @@ const CLOSED_HEADING = /\b(frozen|gated|deferred|archived?|delivered|done|shippe
 const CLOSED_STATUS = /^\W*(done|shipped|delivered|completed|closed|frozen|gated|deferred|parked|stopped|rejected|cancell?ed)\b/i;
 /** The quality steps each item proves; "gate" is the one the whole cycle proves. */
 const STEPS = ['tests', 'simplify', 'review', 'security', 'mutation'];
+/** Mutation tests take long, so only an item from KNOWN_ISSUES.md or a pass over REFACTOR.md owes them. A run made anyway is kept. */
+const owesMutation = (item) => Boolean(item.known || item.paths?.includes(MAP) || item.steps?.mutation);
+const stepsOf = (item) => STEPS.filter((step) => step !== 'mutation' || owesMutation(item));
 /** Only these block again when a file changes after the proof. */
 const STALES = ['review', 'security'];
 const NOT_RUN = /^(not\s+run|not\s+applicable|n\/a|na|skipped|deferred|unavailable|none|todo|tbd)(?!\w)/i;
@@ -138,6 +141,12 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const statusCell = (line) => (line.trim().startsWith('|') ? line.split('|').slice(1, -1).map((c) => c.trim()).find((c) => !/\*\*/.test(c)) ?? '' : '');
 const looksClosed = (line) => CLOSED_STATUS.test(statusCell(line)) || /^\s*[-*]\s*\[x\]/i.test(line) || /^\s*[-*]\s*~~/.test(line);
 
+/** The IDs that have their own row in the committed KNOWN_ISSUES.md, in lower case. */
+function knownIds(repo) {
+  let text = '';
+  try { text = git(repo.root, 'show', `HEAD:${ISSUES}`); } catch { return []; }
+  return text.split(/\r?\n/).filter((line) => /^\s*\|/.test(line)).map((line) => line.split('|')[1].replace(/[*`~]/g, '').trim().toLowerCase());
+}
 function readRoadmap(repo, path) {
   let text;
   try { text = git(repo.root, 'show', `HEAD:${path}`); } catch { refuse(`${path} is not committed at HEAD. The lock reads the committed roadmap, so new rows cannot be added and picked in one go.`); }
@@ -282,7 +291,7 @@ function gaps(repo, state, { gate = false, shared = false, items = state.items }
   const found = items.flatMap((item) => {
     const now = changedBy(repo, state, item);
     if (item.status === 'blocked' && !Object.keys(now).length) return [];
-    return STEPS.map((step) => gapLine(`${item.id}: ${step}`, stepVerdict(repo, state, item, step, now)));
+    return stepsOf(item).map((step) => gapLine(`${item.id}: ${step}`, stepVerdict(repo, state, item, step, now)));
   });
   if (gate) found.push(gapLine('gate', gateVerdict(repo, state, shared)));
   return found.filter(Boolean);
@@ -327,7 +336,7 @@ function itemOf(state, id) {
 const ownerLine = (step, r) => (r?.skippedByOwner ? `  SKIPPED BY OWNER: ${step}, by the line "${r.line}"` : '');
 function stepLines(repo, state, item) {
   const now = item.paths && changedBy(repo, state, item);
-  return [now ? `  steps: ${STEPS.map((step) => `${step} ${shown(stepVerdict(repo, state, item, step, now))}`).join(' | ')}` : '', ...STEPS.map((step) => ownerLine(step, item.steps?.[step]))];
+  return [now ? `  steps: ${stepsOf(item).map((step) => `${step} ${shown(stepVerdict(repo, state, item, step, now))}`).join(' | ')}${owesMutation(item) ? '' : ' | mutation not needed'}` : '', ...STEPS.map((step) => ownerLine(step, item.steps?.[step]))];
 }
 function describe(repo, state) {
   const said = state.approved?.length ? `the owner's approvals in chat: ${state.approved.join(', ')}` : '';
@@ -366,6 +375,8 @@ const commands = {
     const skipped = (rows.length ? rowsPassedOver(entries, rows, ids) : []).map((r) => ({ ...r, reason: reasons.get(r.id) }));
     const silent = skipped.filter((s) => !s.reason);
     if (silent.length) refuse(`These open rows come first:\n${silent.map((s) => `  ${s.id} (${s.where})`).join('\n')}\nPick them, or give a reason for each: --skip "ID=reason"`);
+    const known = knownIds(repo);
+    for (const item of items) item.known = known.includes(item.id.toLowerCase());
     const next = { ...state, phase: 'active', lockedAt: new Date().toISOString(), base: git(repo.root, 'rev-parse', 'HEAD'), roadmaps, items, skipped, gate: null,
       shared: o.shared ? checkGlobs(repo, o.shared) : [],
       dirtyAtLock: [...lines(git(repo.root, 'diff', '--name-only', '--no-renames', 'HEAD')),...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))] };

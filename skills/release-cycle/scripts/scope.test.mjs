@@ -54,6 +54,8 @@ function fixture() {
 }
 const started = () => { const f = fixture(); assert.ok(f.lock('CART-SHIP=fee').ok); assert.ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,test/**').ok); return f; };
 const STEPS = ['tests', 'simplify', 'review', 'security', 'mutation'];
+/** What an ordinary item owes: mutation is for items from KNOWN_ISSUES.md and passes over REFACTOR.md. */
+const OWED = STEPS.slice(0, 4);
 const ok = (r) => assert.ok(r.ok, r.text);
 const work = (f, file = 'src/cart.js', text = 'changed\n') => { f.put(file, text); f.git('add', file); f.git('commit', '-qm', 'work', '--', file); };
 const prove = (f, id, step) => f.run('prove', id, step, '--proof', `${step} passed on ${id}`, ...(step === 'tests' ? ['--red', 'cart test failed without the change'] : []));
@@ -716,16 +718,39 @@ const stepsOf = (f, id = 'CART-SHIP') => new RegExp(`^${id} \\|[^]*?  steps: (.*
 const done = (f, id = 'CART-SHIP') => f.run('done', id, '--proof', 'tests pass');
 const record = (f, text = 'a row\n') => work(f, 'KNOWN_ISSUES.md', text);
 
-test('done names exactly the steps still missing, until all five are proven', () => {
+test('done names exactly the steps still missing, until all are proven', () => {
   const f = started(); work(f);
-  STEPS.forEach((step, n) => {
+  OWED.forEach((step, n) => {
     const refused = done(f);
     assert.ok(!refused.ok);
-    assert.deepEqual(missing(refused.text), STEPS.slice(n));
+    assert.deepEqual(missing(refused.text), OWED.slice(n));
     ok(prove(f, 'CART-SHIP', step));
   });
   ok(done(f));
-  assert.match(f.run('status').text, /steps: tests ok \| simplify ok \| review ok \| security ok \| mutation ok\n[^]*gate: MISSING/);
+  assert.match(f.run('status').text, /steps: tests ok \| simplify ok \| review ok \| security ok \| mutation not needed\n[^]*gate: MISSING/);
+});
+test('mutation is owed only by an item from KNOWN_ISSUES.md and by a pass over REFACTOR.md', () => {
+  const issues = '| ID | Issue |\n| --- | --- |\n| KI-001 | the fee is rounded, see CART-SHIP |\n| **ki-002** | tax |\n';
+  const locked = (id, paths = 'src/cart.js') => {
+    const f = fixture(); f.put('KNOWN_ISSUES.md', issues); f.git('add', '-A'); f.git('commit', '-qm', 'issues');
+    f.say(`approve scope: ${id}`); ok(f.run('lock', '--roadmap', 'roadmap.md', '--item', `${id}=x`)); ok(f.run('start', id, '--paths', paths)); work(f); proveSteps(f, id, OWED);
+    return f;
+  };
+  for (const id of ['KI-001', 'KI-002']) {
+    const f = locked(id);
+    record(f, '| ID | Issue |\n'); // the fix takes the row out: the step stays owed
+    assert.match(done(f, id).text, new RegExp(`${id} is not proven: ${id}: mutation MISSING\\. `));
+    ok(prove(f, id, 'mutation')); ok(done(f, id));
+    assert.match(stepsOf(f, id), /mutation ok$/);
+  }
+  const named = locked('CART-SHIP');
+  assert.match(stepsOf(named), /mutation not needed$/, 'a mention in another row does not count');
+  ok(done(named)); proveGate(named); allowed(named, SHIPS); mapped(named);
+  assert.match(named.run('finish', '--nothing-open').text, /Cycle finished/);
+  const pass = locked('CART-SHIP', 'src/cart.js,REFACTOR.md');
+  assert.deepEqual(missing(done(pass).text), ['mutation'], 'a pass');
+  const chosen = locked('CART-SHIP'); ok(prove(chosen, 'CART-SHIP', 'mutation'));
+  assert.match(stepsOf(chosen), /mutation ok$/, 'a run that was made anyway is recorded');
 });
 test('a closing note alone does not close an item', () => {
   const f = started(); work(f);
@@ -827,11 +852,11 @@ test('blocking an item with changes does not drop its proofs', () => {
 });
 test('a skip opens only the step and item it names', () => {
   const f = fixture(); ok(f.lock('CART-SHIP=fee', 'SEARCH-CASE=case')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js')); work(f);
-  proveSteps(f, 'CART-SHIP', ['tests', 'simplify', 'review']);
-  assert.deepEqual(missing(done(f).text), ['security', 'mutation'], 'no approval');
+  proveSteps(f, 'CART-SHIP', ['tests', 'simplify']);
+  assert.deepEqual(missing(done(f).text), ['review', 'security'], 'no approval');
   assert.match(f.say('approve scope: CART-SHIP'), /approved the IDs/);
-  assert.deepEqual(missing(done(f).text), ['security', 'mutation'], 'a scope approval skips nothing');
-  assert.match(f.say('approve skip: cart-ship Mutation.'), /skipped by the owner: CART-SHIP mutation/);
+  assert.deepEqual(missing(done(f).text), ['review', 'security'], 'a scope approval skips nothing');
+  assert.match(f.say('approve skip: cart-ship Review.'), /skipped by the owner: CART-SHIP review/);
   assert.deepEqual(missing(done(f).text), ['security']);
   assert.equal(JSON.parse(readFileSync(join(f.dir, '.git/release-scope.json'), 'utf8')).items[1].steps, undefined, 'SEARCH-CASE has no skip');
   const g = started();
@@ -911,9 +936,9 @@ test('a state from the previous version counts as nothing proven', () => {
   const f = fixture(); const base = f.git('rev-parse', 'HEAD').trim(); work(f);
   writeFileSync(join(f.dir, '.git/release-scope.json'), JSON.stringify({ phase: 'active', approved: [], lockedAt: new Date().toISOString(), base, roadmaps: ['roadmap.md'], shared: [], dirtyAtLock: [],
     items: [{ id: 'CART-SHIP', title: 'fee', status: 'done', proof: 'tests pass', paths: ['src/cart.js'] }] }));
-  const all = new RegExp(`${STEPS.map((s) => `CART-SHIP: ${s} MISSING`).join('; ')}; gate MISSING`);
+  const all = new RegExp(`${OWED.map((s) => `CART-SHIP: ${s} MISSING`).join('; ')}; gate MISSING`);
   denied(f, SHIPS, all);
-  assert.deepEqual(missing(f.run('finish', '--nothing-open').text), STEPS);
+  assert.deepEqual(missing(f.run('finish', '--nothing-open').text), OWED);
   proveSteps(f); proveGate(f); mapped(f);
   ok(f.run('finish', '--nothing-open'));
 });

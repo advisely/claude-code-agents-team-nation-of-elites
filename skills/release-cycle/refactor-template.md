@@ -28,7 +28,7 @@ What each part of this codebase has been through, and where a pass is still owed
 
 **Columns:** Risk is High when the block can lose data, cross an account boundary, handle a login or move money, otherwise Normal.
 Tests are split into the expected path, the paths that go wrong, and the limits (empty, huge, twice, at once).
-Mutation covers decision logic. Failure handling means a pass that looked for swallowed errors and false success.
+Mutation covers decision logic; it runs in a pass over this map or with a fix from `KNOWN_ISSUES.md`, not with every feature, so an open cell is the waiting list. Failure handling means a pass that looked for swallowed errors and false success.
 Performance is for screens, APIs and jobs; elsewhere n/a.
 
 Last update: **YYYY-MM-DD, vX.Y.Z**
