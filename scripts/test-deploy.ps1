@@ -1188,6 +1188,44 @@ try {
         Check "says it $($pair[1])" (Says $pair[1])
     }
 
+    # --- Node, for the release-cycle skill's scope lock ---
+    $nodeWarning = "Node 18 or later is not on the PATH"
+    $nodeAdvice = "The release-cycle skill's scope lock needs it there before Claude Code starts: install Node, then restart Claude Code. Everything else in the toolkit works without it."
+    function Test-WarnsOnce($Found) {
+        $text = $script:out -replace '\s', ''
+        $want = "$nodeWarning (found: $Found). $nodeAdvice" -replace '\s', ''
+        return ([regex]::Matches($text, [regex]::Escape($want)).Count -eq 1)
+    }
+    $h = New-Home "node-version"
+
+    $script:case = "no node on the PATH"
+    $noNode = @($env:PATH -split ';' | Where-Object {
+            $folder = $_
+            $folder -and -not (@("node.exe", "node.cmd", "node.bat", "node.ps1") | Where-Object { Test-Path -LiteralPath (Join-Path $folder $_) -ErrorAction SilentlyContinue })
+        }) -join ';'
+    With-Env @{ PATH = $noNode } { Deploy $h }
+    Check "exits 0" ($script:code -eq 0)
+    Check "warns once" (Test-WarnsOnce "none")
+
+    foreach ($node in @(
+            @{ Case = "Node 16"; Dir = "node16"; Prints = "v16.20.0"; Found = "v16.20.0" },
+            @{ Case = "Node 20"; Dir = "node20"; Prints = "v20.11.1"; Found = $null },
+            @{ Case = "a node that answers with garbage"; Dir = "nodebad"; Prints = "v20$([char]7)GARBAGE"; Found = "an unreadable version" },
+            @{ Case = "a node that exits with an error"; Dir = "nodefail"; Prints = "v20.11.1&exit /b 3"; Found = "an unreadable version" })) {
+        $script:case = $node.Case
+        $bin = Join-Path $work $node.Dir
+        Write-File (Join-Path $bin "node.cmd") @("@echo $($node.Prints)")
+        With-Env @{ PATH = "$bin;$env:PATH" } { Deploy $h }
+        Check "exits 0" ($script:code -eq 0)
+        if ($node.Found) {
+            Check "warns once, saying what it found" (Test-WarnsOnce $node.Found)
+        } else {
+            Check "does not warn" (-not (Says-Unwrapped $nodeWarning))
+            Check "says it is recent enough" (Says-Unwrapped "Node $($node.Prints) is recent enough")
+        }
+        Check "the raw answer is not printed" (-not (Says "GARBAGE"))
+    }
+
     # The official skills come from a small local repository here, never the network.
     $up = Join-Path $work "upstream"
     Write-File (Join-Path $up "skills\pdf\SKILL.md") @("---", "name: pdf", "---", "upstream pdf")

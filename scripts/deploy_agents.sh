@@ -1404,6 +1404,8 @@ check_semgrep() {
 MIN_CLAUDE_VERSION="2.1.354"
 CLAUDE_VERSION_STATUS=""       # one-line result for the completion summary
 PROVIDER_PIN_STATUS=""
+# The release-cycle skill's scope lock runs on node.
+MIN_NODE_VERSION="18.0.0"
 
 # version_ge A B -> exit 0 when A >= B. Numeric per component (2.1.1000 > 2.1.284).
 # Returns 2 when either side is not a dotted-numeric version.
@@ -1448,6 +1450,23 @@ check_claude_version() {
     CLAUDE_VERSION_STATUS="WARN: Claude Code $ver < $MIN_CLAUDE_VERSION (run: claude update)"
   fi
   return 0
+}
+
+# The version is printed only when the whole answer has the expected shape.
+check_node_version() {
+  local raw="" found="none" re='^v([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})(-[^[:cntrl:]]*)?$'
+  if command -v node >/dev/null 2>&1; then
+    may_run node || return 0
+    found="an unreadable version"
+    if raw="$(node --version 2>/dev/null </dev/null)" && [[ "$raw" =~ $re ]]; then
+      found="v${BASH_REMATCH[1]}"
+      if version_ge "${found#v}" "$MIN_NODE_VERSION"; then
+        success "Node $found is recent enough for the release-cycle skill's scope lock (>= ${MIN_NODE_VERSION%%.*})"
+        return 0
+      fi
+    fi
+  fi
+  warn "Node ${MIN_NODE_VERSION%%.*} or later is not on the PATH (found: $found). The release-cycle skill's scope lock needs it there before Claude Code starts: install Node, then restart Claude Code. Everything else in the toolkit works without it."
 }
 
 check_provider_pins() {
@@ -2343,6 +2362,7 @@ main() {
   check_semgrep
   banner "Model Alias Preflight"
   check_claude_version
+  check_node_version
   check_provider_pins
   configure_official_plugins
 

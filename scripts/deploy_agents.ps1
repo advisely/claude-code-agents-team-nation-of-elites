@@ -345,10 +345,12 @@ function Test-Interactive {
 # The first Claude Code whose opus and sonnet aliases resolve to Opus 5.6 and
 # Sonnet 5.6. Newer releases move the aliases to newer models by themselves.
 $MinClaudeVersion = [version]"2.1.354"
+# The release-cycle skill's scope lock runs on node.
+$MinNodeVersion = [version]"18.0.0"
 
 # Returns $true/$false, or $null when the text holds no dotted-numeric version.
 # [version] compares numerically per component, so 2.1.1000 > 2.1.284.
-function Test-ClaudeVersionOk([string]$Text, [version]$Minimum) {
+function Test-VersionOk([string]$Text, [version]$Minimum) {
     if ($Text -notmatch '\b(\d+)\.(\d+)\.(\d+)\b') { return $null }
     try { $v = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" } catch { return $null }
     return ($v -ge $Minimum)
@@ -2027,7 +2029,7 @@ $ProviderPinStatus = ""
 if (Get-Command claude -ErrorAction SilentlyContinue) {
     $cv = Invoke-Native claude @("--version") -Quiet
     $verMatch = if ($cv.Output -match '\b\d+\.\d+\.\d+\b') { $Matches[0] } else { $null }
-    $verOk = if ($cv.ExitCode -eq 0 -and $verMatch) { Test-ClaudeVersionOk $verMatch $MinClaudeVersion } else { $null }
+    $verOk = if ($cv.ExitCode -eq 0 -and $verMatch) { Test-VersionOk $verMatch $MinClaudeVersion } else { $null }
     if ($null -eq $verOk) {
         Write-Info "Could not parse 'claude --version' output; skipping version check."
         $ClaudeVersionStatus = "claude version unparseable (check skipped)"
@@ -2041,6 +2043,24 @@ if (Get-Command claude -ErrorAction SilentlyContinue) {
 } else {
     Write-Info "Claude Code CLI not found on PATH; skipping version check (need >= $MinClaudeVersion for the sonnet/opus/haiku aliases)."
     $ClaudeVersionStatus = "claude CLI not found (version check skipped)"
+}
+
+# Node, for the release-cycle skill's scope lock. The version is printed only
+# when a whole line of the answer has the expected shape.
+$nodeFound = "none"
+$nodeOk = $false
+if (Get-Command node -ErrorAction SilentlyContinue) {
+    $nv = Invoke-Native node @("--version") -Quiet
+    $nodeFound = "an unreadable version"
+    if ($nv.ExitCode -eq 0 -and $nv.Output -cmatch '(?m)^v([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})(-[^\x00-\x1F\x7F-\x9F]*)?\r?$') {
+        $nodeFound = "v$($Matches[1])"
+        $nodeOk = Test-VersionOk $Matches[1] $MinNodeVersion
+    }
+}
+if ($nodeOk) {
+    Write-Ok "Node $nodeFound is recent enough for the release-cycle skill's scope lock (>= $($MinNodeVersion.Major))"
+} else {
+    Write-Warn "Node $($MinNodeVersion.Major) or later is not on the PATH (found: $nodeFound). The release-cycle skill's scope lock needs it there before Claude Code starts: install Node, then restart Claude Code. Everything else in the toolkit works without it."
 }
 
 # 7b. Third-party providers do not move the aliases; models must be pinned.

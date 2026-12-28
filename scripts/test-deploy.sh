@@ -980,6 +980,56 @@ check '2.1.353 is too old' says 'Claude Code 2.1.353 is older than 2.1.354'
 PATH="$WORK/new-claude:$PATH" deploy "$H"
 check '2.1.354 is not' says 'Claude Code 2.1.354 is recent enough'
 
+NODE_WARNING='Node 18 or later is not on the PATH'
+NODE_ADVICE="The release-cycle skill's scope lock needs it there before Claude Code starts: install Node, then restart Claude Code. Everything else in the toolkit works without it."
+warns_once() { [[ "$(grep -cF -- "$NODE_WARNING (found: $1). $NODE_ADVICE" <<<"$OUT")" -eq 1 ]]; }
+fake_node() {  # directory, line of the script
+  write "$WORK/$1/node" '#!/bin/sh' "$2"; chmod +x "$WORK/$1/node"
+}
+
+CASE='no node on the PATH'
+# Each PATH folder that holds a node is replaced by links to all else in it.
+NONODE=""; n=0
+IFS=: read -ra path_parts <<<"$PATH"
+for d in "${path_parts[@]}"; do
+  if [[ -e "$d/node" ]]; then
+    n=$((n + 1)); mkdir -p "$WORK/nonode/$n"
+    ln -s "$d"/* "$WORK/nonode/$n/"; rm -f "$WORK/nonode/$n/node"
+    d="$WORK/nonode/$n"
+  fi
+  NONODE="$NONODE${NONODE:+:}$d"
+done
+H="$(newhome node-version)"
+PATH="$NONODE" deploy "$H"
+check 'exits 0' code_is 0
+check 'warns once' warns_once none
+
+CASE='Node 16'
+fake_node node16 'echo v16.20.0'
+PATH="$WORK/node16:$PATH" deploy "$H"
+check 'exits 0' code_is 0
+check 'warns once, with the version' warns_once v16.20.0
+
+CASE='Node 20'
+fake_node node20 'echo v20.11.1'
+PATH="$WORK/node20:$PATH" deploy "$H"
+check 'exits 0' code_is 0
+check 'does not warn' silent "$NODE_WARNING"
+check 'says it is recent enough' says 'Node v20.11.1 is recent enough'
+
+CASE='a node that answers with garbage'
+fake_node nodebad "printf 'v20\\007GARBAGE\\n'"
+PATH="$WORK/nodebad:$PATH" deploy "$H"
+check 'exits 0' code_is 0
+check 'warns once' warns_once 'an unreadable version'
+check 'the answer is not printed' silent 'GARBAGE'
+
+CASE='a node that exits with an error'
+fake_node nodefail 'echo v20.11.1; exit 3'
+PATH="$WORK/nodefail:$PATH" deploy "$H"
+check 'exits 0' code_is 0
+check 'warns once' warns_once 'an unreadable version'
+
 CASE='a control character in a path'
 NL="$(printf 'a\nb')"
 DEPLOY_CWD="$WORK" deploy "$WORK/ctrl-$NL"   # a script that splits it writes to a relative b
@@ -1093,14 +1143,17 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'exits 0' code_is 0
   check 'its settings are not used' lacks "$WORK/env-hook-ran"
 
-  CASE='claude and semgrep of another account'
+  CASE='claude, semgrep and node of another account'
   write "$R/theirs/bin/claude" '#!/bin/sh' "echo ran >> '$R/drop/claude-ran'" 'echo 9.9.9'
   write "$R/theirs/bin/semgrep" '#!/bin/sh' "echo ran >> '$R/drop/semgrep-ran'" 'echo 9.9.9'
-  chmod 755 "$R/theirs/bin/claude" "$R/theirs/bin/semgrep"; chown -R nobody "$R/theirs/bin"
+  write "$R/theirs/bin/node" '#!/bin/sh' "echo ran >> '$R/drop/node-ran'" 'echo v20.11.1'
+  chmod 755 "$R/theirs/bin/claude" "$R/theirs/bin/semgrep" "$R/theirs/bin/node"; chown -R nobody "$R/theirs/bin"
   PATH="$R/theirs/bin:$PATH" deploy "$(newhome tools)"
   check 'exits 0' code_is 0
   check 'claude is not run' lacks "$R/drop/claude-ran"
   check 'semgrep is not run' lacks "$R/drop/semgrep-ran"
+  check 'node is not run' lacks "$R/drop/node-ran"
+  check 'says so of node' says "Not running node: $R/theirs/bin/node is not root's alone."
   check 'says so' says "Not running claude: $R/theirs/bin/claude is not root's alone."
 
   # What arrives in the run of the other account: rsync runs there.

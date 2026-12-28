@@ -510,6 +510,11 @@ test('a session started outside the project can lock and start with "cd <project
   assert.equal(call(`node "${SCRIPT}" status`), null);
   assert.match(f.bare('start', 'CART-SHIP', '--paths', 'src/cart.js').text, /HOOK NOT RUNNING/, 'the command ran somewhere else');
 });
+test('an ordinary command leaves no mark, so only a call of the lock shows that the hook runs', () => {
+  const f = fixture();
+  assert.equal(f.bash('ls'), null);
+  assert.match(f.bare(...LOCK).text, /HOOK NOT RUNNING/);
+});
 test('launching a subagent passes the hook when it runs', () => {
   assert.equal(fixture().hook({ tool_name: 'Agent', tool_input: { prompt: 'x', description: 'y' } }), null);
 });
