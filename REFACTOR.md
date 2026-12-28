@@ -78,7 +78,7 @@ PowerShell 7 in CI, 275 without elevation locally (5.1 only). No line-coverage t
 | P7 Elevated runs (private folder, permissions, environment) | 1090-1352 | 178 of 263 | Changed lines | Changed lines; last fixes not reviewed | Changed lines; last fixes not reviewed; 1 point open | Tested; the permission check has no test | By design | 2026-12-26, v5.2.0 |
 | P8 Deploy to one install | 1353-1631 | 31 of 279 | Changed lines | Changed lines | Changed lines | Tested | By design | 2026-12-26, v5.2.0 (31 lines) |
 | P9 Validation and main flow | 1632-1947 | 31 of 316 | Changed lines | Changed lines | Changed lines | Tested | By design (exit codes 0 to 4) | 2026-12-26, v5.2.0 (31 lines) |
-| P10 Locally edited skills: fingerprints, published list, the stop and its two switches (new in v5.3.0) | 631-738, and the checks in section 4 of the deploy and in the main flow | all | Reviewed | Full, by reading | Full, by reading | Tested on Windows PowerShell 5.1 without elevation (cases fail on v5.2.0); PowerShell 7 in CI; not mutation-checked (KI-042); no elevated case (KI-056) | Exit code 5 | 2026-12-27, v5.3.0 |
+| P10 Locally edited skills: fingerprints, published list, the stop and its two switches (new in v5.3.0) | 631-738, and the checks in section 4 of the deploy and in the main flow | all | Reviewed | Full, by reading | Full, by reading | Tested on Windows PowerShell 5.1 without elevation (cases fail on v5.2.0); PowerShell 7 in CI; decision lines mutation-checked (KI-042); no elevated case (KI-056) | Exit code 5 | 2026-12-27, v5.3.0 |
 
 ## 4. Tests, CI and check scripts
 
@@ -89,7 +89,7 @@ PowerShell 7 in CI, 275 without elevation locally (5.1 only). No line-coverage t
 | `scripts/mutation-check.mjs` and its tests | 310 lines, 23 tests | Full (new file) | Full, two rounds | Full, two rounds | Tested; its verdict logic mutation-checked with Stryker (KI-042) | Exit codes 0, 1, 2; refuses root | 2026-12-27, v5.3.0 |
 | `scripts/gen-published-skills.sh` | 97 lines | Reviewed, 1 finding open (KI-058) | Full | Full | Tested through the Bash suite and CI (`--check`) | Refuses odd skill names and trees with links | 2026-12-27, v5.3.0 |
 | Bash suite (`test-deploy.sh`) | 1643 lines, 502 checks | Changed lines; 2 findings deferred | Changed lines | n/a | Its KI-047 cases were the test of a mutation check of the deploy (v5.3.0) | n/a | 2026-12-27, v5.3.0 |
-| PowerShell suite (`test-deploy.ps1`) | 1434 lines | Changed lines | Changed lines, by reading | n/a | No mutation check; 6 cases skip under elevation | n/a | 2026-12-27, v5.3.0 |
+| PowerShell suite (`test-deploy.ps1`) | 1434 lines | Changed lines | Changed lines, by reading | n/a | Its KI-047 cases were the test of a mutation check of the deploy (v5.3.0), which showed that the suite ended green after an error that skipped its remaining cases (fixed); 6 cases skip under elevation | A case that stops the run now fails it | 2026-12-28, v5.3.0 |
 | CI workflow (`.github/workflows/tests.yml`) | 119 lines | Full (new file in v5.2.0) | Full; v5.3.0 changes reviewed | Full (pinned actions, no stored credentials) | Runs on every script, test and skill change; `npm test` and the PowerShell linter since v5.3.0 | Job time limits | 2026-12-27, v5.3.0 |
 | `check-version-consistency.sh` | 66 lines | None on record | None on record | None on record | No tests of its own | None on record | none (last changed v4.2.0) |
 | `verify-consolidation.sh` | 97 lines | None on record | None on record | None on record | No tests of its own | None on record | none (last changed v5.0.0) |

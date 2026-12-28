@@ -86,6 +86,9 @@ in `KNOWN_ISSUES.md` again.
 - Bash deploy suite: 76 new checks (502 in all). PowerShell suite: 56 new
   checks. The new cases fail on the v5.2.0 scripts.
 - `scripts/mutation-check.mjs`: 23 tests.
+- **Fixed in the PowerShell suite:** an error that stopped the run part-way
+  skipped the remaining cases and the run still ended green. It now fails and
+  names the case. The mutation check of the PowerShell deploy found it.
 - One code review and one security review over the whole release, one fix
   round; mutation tests on the decision logic only. What they left open is in
   `KNOWN_ISSUES.md`.

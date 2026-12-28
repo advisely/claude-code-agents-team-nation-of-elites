@@ -1423,6 +1423,11 @@ try {
     Check "the other one is deployed" (Has (Join-Path $h2 "skills\release-cycle\SKILL.md"))
     Check "the edited one is left" (Holds (Join-Path $h "skills\humanizer\SKILL.md") "edited by hand")
 
+} catch {
+    # An error that ends the block skips every case after it. Without this the
+    # run would end with the checks made so far and exit 0.
+    $script:fail++
+    Write-Host ("  FAIL  {0}: the suite stopped on an error, the cases after it did not run: {1}" -f $script:case, $_)
 } finally {
     Remove-Junctions $work
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
