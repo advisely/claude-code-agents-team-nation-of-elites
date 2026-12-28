@@ -350,9 +350,11 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Does not finish a cycle until what stays open is recorded in `KNOWN_ISSUES.md`, or you are told that nothing is (v5.1.0)
   - Reads an approval strictly and tells back how it read it; does not finish while a file inside the scope is uncommitted (v5.2.0)
   - Refuses `done`, `finish`, tag and deploy until tests, simplify, review, security and mutation have a recorded proof for each item, and the gate for the cycle; only your typed `approve skip: <ID> <step>` leaves one out (v5.3.0)
+  - Creates and keeps a `REFACTOR.md` in your project: a map of the code by section and block, with what each block has been through and when. A cycle that changed code does not finish until the map is updated (v5.4.1)
+  - Refuses to start while its hook is not running, and refuses every edit and command when the hook cannot run (v5.4.1)
   - Covers model routing by alias, build and verify order, audit tools, cleanup, status tables, and stop conditions
   - Starting it authorizes commit, merge, push, deploy, and tag for the locked items once the gate passes; edit section 4 to change that
-  - Works in Bash, Git Bash, and PowerShell; needs Node 18+ and git. Tests: `node --test skills/release-cycle/scripts/scope.test.mjs`
+  - Works in Bash, Git Bash, and PowerShell; needs git and Node 18+ on the PATH Claude Code starts with (restart it after installing Node; without Node every edit and command is refused while the skill is active). Tests: `node --test skills/release-cycle/scripts/scope.test.mjs`
   - Invoke with `/release-cycle [roadmap items or priorities]`
 
 #### Core Language Patterns (7 skills) - since v3.2.0
@@ -740,6 +742,10 @@ Before installing a skill:
 - `release-cycle` refuses `done`, `finish`, tag and deploy until tests, simplify, review, security and mutation each have a recorded proof; only your typed `approve skip:` leaves a step out
 - A deploy stops before it replaces a skill you edited on that machine (exit code 5); `--keep-local-skills` or `--replace-local-skills` decides
 - macOS is no longer tested: CI runs on Linux and Windows
+
+### ✅ v5.4 (Released as v5.4.1)
+- `release-cycle` creates and keeps a `REFACTOR.md` in your project, and does not finish a cycle that changed code until it is updated
+- The scope lock is never silently off: without Node every edit and command is refused, and the deploy scripts warn
 
 ### Next
 - Work down [KNOWN_ISSUES.md](KNOWN_ISSUES.md) release by release

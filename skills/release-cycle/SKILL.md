@@ -24,16 +24,17 @@ allowed-tools:
   - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" finish)
 hooks:
   PreToolUse:
-    - matcher: "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor"
+    - matcher: "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent"
       hooks:
         - type: command
+          onFailure: block
           command: >-
-            node -e "const fs=require('fs'),os=require('os'),p=require('path');const roots=[process.env.CLAUDE_CONFIG_DIR||p.join(os.homedir(),'.claude'),process.env.CLAUDE_PLUGIN_ROOT||'.'];const f=roots.map(r=>p.join(r,'skills/release-cycle/scripts/scope.mjs')).find(x=>fs.existsSync(x));process.argv.splice(1,0,f);import(require('url').pathToFileURL(f).href)" hook
+            node -e "const fs=require('fs'),os=require('os'),p=require('path');const roots=[process.env.CLAUDE_CONFIG_DIR||p.join(os.homedir(),'.claude'),process.env.CLAUDE_PLUGIN_ROOT||'.'];const f=roots.map(r=>p.join(r,'skills/release-cycle/scripts/scope.mjs')).find(x=>fs.existsSync(x));if(!f){console.error('release-cycle: its scope lock script was not found under '+roots.join(' or ')+'. Install the toolkit with its deploy script or as a plugin.');process.exit(1)}process.argv.splice(1,0,f);import(require('url').pathToFileURL(f).href)" hook
   UserPromptSubmit:
     - hooks:
         - type: command
           command: >-
-            node -e "const fs=require('fs'),os=require('os'),p=require('path');const roots=[process.env.CLAUDE_CONFIG_DIR||p.join(os.homedir(),'.claude'),process.env.CLAUDE_PLUGIN_ROOT||'.'];const f=roots.map(r=>p.join(r,'skills/release-cycle/scripts/scope.mjs')).find(x=>fs.existsSync(x));process.argv.splice(1,0,f);import(require('url').pathToFileURL(f).href)" hook
+            node -e "const fs=require('fs'),os=require('os'),p=require('path');const roots=[process.env.CLAUDE_CONFIG_DIR||p.join(os.homedir(),'.claude'),process.env.CLAUDE_PLUGIN_ROOT||'.'];const f=roots.map(r=>p.join(r,'skills/release-cycle/scripts/scope.mjs')).find(x=>fs.existsSync(x));if(!f){console.error('release-cycle: its scope lock script was not found under '+roots.join(' or ')+'. Install the toolkit with its deploy script or as a plugin.');process.exit(1)}process.argv.splice(1,0,f);import(require('url').pathToFileURL(f).href)" hook
 ---
 
 # Release cycle
@@ -48,15 +49,18 @@ The project's CLAUDE.md, release checklist and scripts win over this skill; tell
 
 `SCOPE` below means `node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs"`, run inside the project repo. While this skill is active, a hook refuses file edits, commits, pushes, tags and deploys that fall outside the lock.
 
-1. Run `SCOPE status`. If a scope is active, resume it. Do not start a new one. If it prints `HOOK NOT RUNNING`, tell the owner first.
-2. Read the roadmap's open rows and the project's `KNOWN_ISSUES.md`, if it has one. A known issue enters the scope like any other item: as a roadmap row, or with the owner's `approve scope: <its ID>`; the file itself cannot be the roadmap. The lock reads only `KNOWN_ISSUES.md` at the repo root: if the project keeps such a list elsewhere, tell the owner. Tell the owner which known issues touch the items you lock, and which High ones are left out and why. Order: the owner's priorities above, then the project's own priority order. If it has none: unfinished work, QA defects, foundations and their fixes, then improvements. Close a milestone before opening another.
+1. Run `SCOPE status`. If a scope is active, resume it. Do not start a new one. If it prints `HOOK NOT RUNNING`, stop and give the owner that message; `lock` and `start` refuse until the hook runs. If instead every edit and command is refused, the message says what is missing. For `node`, tell the owner to install Node 18 or later if it is missing, then restart Claude Code: a window keeps the PATH it started with. `/clear` or a new session also ends the refusals; `unlock scope` cannot work until the hook runs. Never get around a missing `node` by calling it through a full path.
+2. Read the roadmap's open rows and the project's `KNOWN_ISSUES.md`, if it has one. A known issue enters the scope like any other item: as a roadmap row, or with the owner's `approve scope: <its ID>`; the file itself cannot be the roadmap. The lock reads only `KNOWN_ISSUES.md` at the repo root: if the project keeps such a list elsewhere, tell the owner. Tell the owner which known issues touch the items you lock, and which High ones are left out and why. Read `REFACTOR.md` too, if there is one: it maps what each block of the code has been through. Tell the owner which passes are owed on the High-risk blocks the items touch. Order: the owner's priorities above, then the project's own priority order. If it has none: unfinished work, QA defects, foundations and their fixes, then improvements. Close a milestone before opening another.
 3. Lock them in that order:
    `SCOPE lock --roadmap <file> --item "ID=what ships" --shared "CHANGELOG.md,package.json"`
    - It accepts only open rows from the committed roadmap, and refuses done, frozen and deferred ones.
    - If the gate lacks an audit tool that applies (section 4), lock `AUDIT-TOOLS=which tools` as its own item. It needs no roadmap row.
    - Passing over an earlier open row needs `--skip "ID=reason"`.
-   - `--shared` is for release files every item touches: changelog, version files, help and docs. Add `CLAUDE.md` when it does not yet link to `KNOWN_ISSUES.md`.
+   - `--shared` is for release files every item touches: changelog, version files, help and docs. Add `CLAUDE.md` when it does not yet link to both `KNOWN_ISSUES.md` and `REFACTOR.md`.
 4. Send the owner the lock output, the acceptance criteria per item, what is out of scope, and a rough ETA. Continue without waiting unless a decision is missing.
+5. If the project has no `REFACTOR.md`, create it now from `${CLAUDE_SKILL_DIR}/refactor-template.md`: an `Explore` agent (`haiku`, read-only) lists the sections, the blocks with their files and functions, and the High-risk ones; you check the list against the code and write the file. Every cell starts at "None on record". Commit it.
+   - If a `REFACTOR.md` or a `docs/refactor/` exists but is not this map (a plan, for example), change nothing in it and ask the owner: the lock lets every cycle write these files and does not count them as work.
+   - In a public repo, tell the owner before the first push that the map shows which High-risk blocks have had no security review.
 
 If nothing is open, have the council propose three ranked items, then stop. A proposal is not a locked item.
 
@@ -75,6 +79,8 @@ If nothing is open, have the council propose three ranked items, then stop. A pr
 - Only the coordinator runs `prove`, `done` and `block`, from the main worktree, after reading what the subagent produced.
 - Prove a step after the work exists. A later change makes `review`, `security` and `gate` stale for the changed files, so prove them again. The other steps only show "changed since".
 - `done` needs the item's five steps. A blocked item needs them too, unless none of its files changed.
+- After `done`, update the rows of the blocks the item changed in `REFACTOR.md`, from the proofs you recorded: scope, date, version, and the `KI` ID of anything left open. A pass over the diff is "Changed lines"; it is "Full" only when the diff holds the whole block. Only the coordinator writes this file; it is always in scope and makes no proof stale. The privacy rules of section 8 step 4 hold for it too, and a security row whose details are withheld is never named on a block: that would show where the weakness is.
+- An item that is only a pass over existing code (a review that may find nothing) names `REFACTOR.md` in its `--paths`. If nothing needs a fix, update and commit the rows first: they are then the work its proofs cover.
 - The lock cannot check that a proof is true. It stops a step being left out by drift, or after an honest "not run". It does not stop a deploy over SSH or compose, `make`, a deploy that CI starts on a push, or a bare `git push origin v1.2.3`.
 
 **Anything else you notice goes under "Other work noticed" in the final report and gets a row in `KNOWN_ISSUES.md` at close (section 8). It stays unfixed.** That includes a bug in a nearby file, a TODO, a stale dependency, a cosmetic flaw, and a reviewer's finding outside the diff. The one exception: a defect this cycle caused, or one that stops a locked item from working, belongs to that item.
@@ -152,8 +158,9 @@ Every row in table 1 is a locked item. Write "unknown" rather than estimate.
    - Delete the rows this cycle fixed. The changelog keeps the history.
    - Leave out secrets, customer data and internal hosts. In a public repo, also leave out machine paths, account names and other projects.
    - Never write the input or the steps that exploit an unfixed vulnerability. In a public repo, or when you cannot confirm the repo is private, write only `KI-0NN | Security | severity | details given to the owner privately`, and give the owner the details in the final report. In a repo you have confirmed is private, the row may name the file and the weakness.
-   - CLAUDE.md must link to the file. If it does not, add one line (CLAUDE.md is a shared file for that, see section 1; if it was not locked, `SCOPE widen` an item with it and say why).
+   - CLAUDE.md must link to this file and to `REFACTOR.md`, and hold none of their rows. If a link is missing, add one line (CLAUDE.md is a shared file for that, see section 1; if it was not locked, `SCOPE widen` an item with it and say why).
    - Commit and push the file before the next step. After `finish`, nothing can be committed.
-5. Run `SCOPE finish`. It refuses while an item is open, a step or the gate is not proven or is stale (`--nothing-open` also while the owner skipped one), a change is out of scope, `KNOWN_ISSUES.md` is not a committed file whose content changed in this cycle, or a file inside the scope has uncommitted or staged changes (one that was already changed when the scope was locked counts once the cycle changes it again): after `finish` nothing can be committed. If this cycle leaves nothing new open and no item is blocked, run `SCOPE finish --nothing-open` and say so in the report. To leave a file uncommitted on purpose, add `--leave-uncommitted` and list the files in the report. On a file of an item or a shared file, `--leave-uncommitted` also needs the owner's `approve skip: gate`, because the gate proof asks for committed files. Neither form is pre-approved, so the owner may be asked. After it, report and stop. Do not pick more work.
+5. Finish `REFACTOR.md`: blocks added or removed, "changed since" on older "Full" cells, the "Last update" line, and "Where a pass is owed", High risk first. Commit and push it.
+6. Run `SCOPE finish`. It refuses while an item is open, a step or the gate is not proven or is stale (`--nothing-open` also while the owner skipped one), a change is out of scope, `KNOWN_ISSUES.md` is not a committed file whose content changed in this cycle, `REFACTOR.md` is not one, or has not changed since the last item that changed files was closed (`--nothing-open` does not lift that), or a file inside the scope has uncommitted or staged changes (one that was already changed when the scope was locked counts once the cycle changes it again): after `finish` nothing can be committed. If this cycle leaves nothing new open and no item is blocked, run `SCOPE finish --nothing-open` and say so in the report. To leave a file uncommitted on purpose, add `--leave-uncommitted` and list the files in the report. On a file of an item or a shared file, `--leave-uncommitted` also needs the owner's `approve skip: gate`, because the gate proof asks for committed files. Neither form is pre-approved, so the owner may be asked. After it, report and stop. Do not pick more work.
 
 **Final report, per item:** what changed, who can use it and where, the proof (test, browser, production), and anything NOT verified. Then: fixes, rows passed over, widenings with their reasons, open risks, and other work noticed. Every open item in the report names its row in `KNOWN_ISSUES.md`.

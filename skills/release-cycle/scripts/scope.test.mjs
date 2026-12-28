@@ -36,13 +36,17 @@ function fixture() {
   git('init', '-q', '-b', 'main'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't');
   put('roadmap.md', ROADMAP); put('src/cart.js', '1'); put('src/format.js', '1'); put('.gitignore', 'tmp/\n');
   git('add', '-A'); git('commit', '-qm', 'init');
-  const run = (...a) => { const r = spawnSync('node', [SCRIPT, ...a], { cwd: dir, encoding: 'utf8' }); return { ok: r.status === 0, text: r.stdout + r.stderr }; };
+  /** The mark the hook leaves when it sees a call of the lock script. A time long ago makes the hook look silent. */
+  const beat = (at = Date.now()) => writeFileSync(join(dir, '.git/release-scope-hook.json'), JSON.stringify({ main: at }));
+  const bare = (...a) => { const r = spawnSync('node', [SCRIPT, ...a], { cwd: dir, encoding: 'utf8' }); return { ok: r.status === 0, text: r.stdout + r.stderr }; };
+  // lock and start refuse without a hook, so the fixture stands in for one. `bare` runs a command as it is.
+  const run = (...a) => { if (['lock', 'start'].includes(a[0])) beat(); return bare(...a); };
   const hook = (input) => {
     const r = spawnSync('node', [SCRIPT, 'hook'], { cwd: dir, encoding: 'utf8', input: JSON.stringify({ cwd: dir, session_id: 's1', hook_event_name: 'PreToolUse', ...input }) });
     const out = r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : {};
     return out.permissionDecisionReason ?? out.additionalContext ?? null;
   };
-  return { dir, git, put, run, hook,
+  return { dir, git, put, run, bare, hook, beat, silence: () => beat(1),
     edit: (f, extra) => hook({ tool_name: 'Edit', tool_input: { file_path: isAbsolute(f) ? f : join(dir, f) }, ...extra }),
     bash: (command) => hook({ tool_name: 'Bash', tool_input: { command } }),
     say: (prompt, extra) => hook({ hook_event_name: 'UserPromptSubmit', prompt, ...extra }),
@@ -55,12 +59,15 @@ const work = (f, file = 'src/cart.js', text = 'changed\n') => { f.put(file, text
 const prove = (f, id, step) => f.run('prove', id, step, '--proof', `${step} passed on ${id}`, ...(step === 'tests' ? ['--red', 'cart test failed without the change'] : []));
 const proveSteps = (f, id = 'CART-SHIP', steps = STEPS) => steps.forEach((step) => ok(prove(f, id, step)));
 const proveGate = (f) => ok(f.run('prove', 'gate', '--proof', 'full gate passed on main'));
-/** Proves the five steps of an item through the CLI, closes it and proves the gate. `file` is changed and committed first. */
-function proven(f, id = 'CART-SHIP', { file = 'test/cart.test.js', gate = true } = {}) {
+/** The map of what each part has been through, committed with new content. */
+const mapped = (f, text = `row of ${Date.now()}\n`) => work(f, 'REFACTOR.md', text);
+/** Proves the five steps of an item through the CLI, closes it, proves the gate and updates the map. `file` is changed and committed first. */
+function proven(f, id = 'CART-SHIP', { file = 'test/cart.test.js', gate = true, map = gate } = {}) {
   if (file) work(f, file);
   proveSteps(f, id);
   ok(f.run('done', id, '--proof', 'tests pass'));
   if (gate) proveGate(f);
+  if (map) mapped(f);
 }
 
 test('nothing can be edited, committed or deployed before a lock; reading is free', () => {
@@ -354,7 +361,7 @@ test('finish does not strand uncommitted work inside the scope', () => {
   assert.match(refused.text, /Not committed, inside the scope:\s+src\/cart\.js\s+test\/cart\.test\.js\s+After finish/);
   assert.doesNotMatch(refused.text, /Not committed[^]*src\/format\.js/);
   assert.equal(f.edit('src/cart.js'), null, 'the cycle is still open');
-  f.git('add', 'src/cart.js', 'test/cart.test.js'); f.git('commit', '-qm', 'fee'); proveGate(f);
+  f.git('add', 'src/cart.js', 'test/cart.test.js'); f.git('commit', '-qm', 'fee'); proveGate(f); mapped(f);
   assert.match(f.run('finish', '--nothing-open').text, /Cycle finished/);
   // An item file left uncommitted would make the gate stale, so what is left here is the roadmap.
   const left = started(); proven(left); left.put('roadmap.md', `${ROADMAP}note\n`);
@@ -420,6 +427,118 @@ test('an old record, an uncommitted one or a deleted one does not count', () => 
   assert.ok(dirty.lock('CART-SHIP=fee').ok); dirty.run('start', 'CART-SHIP', '--paths', 'src/cart.js'); proven(dirty, 'CART-SHIP', { file: 'src/cart.js' });
   assert.match(dirty.run('finish').text, /changes that are not committed/);
 });
+const MAP_MISSING = /REFACTOR\.md is not a committed regular file/;
+test('a cycle that changed files does not finish until the map records it', () => {
+  const f = started(); proven(f, 'CART-SHIP', { map: false });
+  assert.match(f.run('finish', '--nothing-open').text, MAP_MISSING, '--nothing-open is about open issues only');
+  f.put('KNOWN_ISSUES.md', '| KI-001 | cart | Low | rounding | this cycle |\n'); f.git('add', 'KNOWN_ISSUES.md'); f.git('commit', '-qm', 'issues');
+  assert.match(f.run('finish').text, MAP_MISSING);
+  for (const file of ['REFACTOR.md', 'docs/refactor/cart.md']) assert.equal(f.edit(file), null, `${file} can be written under any lock`);
+  for (const file of ['docs/cart.md', 'docs/refactor/tool.js', 'src/REFACTOR.md']) assert.match(f.edit(file) ?? 'ALLOWED', /Scope lock/, file);
+  f.put('REFACTOR.md', 'map\n');
+  assert.match(f.run('finish').text, /Not committed, inside the scope:\s+REFACTOR\.md/);
+  assert.match(f.run('finish', '--leave-uncommitted').text, MAP_MISSING, 'written but not committed');
+  f.git('add', 'REFACTOR.md'); f.git('commit', '-qm', 'map');
+  assert.match(f.run('finish').text, /Cycle finished/);
+});
+test('an old map, an uncommitted change to it, a deleted one or a link does not count', () => {
+  const kept = () => {
+    const f = fixture(); f.put('REFACTOR.md', 'old map\n'); f.git('add', '-A'); f.git('commit', '-qm', 'map');
+    ok(f.lock('CART-SHIP=fee')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js')); proven(f, 'CART-SHIP', { file: 'src/cart.js', map: false });
+    return f;
+  };
+  const finish = (f, ...a) => f.run('finish', '--nothing-open', ...a).text;
+  const f = kept();
+  assert.match(finish(f), /REFACTOR\.md has the same content as when the scope was locked/);
+  f.put('REFACTOR.md', 'old map\nnew row\n');
+  assert.match(finish(f, '--leave-uncommitted'), /REFACTOR\.md has changes that are not committed/);
+  f.git('commit', '-qam', 'map');
+  assert.match(finish(f), /Cycle finished/);
+  const gone = kept(); gone.git('rm', '-q', 'REFACTOR.md'); gone.git('commit', '-qm', 'drop the map');
+  assert.match(finish(gone), MAP_MISSING);
+  if (process.platform === 'win32') return; // a link needs a privilege there
+  const link = kept(); rmSync(join(link.dir, 'REFACTOR.md')); symlinkSync('roadmap.md', join(link.dir, 'REFACTOR.md')); link.git('commit', '-qam', 'link');
+  assert.match(finish(link), MAP_MISSING);
+});
+test('a cycle that changed no file of an item owes no map; a blocked item that did change one owes it', () => {
+  const idle = started(); ok(idle.run('block', 'CART-SHIP', '--why', 'needs the vendor')); proveGate(idle);
+  work(idle, 'KNOWN_ISSUES.md', 'a row\n');
+  assert.match(idle.run('finish').text, /Cycle finished/);
+  const half = started(); work(half); proveSteps(half); ok(half.run('block', 'CART-SHIP', '--why', 'needs the vendor')); proveGate(half);
+  work(half, 'KNOWN_ISSUES.md', 'a row\n');
+  assert.match(half.run('finish').text, MAP_MISSING);
+  mapped(half);
+  assert.match(half.run('finish').text, /Cycle finished/);
+});
+test('a map written before the last item closed does not count: a new, empty one, or one updated for an earlier item', () => {
+  const finish = (f) => f.run('finish', '--nothing-open').text;
+  const old = /REFACTOR\.md has not changed since CART-SHIP was closed/;
+  const fresh = started(); mapped(fresh, 'every cell: None on record\n'); proven(fresh, 'CART-SHIP', { map: false });
+  assert.match(finish(fresh), old);
+  mapped(fresh);
+  assert.match(finish(fresh), /Cycle finished/);
+  const halted = started(); mapped(halted, 'new map\n'); work(halted); proveSteps(halted); ok(halted.run('block', 'CART-SHIP', '--why', 'needs the vendor')); proveGate(halted);
+  work(halted, 'KNOWN_ISSUES.md', 'a row\n');
+  assert.match(halted.run('finish').text, old, 'a blocked item that changed files');
+  // The map is up to date for the first item; the second is blocked untouched and owes nothing.
+  const two = fixture(); ok(two.lock('CART-SHIP=fee', 'SEARCH-CASE=case')); ok(two.run('start', 'CART-SHIP', '--paths', 'src/cart.js')); proven(two, 'CART-SHIP', { file: 'src/cart.js', gate: false, map: true });
+  ok(two.run('block', 'SEARCH-CASE', '--why', 'needs the vendor')); proveGate(two); work(two, 'KNOWN_ISSUES.md', 'a row\n');
+  assert.match(two.run('finish').text, /Cycle finished/);
+  const both = fixture(); ok(both.lock('CART-SHIP=fee', 'SEARCH-CASE=case')); ok(both.run('start', 'CART-SHIP', '--paths', 'src/cart.js')); proven(both, 'CART-SHIP', { file: 'src/cart.js', gate: false, map: true });
+  ok(both.run('start', 'SEARCH-CASE', '--paths', 'src/format.js')); proven(both, 'SEARCH-CASE', { file: 'src/format.js', map: false });
+  assert.match(finish(both), /REFACTOR\.md has not changed since SEARCH-CASE was closed/);
+});
+test('a pass that finds nothing to fix is proven by the updated map, when the item names it', () => {
+  const f = fixture(); f.put('REFACTOR.md', 'old map\n'); f.git('add', '-A'); f.git('commit', '-qm', 'map');
+  ok(f.lock('CART-SHIP=review of the cart')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,REFACTOR.md'));
+  assert.match(prove(f, 'CART-SHIP', 'review').text, /nothing has changed in this item's files yet/);
+  mapped(f, 'old map\nreview: Full\n');
+  proven(f, 'CART-SHIP', { file: null, map: false });
+  assert.match(f.run('finish', '--nothing-open').text, /Cycle finished/, 'the rows were the work, so no second update is asked for');
+  const later = fixture(); ok(later.lock('CART-SHIP=review')); ok(later.run('start', 'CART-SHIP', '--paths', 'src/cart.js,REFACTOR.md'));
+  mapped(later, 'one\n'); proven(later, 'CART-SHIP', { file: null, map: false }); mapped(later, 'two\n');
+  assert.doesNotMatch(later.run('status').text, /STALE|changed since/, 'a later row makes nothing stale');
+  work(later, 'src/cart.js', 'a fix after all\n');
+  const owed = STEPS.map((step) => `CART-SHIP: ${step} MISSING`).join('; ');
+  assert.match(later.run('finish', '--nothing-open').text, new RegExp(owed), 'proofs of a pass do not cover code changed after it');
+  const unnamed = started(); mapped(unnamed);
+  assert.match(prove(unnamed, 'CART-SHIP', 'review').text, /nothing has changed in this item's files yet/, 'the item does not name the map');
+});
+test('a pass is judged by its own rows and by its own files, next to another item', () => {
+  const two = () => { const f = fixture(); f.put('REFACTOR.md', 'old map\n'); f.git('add', '-A'); f.git('commit', '-qm', 'map'); ok(f.lock('CART-SHIP=a pass', 'SEARCH-CASE=case')); return f; };
+  const pass = (f, id) => ok(f.run('start', id, '--paths', 'src/cart.js,REFACTOR.md'));
+  // The rows of an earlier item are not the work of the next one.
+  const after = two(); ok(after.run('start', 'CART-SHIP', '--paths', 'src/format.js')); proven(after, 'CART-SHIP', { file: 'src/format.js', gate: false, map: true }); pass(after, 'SEARCH-CASE');
+  assert.match(prove(after, 'SEARCH-CASE', 'review').text, /nothing has changed in this item's files yet/);
+  mapped(after, 'rows of the pass\n'); proven(after, 'SEARCH-CASE', { file: null, map: false });
+  assert.match(after.run('finish', '--nothing-open').text, /Cycle finished/);
+  // A pass that was blocked owes no proof when another item updates the map.
+  const halted = two(); pass(halted, 'CART-SHIP'); ok(halted.run('block', 'CART-SHIP', '--why', 'needs the vendor'));
+  ok(halted.run('start', 'SEARCH-CASE', '--paths', 'src/format.js')); proven(halted, 'SEARCH-CASE', { file: 'src/format.js' }); work(halted, 'KNOWN_ISSUES.md', 'a row\n');
+  assert.match(halted.run('finish').text, /Cycle finished/);
+  // Code that a later item changed and proved leaves the finished pass alone.
+  const first = two(); pass(first, 'CART-SHIP'); mapped(first, 'rows of the pass\n'); proven(first, 'CART-SHIP', { file: null, gate: false });
+  ok(first.run('start', 'SEARCH-CASE', '--paths', 'src/cart.js')); proven(first, 'SEARCH-CASE', { file: 'src/cart.js' });
+  assert.match(first.run('finish', '--nothing-open').text, /Cycle finished/);
+});
+test('updating the map makes no proof stale, also when the item names it', () => {
+  const f = fixture(); ok(f.lock('CART-SHIP=fee')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,REFACTOR.md,docs/refactor/**'));
+  proven(f, 'CART-SHIP', { file: 'src/cart.js' });
+  work(f, 'docs/refactor/cart.md', 'rows\n');
+  assert.doesNotMatch(f.run('status').text, /STALE|changed since/);
+  assert.match(f.run('finish', '--nothing-open').text, /Cycle finished/);
+});
+test('the map cannot be the roadmap: every cycle may write it', () => {
+  const f = fixture(); f.put('REFACTOR.md', '| QUEUED | **CART-MAP**: a pass |\n'); f.git('add', '-A'); f.git('commit', '-qm', 'map');
+  assert.match(f.run('lock', '--roadmap', 'REFACTOR.md', '--item', 'CART-MAP=x').text, /REFACTOR\.md is written by the cycles themselves, so it cannot be the roadmap/);
+});
+test('the map template holds the columns and rules the skill refers to', () => {
+  const template = readFileSync(join(dirname(SCRIPT), '..', 'refactor-template.md'), 'utf8');
+  const header = /^\| Block \|.*$/m.exec(template)[0].split('|').map((cell) => cell.trim()).filter(Boolean);
+  assert.deepEqual(header, ['Block', 'Risk', 'Simplify', 'Review', 'Security', 'Tests: happy', 'Tests: non-happy', 'Tests: edge', 'Mutation', 'Failure handling', 'Performance']);
+  for (const word of ['**Full**', '**Changed lines**', '**None on record**', 'n/a', 'changed since', 'KNOWN_ISSUES.md', '## Where a pass is owed']) assert.ok(template.includes(word), word);
+  assert.ok(SKILL.includes('refactor-template.md'));
+});
 test('nothing open is the owner\'s to hear, and not for blocked work or a roadmap of known issues', () => {
   const none = started(); proven(none);
   assert.match(none.run('finish', '--nothing-open').text, /Nothing new stays open, by your word/);
@@ -454,11 +573,128 @@ test('the lock protects itself and fails closed', () => {
 });
 test('status says whether the hook is really on', () => {
   const f = started();
+  f.silence();
   assert.match(f.run('status').text, /HOOK NOT RUNNING/);
   f.bash('node scope.mjs status');
   assert.match(f.run('status').text, /Hook running\. Subagent edits: not seen/);
   f.hook({ tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'a1' });
   assert.match(f.run('status').text, /checked too/);
+});
+const LOCK = ['lock', '--roadmap', 'roadmap.md', '--item', 'CART-SHIP=fee'];
+test('lock refuses while the hook is not running, and names both causes', () => {
+  for (const silent of [false, true]) { // never seen, and seen long ago
+    const f = fixture();
+    if (silent) f.silence();
+    const r = f.bare(...LOCK);
+    assert.ok(!r.ok, r.text);
+    assert.match(r.text, /REFUSED: Nothing was locked[^]*HOOK NOT RUNNING/);
+    assert.match(r.text, /owner types \/release-cycle/);
+    assert.match(r.text, /node is not on the PATH[^]*install Node 18 or later, then restart Claude Code/);
+    assert.match(f.run('status').text, /No scope is locked/);
+  }
+});
+test('a mark that is too old, in the future or no number does not count as a running hook', () => {
+  const f = fixture();
+  for (const at of [Date.now() - 61_000, Date.now() + 600_000, 'soon']) {
+    f.beat(at);
+    assert.match(f.bare(...LOCK).text, /REFUSED: Nothing was locked[^]*HOOK NOT RUNNING/, String(at));
+  }
+  f.beat(Date.now() - 40_000);
+  ok(f.bare(...LOCK));
+});
+test('a bad mark of a subagent does not hide a good one of the session, nor the other way round', () => {
+  const f = fixture();
+  const mark = (marks) => writeFileSync(join(f.dir, '.git/release-scope-hook.json'), JSON.stringify(marks));
+  for (const bad of [Date.now() + 7_200_000, 'soon']) {
+    for (const marks of [{ main: Date.now(), subagent: bad }, { main: bad, subagent: Date.now() }]) {
+      mark(marks);
+      assert.match(f.run('status').text, /Hook running/, JSON.stringify(marks));
+    }
+  }
+});
+test('a dry run of lock only warns about a silent hook, and one hook call lets lock through', () => {
+  const f = fixture();
+  const dry = f.bare(...LOCK, '--dry-run');
+  ok(dry);
+  assert.match(dry.text, /DRY RUN, nothing saved[^]*HOOK NOT RUNNING/);
+  assert.equal(f.bash(`node scope.mjs ${LOCK.join(' ')}`), null); // what Claude Code does just before the command runs
+  const locked = f.bare(...LOCK);
+  ok(locked);
+  assert.match(locked.text, /Hook running/);
+});
+test('a session started outside the project can lock and start with "cd <project> && ..."', () => {
+  const f = fixture();
+  const away = mkdtempSync(join(tmpdir(), 'scope-away-'));
+  made.push(away);
+  const call = (command) => f.hook({ cwd: away, tool_name: 'Bash', tool_input: { command } });
+  assert.equal(call(`cd "${f.dir}" && ls`), null);
+  assert.match(f.bare(...LOCK).text, /HOOK NOT RUNNING/, 'a cd alone is no lock command');
+  assert.equal(call(`cd "${f.dir}" && node "${SCRIPT}" ${LOCK.join(' ')}`), null);
+  ok(f.bare(...LOCK));
+  f.silence();
+  assert.equal(call(`node "${SCRIPT}" status`), null);
+  assert.match(f.bare('start', 'CART-SHIP', '--paths', 'src/cart.js').text, /HOOK NOT RUNNING/, 'the command ran somewhere else');
+});
+test('an ordinary command leaves no mark, so only a call of the lock shows that the hook runs', () => {
+  const f = fixture();
+  assert.equal(f.bash('ls'), null);
+  assert.match(f.bare(...LOCK).text, /HOOK NOT RUNNING/);
+});
+test('launching a subagent passes the hook when it runs', () => {
+  assert.equal(fixture().hook({ tool_name: 'Agent', tool_input: { prompt: 'x', description: 'y' } }), null);
+});
+test('start refuses while the hook is not running and leaves the item queued', () => {
+  const f = fixture();
+  ok(f.lock('CART-SHIP=fee'));
+  f.silence();
+  const r = f.bare('start', 'CART-SHIP', '--paths', 'src/cart.js');
+  assert.ok(!r.ok, r.text);
+  assert.match(r.text, /REFUSED: CART-SHIP was not started\. HOOK NOT RUNNING/);
+  assert.match(f.run('status').text, /CART-SHIP \| queued/);
+  assert.match(f.edit('src/cart.js'), /Scope lock/, 'no file was opened for the item');
+  ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js'));
+});
+test('a wrong ID is named even when the hook is silent', () => {
+  const f = fixture();
+  ok(f.lock('CART-SHIP=fee'));
+  f.silence();
+  assert.match(f.bare('start', 'SEARCH-CASE', '--paths', 'src/cart.js').text, /REFUSED: SEARCH-CASE is not in the locked scope/);
+});
+test('a cycle can still be proven, closed and finished after the hook went silent', () => {
+  const f = started();
+  f.silence();
+  proven(f);
+  const end = f.run('finish', '--nothing-open');
+  ok(end);
+  assert.match(end.text, /Cycle finished/);
+});
+const SKILL = readFileSync(join(dirname(SCRIPT), '..', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+const frontmatter = SKILL.slice(0, SKILL.indexOf('\n---\n', 4));
+const hookBlock = (event, next) => frontmatter.slice(frontmatter.indexOf(`\n  ${event}:`), next ? frontmatter.indexOf(`\n  ${next}:`) : undefined);
+const hookCommand = (block) => /command: >-\n\s+(.+)/.exec(block)[1];
+test('the tool-call hook of the skill blocks when it cannot run; the prompt hook does not', () => {
+  const [tool, prompt] = [hookBlock('PreToolUse', 'UserPromptSubmit'), hookBlock('UserPromptSubmit')];
+  assert.match(tool, /- type: command\n\s+onFailure: block\n/);
+  assert.doesNotMatch(prompt, /onFailure/); // a blocked prompt would shut the owner out of their own session
+  assert.match(tool, /matcher: "Edit\|Write\|NotebookEdit\|Bash\|PowerShell\|Monitor\|Agent"/);
+  assert.equal(hookCommand(tool), hookCommand(prompt));
+});
+test('without node the hook command fails to start, which is the failure that onFailure blocks on', { skip: process.platform === 'win32' && 'needs /bin/sh' }, () => {
+  const empty = mkdtempSync(join(tmpdir(), 'scope-nopath-'));
+  made.push(empty);
+  const command = hookCommand(hookBlock('PreToolUse', 'UserPromptSubmit'));
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: empty, CLAUDE_PLUGIN_ROOT: join(dirname(SCRIPT), '..', '..', '..') };
+  const sh = (PATH) => spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', input: '{}', env: { ...env, PATH } });
+  const without = sh(empty);
+  assert.equal(without.status, 127, without.stderr);
+  assert.match(without.stderr, /node.*not found/);
+  assert.equal(without.stdout, '');
+  const withNode = sh(`${dirname(process.execPath)}:${process.env.PATH}`);
+  assert.equal(withNode.status, 0, withNode.stderr);
+  assert.equal(withNode.stdout, '');
+  const lost = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', input: '{}', env: { ...env, CLAUDE_PLUGIN_ROOT: empty } });
+  assert.equal(lost.status, 1, 'not 2: in the prompt hook that would block the owner\'s own message');
+  assert.match(lost.stderr, /scope lock script was not found under/);
 });
 test('missing audit tools are their own item, not a widening', () => {
   const f = fixture();
@@ -520,7 +756,7 @@ test('the owner can skip a step, and the skip is shown with the owner\'s line', 
   assert.match(f.run('status').text, shown);
   const finished = f.run('finish');
   assert.match(finished.text, /KNOWN_ISSUES/);
-  record(f);
+  record(f); mapped(f);
   assert.match(f.run('finish').text, shown);
 });
 test('a late change makes review and security stale, before done', () => {
@@ -678,7 +914,7 @@ test('a state from the previous version counts as nothing proven', () => {
   const all = new RegExp(`${STEPS.map((s) => `CART-SHIP: ${s} MISSING`).join('; ')}; gate MISSING`);
   denied(f, SHIPS, all);
   assert.deepEqual(missing(f.run('finish', '--nothing-open').text), STEPS);
-  proveSteps(f); proveGate(f);
+  proveSteps(f); proveGate(f); mapped(f);
   ok(f.run('finish', '--nothing-open'));
 });
 test('bookkeeping commits, the proven content and old dirt leave proofs fresh', () => {

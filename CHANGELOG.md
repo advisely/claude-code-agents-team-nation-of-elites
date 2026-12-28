@@ -5,9 +5,49 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] - Documentation Sweep (2026-12-28)
+## [5.4.1] - Refactor Map and a Lock That Is Never Silently Off (2026-12-28)
 
-Docs only: no script, skill, agent or manifest changed, and no version bump.
+There is no v5.4.0.
+
+### Fixed
+- **The scope lock no longer switches itself off when Node is missing (KI-064).**
+  Without `node` on the PATH that Claude Code started with, the hook of
+  `release-cycle` could not start, and Claude Code let every edit, commit, push,
+  tag and deploy through. The tool-call hook now carries `onFailure: block`, so a
+  hook that cannot run refuses the call and says why. `lock` and `start` refuse
+  while the hook is not running, and the message names both causes and what to do.
+  What closes a cycle (`prove`, `done`, `block`, `audit`, `finish`) still works.
+
+### Added
+- **`release-cycle` creates and keeps a `REFACTOR.md` in your project (KI-062).** A
+  map of the code by section and block, named by file and functions: what each block
+  has been through (simplify, review, security review, tests of the expected path, the
+  wrong ones and the limits, mutation, failure handling, performance), on which date
+  and in which version, and where a pass is still owed. It is filled from the proofs
+  the lock already records. `CLAUDE.md` links to it and to `KNOWN_ISSUES.md`, and each
+  fact lives in one of the three files. The form is
+  `skills/release-cycle/refactor-template.md`.
+- **`finish` refuses until the map is updated** after the last item that changed files
+  was closed, so a new, empty map does not pass. `--nothing-open` does not lift that. Writing the map is always in scope and
+  makes no proof stale; like `KNOWN_ISSUES.md`, it cannot be the roadmap.
+- **Both deploy scripts warn when Node 18 or later is not on the PATH.** The exit
+  code and the files deployed stay the same. An elevated Windows run does not look
+  for Node, and a root run starts it only when no other account can change it.
+
+### Changed
+- This repository's `REFACTOR.md` follows the new form: function names in place of
+  line ranges that went stale (KI-060).
+
+### After you update
+- The first cycle in a project without a `REFACTOR.md` creates one, and `finish` asks
+  for it. If your project already uses a `REFACTOR.md` or a `docs/refactor/` folder for
+  something else, tell the session: the skill asks before it touches them, but the lock
+  treats those paths as the map. Install Node 18 or later before starting `/release-cycle`.
+- Open: KI-063 (nothing checks yet that the map is complete), KI-065 to KI-068.
+
+## Documentation Sweep (2026-12-28), released with 5.4.1
+
+Docs only: this part changed no script, skill, agent or manifest.
 Closes KI-048. What it left open is in `KNOWN_ISSUES.md` (KI-036, KI-061).
 
 ### Changed

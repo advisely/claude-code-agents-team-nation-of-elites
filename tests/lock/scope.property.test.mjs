@@ -26,7 +26,8 @@ function fixture() {
   put('roadmap.md', '# Roadmap\n| Status | Item |\n| --- | --- |\n| QUEUED | **CART-SHIP**: shipping fee |\n');
   put('src/cart.js', '1');
   git('add', '-A'); git('commit', '-qm', 'init');
-  const run = (...a) => { const r = spawnSync('node', [SCRIPT, ...a], { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stdout + r.stderr); };
+  // lock and start refuse without a hook, so leave the mark a hook would leave.
+  const run = (...a) => { writeFileSync(join(dir, '.git/release-scope-hook.json'), JSON.stringify({ main: Date.now() })); const r = spawnSync('node', [SCRIPT, ...a], { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stdout + r.stderr); };
   const hook = async (input) => {
     const r = await new Promise((done) => {
       const child = execFile('node', [SCRIPT, 'hook'], { cwd: dir, encoding: 'utf8' }, (error, stdout, stderr) => done({ status: error ? error.code : 0, stdout, stderr }));

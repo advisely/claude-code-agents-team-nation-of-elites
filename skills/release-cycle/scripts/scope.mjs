@@ -69,9 +69,15 @@ const heartbeat = (repo) => { try { return JSON.parse(readFileSync(join(repo.com
 function beat(repo, fromSubagent) {
   writeFileSync(join(repo.common, HEARTBEAT), JSON.stringify({ ...heartbeat(repo), [fromSubagent ? 'subagent' : 'main']: Date.now() }));
 }
+const HOOK_OFF = 'HOOK NOT RUNNING: out-of-scope edits will not be blocked. Tell the owner. Either the skill was not started in this session (the owner types /release-cycle), '
+  + 'or node is not on the PATH this Claude Code window started with (install Node 18 or later, then restart Claude Code: a window keeps the PATH it started with). First run this command once more from inside the project: the mark of the hook lasts a minute. Only "audit" protects the scope now.';
+/** Each mark is judged alone: one in the future, or one that is no number, neither counts nor hides a good one. */
+const hookSilent = (repo) => { const { main, subagent } = heartbeat(repo); return ![main, subagent].some((at) => { const age = Date.now() - at; return age >= 0 && age <= 60_000; }); };
+/** Work begins only under a hook that was seen in the last minute. What closes or inspects a cycle stays free, so no cycle is left that cannot be ended. */
+const needHook = (repo, what) => { if (hookSilent(repo)) refuse(`${what} ${HOOK_OFF}`); };
 function hookState(repo, state) {
-  const { main = 0, subagent = 0 } = heartbeat(repo);
-  if (Date.now() - Math.max(main, subagent) > 60_000) return 'HOOK NOT RUNNING: out-of-scope edits will not be blocked. Tell the owner to start the skill by typing /release-cycle. Only "audit" protects the scope now.';
+  const { subagent = 0 } = heartbeat(repo);
+  if (hookSilent(repo)) return HOOK_OFF;
   return `Hook running. Subagent edits: ${subagent > Date.parse(state.lockedAt ?? 0) ? 'checked too' : 'not seen by the hook yet, so check their diff with "audit"'}.`;
 }
 
@@ -88,23 +94,29 @@ function globToRegExp(glob) {
   return new RegExp(`^${out}$`);
 }
 const matches = (file, globs) => globs.some((g) => globToRegExp(g).test(file));
-/** Where a cycle records what it noticed and did not fix. Always in scope, so that it can be written under any lock. */
+/** Where a cycle records what it noticed and did not fix. */
 const ISSUES = 'KNOWN_ISSUES.md';
-const allowedGlobs = (state) => [ISSUES, ...(state.roadmaps ?? []), ...(state.shared ?? []), ...(state.items ?? []).flatMap((i) => i.paths ?? [])];
-/** The blob id of KNOWN_ISSUES.md at a commit, when it is a regular file there; otherwise ''. */
-function issuesBlob(repo, rev) {
+/** Where a cycle records what each part of the code has been through. A long map is split into files under docs/refactor/. */
+const MAP = 'REFACTOR.md';
+/** Always in scope, so that they can be written under any lock. */
+const BOOKS = [ISSUES, MAP, 'docs/refactor/*.md'];
+const allowedGlobs = (state) => [...BOOKS, ...(state.roadmaps ?? []), ...(state.shared ?? []), ...(state.items ?? []).flatMap((i) => i.paths ?? [])];
+/** The blob id of a file at the repo root in a commit, when it is a regular file there; otherwise ''. */
+function blobAt(repo, rev, file) {
   let row = '';
-  try { row = git(repo.root, 'ls-tree', rev, '--', ISSUES); } catch { return ''; }
+  try { row = git(repo.root, 'ls-tree', rev, '--', file); } catch { return ''; }
   const [mode = '', type, id] = row.split(/\s+/);
   return type === 'blob' && mode.startsWith('100') ? id : '';
 }
-const issuesDirty = (repo) => git(repo.root, 'status', '--porcelain', '--', ISSUES) !== '';
-/** Why KNOWN_ISSUES.md does not yet hold this cycle's record, or '' when it does: a regular file, committed, with new content. */
-function issuesGap(repo, state) {
-  const now = issuesBlob(repo, 'HEAD');
-  if (!now) return `${ISSUES} is not a committed regular file at the repo root (create it if it is missing; if git ignores it, add it with: git add -f ${ISSUES})`;
-  if (issuesDirty(repo)) return `${ISSUES} has changes that are not committed`;
-  if (now === issuesBlob(repo, state.base)) return `${ISSUES} has the same content as when the scope was locked (when an open item already has a row, add what this cycle learned to it)`;
+const isDirty = (repo, file) => git(repo.root, 'status', '--porcelain', '--', file) !== '';
+/** Why a file does not yet hold this cycle's record, or '' when it does: a regular file, committed, with new content. */
+function recordGap(repo, state, file, hint, closed = []) {
+  const now = blobAt(repo, 'HEAD', file);
+  if (!now) return `${file} is not a committed regular file at the repo root (create it if it is missing; if git ignores it, add it with: git add -f ${file})`;
+  if (isDirty(repo, file)) return `${file} has changes that are not committed`;
+  if (now === blobAt(repo, state.base, file)) return `${file} has the same content as when the scope was locked (${hint})`;
+  const since = closed.filter((i) => i.mapAt === now).map((i) => i.id);
+  if (since.length) return `${file} has not changed since ${since.join(', ')} was closed (${hint})`;
   return '';
 }
 
@@ -206,12 +218,29 @@ function hashesOf(repo, files) {
 
 // ---- quality steps ----
 /** The bookkeeping files are not the work: a proof neither covers them nor goes stale with them. */
-const isWork = (state, f) => f !== ISSUES && !(state.roadmaps ?? []).includes(f);
+const isWork = (state, f) => !matches(f, BOOKS) && !(state.roadmaps ?? []).includes(f);
 const itemGlobs = (state) => state.items.flatMap((i) => i.paths ?? []);
 /** Each file matching the globs that differs from the locked commit, with the hash it has now. */
 function changedIn(repo, state, globs) {
   const files = [...lines(git(repo.root, 'diff', '--name-only', '--no-renames', state.base)), ...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))];
   return hashesOf(repo, [...new Set(files)].filter((f) => matches(f, globs) && isWork(state, f) && !untouched(repo, state, f)));
+}
+/**
+ * What an item changed. A pass that found nothing to fix changes only the map: that counts when the item names the map
+ * and is not blocked, and the map changed since the item was started. PASS is not a hash, so a later row makes no proof stale.
+ */
+const PASS = 'updated by a pass';
+function changedBy(repo, state, item) {
+  const globs = item.paths ?? [];
+  const work = changedIn(repo, state, globs);
+  const pass = !Object.keys(work).length && globs.includes(MAP) && item.status !== 'blocked' && blobAt(repo, 'HEAD', MAP) !== (item.mapFrom ?? blobAt(repo, state.base, MAP));
+  return pass ? { [MAP]: PASS } : work;
+}
+/** Closes an item. The map as it is now cannot yet hold the proofs of what the item changed, so finish asks for a newer one. */
+function close(repo, state, item, fields) {
+  if (Object.keys(changedIn(repo, state, item.paths ?? [])).length) item.mapAt = blobAt(repo, 'HEAD', MAP);
+  Object.assign(item, fields);
+  save(repo, state);
 }
 /**
  * The files whose present content none of the records has seen: the changed ones, and those of the own record that are
@@ -229,8 +258,15 @@ function verdict(record, unseen, stales) {
   const files = unseen();
   return { word: stales && files.length ? 'STALE' : 'ok', files };
 }
-/** Another item's proof of the same step covers a shared file, so two items do not make each other stale. */
-const stepVerdict = (repo, state, item, step, now) => verdict(item.steps?.[step], () => unproven(repo, now, state.items.map((i) => i.steps?.[step]?.files), item.steps[step].files), STALES.includes(step));
+/**
+ * Another item's proof of the same step covers a shared file, so two items do not make each other stale. The proof of a
+ * pass covers no code: once the item has code that nobody proved, the step is missing.
+ */
+function stepVerdict(repo, state, item, step, now) {
+  const { [MAP]: mark, ...own } = item.steps?.[step]?.files ?? {};
+  const found = verdict(item.steps?.[step], () => unproven(repo, now, state.items.map((i) => i.steps?.[step]?.files), own), STALES.includes(step));
+  return mark === PASS && found.files.length ? { word: 'MISSING', files: [] } : found;
+}
 function gateVerdict(repo, state, shared) {
   const over = (globs, files) => unproven(repo, changedIn(repo, state, globs), [files], files);
   return verdict(state.gate, () => [...new Set([
@@ -244,7 +280,7 @@ const gapLine = (name, { word, files }) => (word === 'MISSING' ? `${name} MISSIN
 /** Every proof still owed. Every check asks here. */
 function gaps(repo, state, { gate = false, shared = false, items = state.items } = {}) {
   const found = items.flatMap((item) => {
-    const now = changedIn(repo, state, item.paths ?? []);
+    const now = changedBy(repo, state, item);
     if (item.status === 'blocked' && !Object.keys(now).length) return [];
     return STEPS.map((step) => gapLine(`${item.id}: ${step}`, stepVerdict(repo, state, item, step, now)));
   });
@@ -290,7 +326,7 @@ function itemOf(state, id) {
 }
 const ownerLine = (step, r) => (r?.skippedByOwner ? `  SKIPPED BY OWNER: ${step}, by the line "${r.line}"` : '');
 function stepLines(repo, state, item) {
-  const now = item.paths && changedIn(repo, state, item.paths);
+  const now = item.paths && changedBy(repo, state, item);
   return [now ? `  steps: ${STEPS.map((step) => `${step} ${shown(stepVerdict(repo, state, item, step, now))}`).join(' | ')}` : '', ...STEPS.map((step) => ownerLine(step, item.steps?.[step]))];
 }
 function describe(repo, state) {
@@ -310,11 +346,13 @@ const commands = {
     if (state.phase === 'active') refuse(`A scope is already locked. Finish it first.\n${describe(repo, state)}`);
     if (state.phase === 'finished') refuse('This cycle is finished. Report and stop; a new one starts with the owner\'s next message.');
     if (!o.item?.length) refuse('Name each item: --item "ID=what ships".');
+    if (!o.dryRun) needHook(repo, 'Nothing was locked: a lock that the hook does not guard blocks nothing.');
     const picked = o.item.map(pair);
     const ids = picked.map(([id]) => id);
     if (new Set(ids).size !== ids.length) refuse('The same item is listed twice.');
     const roadmaps = (o.roadmap ?? []).map((p) => below(repo.root, resolve(real(process.cwd()), p)) ?? refuse(`${p} is outside this repo.`));
-    if (roadmaps.includes(ISSUES)) refuse(`${ISSUES} is written by the cycles themselves, so it cannot be the roadmap. A known issue needs a roadmap row, or the owner's: approve scope: <its ID>`);
+    const own = roadmaps.find((p) => matches(p, BOOKS));
+    if (own) refuse(`${own} is written by the cycles themselves, so it cannot be the roadmap. What it lists needs a roadmap row, or the owner's: approve scope: <its ID>`);
     const entries = roadmaps.flatMap((p) => readRoadmap(repo, p));
     const rows = [];
     const items = picked.map(([id, title]) => {
@@ -338,10 +376,11 @@ const commands = {
   start(repo, state, o) {
     const item = itemOf(state, o._[0]);
     if (item.status !== 'queued') refuse(`${item.id} is already ${item.status}.`);
+    needHook(repo, `${item.id} was not started.`);
     const before = state.items.slice(0, state.items.indexOf(item)).filter((i) => !['done', 'blocked'].includes(i.status));
     if (before.length) refuse(`Finish ${before[0].id} first (${before[0].status}). Items run in priority order.`);
     item.paths = checkGlobs(repo, o.paths ?? []);
-    item.status = 'active';
+    Object.assign(item, { status: 'active', mapFrom: blobAt(repo, 'HEAD', MAP) });
     save(repo, state);
     return describe(repo, state);
   },
@@ -367,14 +406,14 @@ const commands = {
       if (open.length) refuse(`The gate runs on the finished work, and these are neither done nor blocked: ${open.join(', ')}.`);
       const loose = uncommittedInScope(repo, state, [...itemGlobs(state), ...(state.shared ?? [])]).filter((f) => isWork(state, f));
       if (loose.length) refuse(`The gate runs on committed, merged code. Commit first, then run it again. Still not committed: ${loose.join(', ')}`);
-      const absent = state.items.filter((i) => i.status === 'done' && STEPS.some((s) => Object.keys(i.steps?.[s]?.files ?? {}).length) && !Object.keys(changedIn(repo, state, i.paths)).length);
+      const absent = state.items.filter((i) => i.status === 'done' && STEPS.some((s) => Object.keys(i.steps?.[s]?.files ?? {}).length) && !Object.keys(changedBy(repo, state, i)).length);
       if (absent.length) refuse(`${absent.map((i) => i.id).join(', ')} has proofs for changes that are not in this tree. ${NOT_HERE}: ${skipLine(absent.flatMap((i) => STALES.map((s) => `${i.id} ${s}`)))}`);
       state.gate = { proof: evidence(o.proof, '--proof', 'gate'), ...at(), files: changedIn(repo, state, itemGlobs(state)), shared: changedIn(repo, state, state.shared ?? []) };
     } else {
       const item = itemOf(state, id);
       if (!STEPS.includes(step)) refuse(`"${step ?? ''}" is not a step. The steps are: ${STEPS.join(', ')}, gate (without an ID).`);
       if (!item.paths) refuse(`Start ${item.id} first.`);
-      const files = changedIn(repo, state, item.paths);
+      const files = changedBy(repo, state, item);
       if (!Object.keys(files).length) {
         if (item.status !== 'blocked' && STEPS.some((s) => Object.keys(item.steps?.[s]?.files ?? {}).length)) {
           refuse(`There is nothing to prove: no file of ${item.id} differs from the locked commit in this tree. ${NOT_HERE}: ${skipLine(STALES.map((s) => `${item.id} ${s}`))}`);
@@ -397,16 +436,14 @@ const commands = {
     if (!o.proof?.[0]?.trim()) refuse('Give the evidence: --proof "test, browser or production check that passed"');
     const owed = gaps(repo, state, { items: [item] });
     if (owed.length) refuse(`${item.id} is not proven: ${owed.join('; ')}. Record each step with: scope.mjs prove ${item.id} <step> --proof "..."`);
-    Object.assign(item, { status: 'done', proof: o.proof[0].trim() });
-    save(repo, state);
+    close(repo, state, item, { status: 'done', proof: o.proof[0].trim() });
     return describe(repo, state);
   },
   block(repo, state, o) {
     const item = itemOf(state, o._[0]);
     if (!o.why?.[0]?.trim()) refuse('Say what blocks it: --why "..."');
-    Object.assign(item, { status: 'blocked', reason: o.why[0].trim() });
-    save(repo, state);
-    const changed = Object.keys(changedIn(repo, state, item.paths ?? [])).length;
+    close(repo, state, item, { status: 'blocked', reason: o.why[0].trim() });
+    const changed = Object.keys(changedBy(repo, state, item)).length;
     return `${describe(repo, state)}${changed ? `\n${item.id} has changed files, so it still needs its proofs before a tag, a deploy or finish.` : ''}`;
   },
   status: (repo, state) => `${describe(repo, state)}\n${hookState(repo, state)}`,
@@ -423,8 +460,8 @@ const commands = {
     const summary = commands.audit(repo, state);
     const blocked = state.items.filter((i) => i.status === 'blocked').map((i) => i.id);
     if (o.nothingOpen && blocked.length) refuse(`${blocked.join(', ')} is blocked, and blocked work stays open: it needs a row in ${ISSUES}. Run finish without --nothing-open.`);
-    if (o.nothingOpen && issuesDirty(repo)) refuse(`${ISSUES} has changes that are not committed. Commit or undo them first: after finish nothing can be committed.`);
-    const gap = o.nothingOpen ? '' : issuesGap(repo, state);
+    if (o.nothingOpen && isDirty(repo, ISSUES)) refuse(`${ISSUES} has changes that are not committed. Commit or undo them first: after finish nothing can be committed.`);
+    const gap = o.nothingOpen ? '' : recordGap(repo, state, ISSUES, 'when an open item already has a row, add what this cycle learned to it');
     if (gap) refuse(`${gap}. Give every item this cycle noticed and did not fix a row there and commit it, then run finish. If this cycle leaves nothing new open, run finish --nothing-open.`);
     const stranded = uncommittedInScope(repo, state);
     if (stranded.length && !o.leaveUncommitted) refuse(`Not committed, inside the scope:\n  ${stranded.join('\n  ')}\nAfter finish nothing can be committed. Commit or undo them, or run finish --leave-uncommitted and list them in the final report.`);
@@ -432,6 +469,10 @@ const commands = {
     if (owed.length) refuse(`Not proven: ${owed.join('; ')}. Record each with scope.mjs prove, or the owner sends: approve skip: <ID> <step>`);
     const skips = records(state).filter(([, r]) => r.skippedByOwner).map(([name]) => name);
     if (o.nothingOpen && skips.length) refuse(`${skips.join(', ')} was skipped by the owner, and a skipped step stays open: it needs a row in ${ISSUES}. Run finish without --nothing-open.`);
+    // Asked last, because the map is filled from the proofs. A cycle that changed no file of an item has nothing to map.
+    const owes = state.items.some((i) => Object.keys(changedBy(repo, state, i)).length);
+    const unmapped = owes ? recordGap(repo, state, MAP, 'update the rows of the blocks this cycle changed', state.items) : '';
+    if (unmapped) refuse(`${unmapped}. Record there what each changed block went through, from the proofs, and commit it, then run finish. refactor-template.md in the skill's folder shows the form.`);
     save(repo, { ...state, phase: 'finished', approved: [] });
     const proofs = records(state).filter(([, r]) => r.proof).map(([name, r]) => `proof of ${name}: ${r.proof}${r.red ? ` (red: ${r.red})` : ''}\n`).join('');
     const left = `${o.nothingOpen ? `Nothing new stays open, by your word: ${ISSUES} was not required.\n` : ''}${stranded.length ? `Left uncommitted, by your word (list them in the final report):\n  ${stranded.join('\n  ')}\n` : ''}`;
@@ -654,7 +695,7 @@ function interpreted(words) {
 /** A push that sends a tag publishes a release. */
 const pushesTag = (args) => args.some((w, n) => /^--(tags|follow-tags|mirror)$/.test(w) || w.includes('refs/tags/') || (w === 'tag' && n + 1 < args.length));
 /** Where a command commits, pushes, tags or deploys, and whether it also stages content the lock cannot see yet. */
-function guardedSteps(command, cwd, seen = { staged: false, changed: false }) {
+function guardedSteps(command, cwd, seen = { staged: false, changed: false, lockAt: [] }) {
   let dir = cwd;
   const found = [];
   for (const raw of command.split(/&&|\|\||[;|&\n()`]/)) {
@@ -688,6 +729,7 @@ function guardedSteps(command, cwd, seen = { staged: false, changed: false }) {
       const kind = untags ? 'untag' : makesTag || (words[i] === 'push' && pushesTag(rest)) ? 'tag' : words[i];
       if (['commit', 'push'].includes(words[i]) || makesTag) found.push({ kind, at, changed: seen.changed, adds: seen.staged, unseen: seen.staged || (words[i] === 'commit' && commitsUnstaged(rest)) });
     } else {
+      if (/scope\.mjs$/i.test(words[0] ?? '')) seen.lockAt.push(dir);
       const script = DEPLOY_SCRIPT.test(words[0] ?? '');
       const ships = script || (/^(pnpm|npm|yarn|bun)$/.test(tool) && words.slice(1).some((w) => /^(deploy|release|publish)([:\w-]*)$/.test(w)));
       const releases = tool === 'gh' && words.includes('release') && words.slice(words.indexOf('release') + 1).some((w) => /^(create|new)$/.test(w));
@@ -713,9 +755,10 @@ function onBash(command, cwd, session, fromSubagent) {
   if (callsScriptOddly(command)) return deny(`a command that names scope.mjs must run it with one of: ${Object.keys(commands).join(', ')}. Only Claude Code itself may call the hook; scope changes come from the owner's own message.`);
   if (command.includes(STATE) || command.includes(HEARTBEAT)) return deny('do not touch the lock files. Use the scope.mjs commands.');
   if (fromSubagent && RECORDS.test(unquoted(command))) return deny('only the coordinator records prove, done and block. Report what you ran and what it showed; the coordinator records it.');
-  const here = repoAt(cwd);
-  if (here && (fromSubagent || command.includes('scope.mjs'))) beat(here, fromSubagent);
-  for (const { at, unseen, changed, adds } of guardedSteps(command, cwd)) {
+  const seen = { staged: false, changed: false, lockAt: fromSubagent || command.includes('scope.mjs') ? [cwd] : [] };
+  const steps = guardedSteps(command, cwd, seen);
+  for (const dir of new Set(seen.lockAt)) { const repo = repoAt(dir); if (repo) beat(repo, fromSubagent); } // also where a "cd" leads
+  for (const { at, unseen, changed, adds } of steps) {
     const repo = repoAt(at);
     const state = repo && load(repo, session);
     if (state?.phase === 'unlocked') continue;
