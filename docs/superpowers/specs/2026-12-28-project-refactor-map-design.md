@@ -10,6 +10,7 @@ Built on 2026-12-28 under `/release-cycle`.
 - An item that is only a pass, and finds nothing to fix, is proven by its updated rows when its paths name `REFACTOR.md`.
 - `--nothing-open` does not lift it: that option is about open issues.
 - The map is asked for last, because it is filled from the proofs. Writing it is always in scope (with `docs/refactor/*.md`, for a map that was split) and makes no proof stale.
+- Mutation is owed only by an item with a row in `KNOWN_ISSUES.md` when the scope is locked, or a pass that names `REFACTOR.md` (the owner's decision while this was being released). The map's Mutation column is the waiting list.
 - The map cannot be the roadmap. Every cycle may write it, so a cycle could otherwise add its own next task.
 - `REFACTOR.md` needs no `--shared` entry, for the same reason.
 - This repository's map has one more word, **Cases**: its older version kept a single "paths tested" column, which cannot be split into three without a new pass.

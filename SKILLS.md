@@ -351,6 +351,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Reads an approval strictly and tells back how it read it; does not finish while a file inside the scope is uncommitted (v5.2.0)
   - Refuses `done`, `finish`, tag and deploy until tests, simplify, review, security and mutation have a recorded proof for each item, and the gate for the cycle; only your typed `approve skip: <ID> <step>` leaves one out (v5.3.0)
   - Creates and keeps a `REFACTOR.md` in your project: a map of the code by section and block, with what each block has been through and when. A cycle that changed code does not finish until the map is updated (v5.4.1)
+  - Asks for mutation tests only for items from `KNOWN_ISSUES.md` and passes over `REFACTOR.md`, not for every feature (v5.4.1)
   - Refuses to start while its hook is not running, and refuses every edit and command when the hook cannot run (v5.4.1)
   - Covers model routing by alias, build and verify order, audit tools, cleanup, status tables, and stop conditions
   - Starting it authorizes commit, merge, push, deploy, and tag for the locked items once the gate passes; edit section 4 to change that
@@ -745,6 +746,7 @@ Before installing a skill:
 
 ### ✅ v5.4 (Released as v5.4.1)
 - `release-cycle` creates and keeps a `REFACTOR.md` in your project, and does not finish a cycle that changed code until it is updated
+- Mutation tests are asked for only when you fix something from `KNOWN_ISSUES.md` or `REFACTOR.md`, not for every feature
 - The scope lock is never silently off: without Node every edit and command is refused, and the deploy scripts warn
 
 ### Next

@@ -43,7 +43,7 @@ Run one release cycle for this project. The owner's priorities for this cycle: $
 
 **Goal:** ship the next open roadmap items so each target user can find and use them, with no regression on anything QA has already reported.
 
-The project's CLAUDE.md, release checklist and scripts win over this skill; tell the owner about any conflict. If a step does not apply, say so; the six proven steps (section 2) are different, and only the owner can skip one. If a needed script or check is missing, report the gap.
+The project's CLAUDE.md, release checklist and scripts win over this skill; tell the owner about any conflict. If a step does not apply, say so; the proven steps (section 2) are different, and only the owner can skip one. If a needed script or check is missing, report the gap.
 
 ## 1. Lock the scope before changing anything
 
@@ -72,13 +72,14 @@ If nothing is open, have the council propose three ranked items, then stop. A pr
 - `done` means built, reviewed, tested and merged. The roadmap says shipped only after the production check, or after the merge if the project has nothing to deploy.
 - Put the locked item and its paths in every subagent brief, with this line: "Change nothing else. Report other problems instead of fixing them. Do not commit, push, tag or deploy." When it returns, run `SCOPE audit` and read its diff.
 
-**Proofs.** Six steps need recorded proof: `tests`, `simplify`, `review`, `security` and `mutation` for each item, and `gate` once for the cycle.
+**Proofs.** These steps need recorded proof: `tests`, `simplify`, `review` and `security` for each item, `mutation` for some, and `gate` once for the cycle.
 
 - `SCOPE prove <ID> <step> --proof "what ran and what it showed"`, and `SCOPE prove gate --proof "..."` once every item is done or blocked and the work is committed.
 - `tests` also takes `--red "..."`: the regression test seen failing without the change, or for a new feature the new test seen failing before the code.
 - Only the coordinator runs `prove`, `done` and `block`, from the main worktree, after reading what the subagent produced.
 - Prove a step after the work exists. A later change makes `review`, `security` and `gate` stale for the changed files, so prove them again. The other steps only show "changed since".
-- `done` needs the item's five steps. A blocked item needs them too, unless none of its files changed.
+- **Mutation tests run only when the owner asked to fix something from `KNOWN_ISSUES.md` or `REFACTOR.md`**: an item whose ID has a row in `KNOWN_ISSUES.md` when the scope is locked, or a pass that names `REFACTOR.md` in its `--paths`. For every other item do not run them, do not ask about them and add no known issue for them: `SCOPE status` says `mutation not needed`, and the Mutation cell in `REFACTOR.md` ("None on record" or "changed since") is the waiting list for a later pass.
+- `done` needs every step the item owes. A blocked item needs them too, unless none of its files changed.
 - After `done`, update the rows of the blocks the item changed in `REFACTOR.md`, from the proofs you recorded: scope, date, version, and the `KI` ID of anything left open. A pass over the diff is "Changed lines"; it is "Full" only when the diff holds the whole block. Only the coordinator writes this file; it is always in scope and makes no proof stale. The privacy rules of section 8 step 4 hold for it too, and a security row whose details are withheld is never named on a block: that would show where the weakness is.
 - An item that is only a pass over existing code (a review that may find nothing) names `REFACTOR.md` in its `--paths`. If nothing needs a fix, update and commit the rows first: they are then the work its proofs cover.
 - The lock cannot check that a proof is true. It stops a step being left out by drift, or after an honest "not run". It does not stop a deploy over SSH or compose, `make`, a deploy that CI starts on a push, or a bare `git push origin v1.2.3`.
@@ -112,7 +113,7 @@ Before heavy work or a deploy, check for other sessions on this project or machi
 2. Leave no new technical debt. Fix existing debt only in the lines the item changes; list the rest.
 3. Update project docs, help and support pages, and AI chat content.
 4. Run simplify, code review and security-guidance on the diff, using agents that did not write it. Fix, then re-review. Two rounds maximum. If agents are not allowed, review it yourself, report "no independent review", and ask the owner for `approve skip: <ID> review`.
-5. Run mutation tests on the changed logic, in a separate worktree.
+5. Only for an item that owes `mutation` (section 2): run mutation tests on the changed decision logic, in a separate worktree.
 6. Test UI changes in a real browser as each affected role, on phone, tablet and desktop, in every supported language. Recheck earlier QA findings on every screen touched.
 7. Review PACKAGES.md, package.json and deployment scripts. Fix what this release made outdated.
 8. Commit, merge, run `SCOPE audit`, then run the full gate once on the merged code. Change nothing while it runs.
@@ -120,7 +121,7 @@ Before heavy work or a deploy, check for other sessions on this project or machi
 
 By starting this skill, the owner authorises commit, merge, push, deploy and tag for the locked items, once the gate is proven. The lock refuses a tag or a deploy until every step and the gate are proven or skipped by the owner.
 
-**Audit tools.** The gate must run every tool that applies: knip, Stryker and fast-check (JS/TS), gitleaks (always), Trivy (dependencies and images), shellcheck (shell scripts), hadolint (Dockerfiles), squawk (PostgreSQL migrations), axe (web UI). Use equivalents for other languages. Stryker may run in step 5 instead. If one is missing, install, pin and add it to the gate once, under the `AUDIT-TOOLS` item. A missing or skipped tool is a FAILURE. Do not run the same audit twice.
+**Audit tools.** The gate must run every tool that applies: knip and fast-check (JS/TS), gitleaks (always), Trivy (dependencies and images), shellcheck (shell scripts), hadolint (Dockerfiles), squawk (PostgreSQL migrations), axe (web UI). Use equivalents for other languages. Stryker, or the equivalent, is not part of the gate: it runs in step 5, for the items that owe it. If one is missing, install, pin and add it to the gate once, under the `AUDIT-TOOLS` item. A missing or skipped tool is a FAILURE. Do not run the same audit twice.
 
 ## 5. Clean up, locally and on the server
 
@@ -130,7 +131,7 @@ By starting this skill, the owner authorises commit, merge, push, deploy and tag
 
 ## 6. Stop and ask the owner if
 
-- one of the six proven steps cannot run or seems not to apply: ask for `approve skip: <ID> <step>`; never decide this yourself
+- one of the proven steps the item owes cannot run or seems not to apply: ask for `approve skip: <ID> <step>`; never decide this yourself
 - the same check fails after three fix attempts
 - a destructive or irreversible data change is needed
 - production fails its check: roll back first, then report
