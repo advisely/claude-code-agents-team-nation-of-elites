@@ -5,6 +5,55 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - Documentation Sweep (2026-12-28)
+
+Docs only: no script, skill, agent or manifest changed, and no version bump.
+Closes KI-048. What it left open is in `KNOWN_ISSUES.md` (KI-036, KI-061).
+
+### Changed
+- **New banner.** `assets/banner.jpg`, rendered from `assets/banner.html`,
+  replaces `banner.jpeg`, `banner_v2.jpeg` and `banner.png`. The old image
+  still announced "74 active agents across 12 divisions". The new one names no
+  version, model or count, so a release does not make it wrong.
+- **README.md rewritten around what v5 ships.** A "What You Get" table (the two
+  gates, `pipeline-quality`, `release-cycle` with its enforced quality steps,
+  `council-of-experts`, the build pipelines, the deploy scripts, the record of
+  open items), a table of the deploy exit codes, what a deploy never touches,
+  one models section by alias, a table of where it runs and what CI tests, and
+  links to `KNOWN_ISSUES.md`, `REFACTOR.md` and `SECURITY.md`. Removed: the
+  model version badges, the table of Claude Agent SDK features with figures
+  nobody here measured ("47% token reduction", "<15 agents"), and the claim
+  that everything works identically on macOS. The skills library is grouped
+  into five sets that add up to 35 (the old "More Skills (11)" held 12).
+- **Model versions are named in one file (KI-048).** `README.md`, `SKILLS.md`,
+  `docs/rules/orchestration.md` and `docs/rules/standards.md` now say `opus`,
+  `sonnet` and `haiku`. The steering notes for the current models and the rows
+  that say which Claude Code release moved which alias went from
+  `orchestration.md` to `docs/rules/sdk-compliance.md`, which says at its top
+  that it is the dated reference. The duplicate SDK migration notes in
+  `standards.md` became a pointer to it. The toolkit's own briefing rules stay
+  in `orchestration.md` under *Steering*.
+- **`docs/rules/sdk-compliance.md`** no longer gives itself a compliance score
+  or claims "complete alignment" (part of KI-036).
+- **`docs/rules/release-process.md`**: the model-release pattern now says to
+  update that one file and the deploy scripts' version floor.
+- **`SKILLS.md`**: "NEW in vX" labels became "since vX", `react-patterns` no
+  longer says "Composition API", a v5.3 entry was added to the history, a
+  mislabelled link and the "Agent Skills v3.0" footer were fixed.
+- **`CONTRIBUTING.md`**: loading a clone as a plugin uses `claude --plugin-dir`
+  (`/plugin install <path>` was wrong), an "Automated Checks" section names
+  the scripts to run (`check-version-consistency.sh`, `gen-published-skills.sh`,
+  the deploy and lock suites), the checklist asks for the regenerated
+  fingerprints, a pull request template that does not exist is no longer
+  mentioned, and vulnerabilities point to `SECURITY.md`.
+- **`docs/CONTEXT_ENGINEERING.md`**: two v4 role names and a 200K context
+  figure removed.
+- **The README now says what a deploy does not back up**: an edit to one of
+  the two agent files is overwritten (KI-054). Found by the fact-check of this
+  sweep.
+- **`KNOWN_ISSUES.md`**: KI-048 deleted, KI-036 updated, KI-061 added.
+  **`REFACTOR.md`**: the row for rules and guides updated.
+
 ## [2026-12-27] - Quality Steps Are Enforced (v5.3.0)
 
 Three rows of `KNOWN_ISSUES.md` (KI-045, KI-046, KI-047), the first step of

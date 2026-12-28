@@ -111,7 +111,7 @@ end, and "failure handling" means it says what to do when a step fails.
 | Pattern skills changed in v5.0.x (16: antd, crypto-defi, django, financial-trading, github-actions, go, java, kubernetes, laravel, nextjs, pytest, rails, react, tailwind, terraform, vue) | 16 | None on record | None on record | None on record | n/a | n/a | v5.0.0 / v5.0.1 |
 | Pattern skills not changed since v3 (8: express, fastapi, humanizer, nodejs, python, typescript, vite, zustand) | 8 | None on record | None on record | None on record | n/a | n/a | v3.2.0 / v3.8.1 |
 | Manifests (`plugin.json`, `marketplace.json`) | 2 | n/a | Version check at every release | n/a | n/a | n/a | v5.2.0 |
-| Rules and guides (`CLAUDE.md`, `docs/rules/`, `README.md`, `SKILLS.md`, `SECURITY.md`, `MIGRATION_GUIDE.md`) | 11 | CLAUDE.md kept under 15 KB | Changed lines | n/a | n/a | n/a | v5.2.0 |
+| Rules and guides (`CLAUDE.md`, `docs/rules/`, `README.md`, `SKILLS.md`, `SECURITY.md`, `MIGRATION_GUIDE.md`) | 11 | CLAUDE.md kept under 15 KB | Changed lines. Docs sweep of 2026-12-28: one independent fact-check of the diff against the scripts and the old files; its findings were fixed, the fixes were not checked again | n/a | n/a | n/a | Docs sweep of 2026-12-28 (after v5.3.0, not a release) |
 
 One pass covered every tracked file on 2026-12-26 (v5.2.0): a search for secrets
 (gitleaks, Trivy) and for private names and addresses. It found none in the release.

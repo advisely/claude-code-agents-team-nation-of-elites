@@ -9,8 +9,8 @@ The file system structure represents information that could be pulled into the m
 ```
 /project-root
 ├── /docs                    # Documentation and context
-│   ├── /architecture       # System design documents (Solution Architect)
-│   ├── /requirements       # Business requirements (Business Analyst)
+│   ├── /architecture       # System design documents
+│   ├── /requirements       # Business requirements
 │   ├── /decisions         # Architecture Decision Records (ADRs)
 │   ├── /conversations     # Historical context and discussions
 │   ├── /logs             # System logs for debugging
@@ -373,7 +373,7 @@ Main Agent: "Find all references to authentication in docs"
 ### Context Usage Indicators
 ```markdown
 ## Current Context Status
-- Usage: 75% (150K/200K tokens)
+- Usage: 75% of the context window
 - Active Topics: 5
 - Subagents Running: 2
 - Files Loaded: 12

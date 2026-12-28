@@ -68,11 +68,11 @@ Subagents are **temporary, task-specific spawns** that exist only for the durati
 - **Discard**: Verbose explanations, duplicate information, resolved issues
 - **API Feature (Beta)**: Anthropic offers server-side context compaction that can supplement manual compaction
 
-## Adaptive Thinking (Opus 5.5 and later, Sonnet 5.5 and later)
+## Thinking and Effort
 
-**Thinking can't be turned off** on these models or on Haiku 5.5 (Anthropic, model-config page). `MAX_THINKING_TOKENS=0` still produced a thinking block on Opus 5.6 and Sonnet 5.6 (measured 2026-12-26, n=1 each).
+**Thinking can't be turned off** on the current `opus`, `sonnet` and `haiku` models (Anthropic, model-config page). What was measured, on which versions and when: [sdk-compliance.md](sdk-compliance.md) → *What was checked*.
 
-- **Effort sets the depth**: `low` → `medium` → `high` → `xhigh` → `max`. The **default is `medium`** (Anthropic, model-config page). A saved effort level for the 5.5 models does not carry over to 5.6 (changelog 2.1.354)
+- **Effort sets the depth**: `low` → `medium` → `high` → `xhigh` → `max`. The **default is `medium`** (Anthropic, model-config page). A saved effort level does not carry over when an alias moves to a new model
 - Toolkit rule: to cut thinking, lower effort first. Raise it only on measured evidence
 - An agent file can set `effort:` in frontmatter. Neither shipped agent does, on purpose
 
@@ -118,19 +118,19 @@ For long-running agentic loops where cost must be bounded, set a task budget via
 | Monitor competitor moves / market news |
 | Run content-calendar cadence; check campaign metrics |
 
-## Opus 5.6 Steering Notes
+## Steering
 
-Anthropic's source is the [Opus 5.6 prompting page](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6). It says Claude Code builds its own prompts, so its snippets don't need adding to Claude Code itself.
+What Anthropic's prompting pages say about the current `opus` and `sonnet` models, the lines to add to a brief for each behaviour, and what was measured here are in [sdk-compliance.md](sdk-compliance.md) → *Steering Notes for the Current Models*. Those notes name model versions, so they live in that one dated file. The rules below are the toolkit's own and hold across models.
 
-- **Unfinished work** — it sometimes "leaves work unfinished out of caution" (Anthropic, 5.6 page). Toolkit rule: keep a checklist, treat a final message as a *report*, re-prompt open items by name (at most 2–3 times), and wait for background work. Keep confirmation for destructive actions
-- **Reasoning** — a prompt asking it to write its reasoning in the response can be refused, `reasoning_extraction` (Anthropic, 5.6 page; refusal measured 2026-12-26, n=1). Never ask an agent for it
-
-Toolkit rules for briefs (ours, not claims about the model):
+Toolkit rules for briefs (ours, not claims about a model):
 
 - Keep the caps in *Delegation Discipline* below
 - State scope, length and requirements explicitly
 - Don't add "double-check" or extra verification stages without a measured need
 - Across email, docs, sheets and CRM, open every source that could bear on the task first, including unnamed ones
+- Keep a checklist, treat a worker's final message as a *report*, re-prompt open items by name (at most 2–3 times), and wait for background work. Keep confirmation for destructive actions
+- Never ask an agent to write its reasoning in the response: the request can be refused
+- **Tier routing** — well-scoped execution goes to `sonnet`, open-ended judgment to `opus`. Choose per call: [delegation.md](delegation.md) → *Model Per Call*. `opusplan` is a valid session mode
 
 ### Delegation Discipline
 
@@ -142,37 +142,16 @@ Each subagent re-establishes context, re-explores, reports back, and the coordin
 - Brief precisely the first time; commit to the delegation instead of re-deriving its findings
 - Launch parallel agents in a **single message with multiple tool uses** so they actually run concurrently
 
-## Sonnet 5.6 Steering Notes
+### `haiku` per invocation
 
-From Claude Code **v2.1.354** `sonnet` resolves to `claude-sonnet-5-6` on the Anthropic API (Anthropic; measured 2026-12-26). Default effort is `medium`. Opus is exactly 2× Sonnet per token ($4/$20 vs $2/$10).
-
-- **Tier routing** (toolkit rule) — well-scoped execution goes to `sonnet`, open-ended judgment to `opus`. Choose per call: [delegation.md](delegation.md) → *Model Per Call*. `opusplan` is a valid session mode
-
-Behaviour, from the [Sonnet 5.6 prompting page](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6) (Anthropic, 5.6 page):
-
-- **Questions** — may stop to ask more often than wanted. For unattended work, add: *"Keep working until everything the user asked for is done, and only stop to ask when you can't go on without the user or before a risky step."*
-- **Unasked changes** — "also sometimes makes changes or sends messages that the user didn't ask for". Add: *"When the work the user asked for is done and checked, stop and report. Don't add features, tests, files, docs or refactors that weren't asked for. If you think one would help, mention it at the end instead of doing it."* The page says this line helped less on coding tasks
-- **Skipped small fixes** — add: *"Make the smallest change that fully does what the user asked"*, and test it
-- **Thin final reports** — they "sometimes leave out important details". Add: *"Report every change, and anything that failed, was assumed, or was not read or tested."*
-- **Long tasks** — it can fill the context window and stop without a final message. Keep briefs bounded
-- **Cost** — works more thoroughly than 5.5, around 10 percent more at default levels in Claude Code
-- **Low effort** — uses fewer tokens and checks its work less. For a `low` coding brief, add (not to agent files): *"When you change code that can be run, built, or type-checked, run a real check that exercises the change before reporting it done: the project's tests, type-checker, or build, or the changed command itself. A syntax-only check, or a check command that failed to start, does not count; if all that is missing is the project's declared dependencies, install them with its own package manager and lockfile (e.g. npm install, pip install -r requirements.txt), never via sudo or the system package manager, unless told not to. Only if no real check can run here, say which one you did not run and why instead of reporting the change as done."*
-
-On two small one-function tasks it did not stop to ask, created only the requested file, and said it had not run the code (measured 2026-12-26, n=2). Long tasks were not measured.
-
-- **Third-party providers** — the `sonnet` alias does **not** move there: Claude Platform on AWS stays on Sonnet 4.6, Bedrock / Vertex / Foundry on Sonnet 4.5. Pin with `ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-6` (Vertex, Foundry, Claude Platform on AWS) or `global.anthropic.claude-sonnet-5-6` (Bedrock)
-- **Haiku** — per-invocation only, never in frontmatter; see *Haiku 5.5 per-invocation* below
-
-### Haiku 5.5 per-invocation
-
-`haiku` resolves to Claude Haiku 5.5 from v2.1.293 (Anthropic API). Pass `model: haiku` on the Agent call; it overrides frontmatter. At its launch it was 20x cheaper per token than Sonnet 5.5 (at ≤100K-token prompts) but scored 39.2 vs 70.6 on Terminal-Bench, so use it only for narrow, high-volume work:
+Pass `model: haiku` on the Agent call; it overrides frontmatter. It is far cheaper per token than `sonnet` and clearly weaker on agentic coding (prices and benchmark figures: [sdk-compliance.md](sdk-compliance.md), the `haiku` section), so use it only for narrow, high-volume work:
 
 1. **Read-only sweeps** (find files, map usages, inventory): the tool set must exclude Write/Edit (use `Explore`).
 2. **Digests** of logs, CI output, transcripts, and diffs, including compaction-style handoffs to a Sonnet/Opus lead.
 3. **Bulk extraction or classification** against a fixed schema (tagging tickets or leads, pulling fields, routing).
 4. **Council fact-gathering pre-reads.** Opinions, critique, and verdict stay on the members' own models.
 5. **Never** for anything that edits files, runs mutating commands, writes customer-facing text, or makes a security or architecture call. A decision fed by Haiku output belongs to a Sonnet/Opus agent.
-6. **Third-party providers:** pin `ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-5-5` (Bedrock `anthropic.claude-haiku-5-5`), otherwise `haiku` is Haiku 4.5.
+6. **Third-party providers:** pin `ANTHROPIC_DEFAULT_HAIKU_MODEL` (exact IDs: [sdk-compliance.md](sdk-compliance.md) → *Current Model Targets*), otherwise `haiku` stays on an older model.
 
 No agent file sets `model: haiku`. To convene a panel of experts, use the `council-of-experts` skill (`skills/council-of-experts/SKILL.md`), the standard way to run one.
 
@@ -193,18 +172,15 @@ The harness itself changed substantially alongside the model. These affect how d
 | **Subagents inherit session thinking config** | Effort/thinking set once at session level now propagates |
 | **Sandbox settings** | `sandbox.network.strictAllowlist`, `sandbox.filesystem.disabled`, `sandbox.credentials`, `sandbox.allowAppleEvents` — relevant to `cyber-sentinel` and deploy work |
 | **Permission mode rename** | "default" → **"Manual"** across CLI, VS Code, and JetBrains. The `permissionMode: default` frontmatter value is unchanged |
-| **Opus 5.5 is the default model (2.1.280)** | On every plan, Pro and Team Standard included. `opus` resolves to Opus 5.5 except on Microsoft Foundry (still Opus 4.6; set `ANTHROPIC_DEFAULT_OPUS_MODEL`). Effort starts at `medium` and is not carried over from Opus 5 |
-| **Thinking can't be turned off on Opus 5.5 and later, Sonnet 5.5 and later** (also Haiku 5.5 and Fable) | Set depth with the effort level or `effort:` frontmatter. `MAX_THINKING_TOKENS=0` did not turn it off on Opus 5.6 or Sonnet 5.6 (measured 2026-12-26, n=1 each) |
-| **Sonnet 5.5 behind `sonnet` (2.1.284)** | Anthropic API only; pin third-party providers with `ANTHROPIC_DEFAULT_SONNET_MODEL`. `CLAUDE_CODE_SUBAGENT_MODEL` covers agents without an explicit `model:`; frontmatter wins unless `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set |
-| **Haiku 5.5 behind `haiku` (2.1.293)** | Anthropic API only; the alias stays Haiku 4.5 on Bedrock, Vertex, Foundry, and Claude Platform on AWS unless `ANTHROPIC_DEFAULT_HAIKU_MODEL` is pinned. Used per invocation only (see above) |
-| **Opus 5.6 and Sonnet 5.6 behind `opus` / `sonnet` (2.1.354)** | Anthropic API. Enterprise has them off until an admin turns them on; the Claude apps gateway stays on 5.5. Saved 5.5 effort and auto-compact settings do not carry over |
+| **Thinking can't be turned off on the current models** | Set depth with the effort level or `effort:` frontmatter. `MAX_THINKING_TOKENS=0` does not turn it off (measured; see [sdk-compliance.md](sdk-compliance.md) → *What was checked*) |
+| **The aliases moved to newer models** | `opus`, `sonnet` and `haiku` each moved in this range, on the Anthropic API only; third-party providers need a pin. Which release moved which alias: [sdk-compliance.md](sdk-compliance.md) → *Alias Moves by Claude Code Release*. `CLAUDE_CODE_SUBAGENT_MODEL` covers agents without an explicit `model:`; frontmatter wins unless `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set |
 | **Skill frontmatter tolerance** | `display-name`, `default-enabled`, `fallback`, `metadata.*` accept kebab-case, snake_case, **and** camelCase; a malformed `SKILL.md` now loads with empty metadata instead of failing outright |
 
 ## Dynamic Workflows
 
 Claude plans a task, then spins up parallel subagents in a single session, with each subagent's output verified before it is reported back. This scales the coordinator/worker pattern beyond the 2-agent WIP limit for large, decomposable tasks — repo-wide audits, large-scale migrations, broad multi-file refactors.
 
-**Size guideline (2.1.219):** workflows now default to **medium — aim for fewer than 15 agents**. Change it via the `workflowSizeGuideline` settings key or *Dynamic workflow size* in `/config`. Given eager delegation on Opus 5 and 5.5, treat the medium default as the right starting point rather than a limit to raise reflexively. Opus 5.5's long-run strength shows on exactly these tasks, and a time budget in the brief tends to speed them up more than a bigger team does.
+**Size guideline (2.1.219):** workflows now default to **medium — aim for fewer than 15 agents**. Change it via the `workflowSizeGuideline` settings key or *Dynamic workflow size* in `/config`. Recent Opus models delegated eagerly (which ones, and what was not measured since: [sdk-compliance.md](sdk-compliance.md) → *Dynamic Workflows*), so treat the medium default as the right starting point rather than a limit to raise reflexively. A time budget in the brief tends to speed these tasks up more than a bigger team does.
 
 The `pipeline-quality` / `pipeline-full-build-cloud` / `pipeline-full-build-desktop` skills are natural beneficiaries. Decompose explicitly, keep subagent tasks independent, and rely on the built-in verification of returned outputs — **do not add your own verification stage on top**. The model already self-verifies.
 
