@@ -1,5 +1,5 @@
-# Runs the deploy, scope-lock, property and mutation-check test suites on the three
-# systems the toolkit supports, and lints the PowerShell scripts on Windows. Kept
+# Runs the deploy, scope-lock, property and mutation-check test suites on Linux and
+# Windows (macOS was taken out in v5.3.0: no runner, and nobody here to test on), and lints the PowerShell scripts on Windows. Kept
 # small on purpose: it starts only when a script, a test, the dev-tool manifest or
 # this file changes, or when started by hand, and a newer run cancels an older one.
 # Stryker does not run here: run it by hand on the lines that changed.
@@ -54,33 +54,6 @@ jobs:
           sudo -H git config --global --add safe.directory "$PWD"
           sudo -H bash scripts/test-deploy.sh
 
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-      - name: Tools on this runner
-        run: |
-          sw_vers
-          /bin/bash --version | head -1
-          bash --version | head -1
-          for t in setsid timeout runuser setpriv perl python3 node; do printf '%s: ' "$t"; command -v "$t" || echo missing; done
-      - name: Dev tools (pinned by package-lock.json)
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Scope lock, property and mutation-check tests
-        run: npm test
-      - name: Deploy tests, as a normal user (stock Bash 3.2)
-        run: /bin/bash scripts/test-deploy.sh
-      - name: Deploy tests, as root (hand-over to another account)
-        run: |
-          sudo -H git config --global --add safe.directory "$PWD"
-          sudo -H /bin/bash scripts/test-deploy.sh
   windows:
     runs-on: windows-latest
     timeout-minutes: 45

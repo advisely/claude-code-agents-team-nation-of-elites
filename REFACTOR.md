@@ -30,7 +30,7 @@ Partial update: **2026-12-27, v5.3.0**. The rows marked v5.3.0 are new or were t
 
 ## 1. `release-cycle` lock (`skills/release-cycle/scripts/scope.mjs`, 762 lines since v5.3.0)
 
-Tests: `scope.test.mjs`, 74 tests, and 6 property tests in `tests/lock/`, run on Linux, macOS and Windows.
+Tests: `scope.test.mjs`, 74 tests, and 6 property tests in `tests/lock/`, run on Linux and Windows (macOS until v5.2.0; taken out of CI in v5.3.0, KI-030).
 
 | Block | Lines | Touched in v5.2.0 | Simplify | Review | Security | Paths tested | Failure handling | Last pass |
 |-------|-------|-------------------|----------|--------|----------|--------------|------------------|-----------|
@@ -60,7 +60,7 @@ and 422 as root on Linux, 214 and 402 on macOS. No line-coverage tool measures i
 | B7 Path trust for root runs (links, ACLs, owners) | 1480-1769 | 190 of 290 | Changed lines | Changed lines | Changed lines | Tested; not on real BusyBox, ACLs or old git | By design | 2026-12-26, v5.2.0 |
 | B8 Root hand-over to another account | 1770-2020 | 161 of 251 | Changed lines; 2 findings deferred | Changed lines | Changed lines | Tested; some cases skip on macOS | By design (time and size limits) | 2026-12-26, v5.2.0 |
 | B9 Main flow, exit codes | 2021-2161 | 59 of 141 | Changed lines | Changed lines | Changed lines | Tested | By design (exit codes 0 to 4) | 2026-12-26, v5.2.0 |
-| B10 Locally edited skills: fingerprints, published list, the stop and its two flags (new in v5.3.0) | 636-761, and the checks in `deploy_skills`, `deploy_to_target`, the hand-over and `main` | all | Reviewed, 2 findings open (KI-058) | Full | Full (1 Medium fixed, 3 Low open: KI-055) | Tested as root on Linux (cases fail on v5.2.0); decision lines mutation-checked (KI-042); macOS and non-root in CI | Fails closed without a hash tool, tested; exit code 5 | 2026-12-27, v5.3.0 |
+| B10 Locally edited skills: fingerprints, published list, the stop and its two flags (new in v5.3.0) | 636-761, and the checks in `deploy_skills`, `deploy_to_target`, the hand-over and `main` | all | Reviewed, 2 findings open (KI-058) | Full | Full (1 Medium fixed, 3 Low open: KI-055) | Tested as root on Linux (cases fail on v5.2.0); decision lines mutation-checked (KI-042); non-root in CI; never run on macOS (KI-030) | Fails closed without a hash tool, tested; exit code 5 | 2026-12-27, v5.3.0 |
 
 ## 3. PowerShell deploy (`scripts/deploy_agents.ps1`, 2107 lines since v5.3.0)
 

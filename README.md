@@ -54,7 +54,7 @@ Get your AI workforce operational in under one minute.
 |:---|:---|
 | **Windows** | [Git for Windows](https://git-scm.com/downloads/win) |
 | **Linux / WSL2** | `git`, `rsync` |
-| **macOS** | `git` (included with Xcode CLI tools) |
+| **macOS** | `git` (included with Xcode CLI tools). Not tested since v5.3.0 |
 
 ### Step 1: Install Claude Code
 

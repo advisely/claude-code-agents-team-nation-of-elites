@@ -75,6 +75,11 @@ in `KNOWN_ISSUES.md` again.
   it is skipped. Step 7b does not lint a Dockerfile again that Step 1 already
   linted unchanged.
 
+- **CI no longer runs on macOS** (owner's decision of 2026-12-28). On release day
+  GitHub's macOS runners did not pick the job up three times. The Bash deploy
+  keeps its code for the older Bash and the BSD tools, but nothing tests it
+  there any more, and the code v5.3.0 added never ran on macOS (KI-030).
+
 ### Tests
 - Lock: 40 new tests (74 in all), 6 property tests with fast-check. Each new
   behaviour has a test that fails on the v5.2.0 script.
