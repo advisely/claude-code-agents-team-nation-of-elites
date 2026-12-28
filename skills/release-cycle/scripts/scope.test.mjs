@@ -36,13 +36,17 @@ function fixture() {
   git('init', '-q', '-b', 'main'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't');
   put('roadmap.md', ROADMAP); put('src/cart.js', '1'); put('src/format.js', '1'); put('.gitignore', 'tmp/\n');
   git('add', '-A'); git('commit', '-qm', 'init');
-  const run = (...a) => { const r = spawnSync('node', [SCRIPT, ...a], { cwd: dir, encoding: 'utf8' }); return { ok: r.status === 0, text: r.stdout + r.stderr }; };
+  /** The mark the hook leaves when it sees a call of the lock script. A time long ago makes the hook look silent. */
+  const beat = (at = Date.now()) => writeFileSync(join(dir, '.git/release-scope-hook.json'), JSON.stringify({ main: at }));
+  const bare = (...a) => { const r = spawnSync('node', [SCRIPT, ...a], { cwd: dir, encoding: 'utf8' }); return { ok: r.status === 0, text: r.stdout + r.stderr }; };
+  // lock and start refuse without a hook, so the fixture stands in for one. `bare` runs a command as it is.
+  const run = (...a) => { if (['lock', 'start'].includes(a[0])) beat(); return bare(...a); };
   const hook = (input) => {
     const r = spawnSync('node', [SCRIPT, 'hook'], { cwd: dir, encoding: 'utf8', input: JSON.stringify({ cwd: dir, session_id: 's1', hook_event_name: 'PreToolUse', ...input }) });
     const out = r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : {};
     return out.permissionDecisionReason ?? out.additionalContext ?? null;
   };
-  return { dir, git, put, run, hook,
+  return { dir, git, put, run, bare, hook, silence: () => beat(1),
     edit: (f, extra) => hook({ tool_name: 'Edit', tool_input: { file_path: isAbsolute(f) ? f : join(dir, f) }, ...extra }),
     bash: (command) => hook({ tool_name: 'Bash', tool_input: { command } }),
     say: (prompt, extra) => hook({ hook_event_name: 'UserPromptSubmit', prompt, ...extra }),
@@ -454,11 +458,85 @@ test('the lock protects itself and fails closed', () => {
 });
 test('status says whether the hook is really on', () => {
   const f = started();
+  f.silence();
   assert.match(f.run('status').text, /HOOK NOT RUNNING/);
   f.bash('node scope.mjs status');
   assert.match(f.run('status').text, /Hook running\. Subagent edits: not seen/);
   f.hook({ tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'a1' });
   assert.match(f.run('status').text, /checked too/);
+});
+const LOCK = ['lock', '--roadmap', 'roadmap.md', '--item', 'CART-SHIP=fee'];
+test('lock refuses while the hook is not running, and names both causes', () => {
+  for (const silent of [false, true]) { // never seen, and seen long ago
+    const f = fixture();
+    if (silent) f.silence();
+    const r = f.bare(...LOCK);
+    assert.ok(!r.ok, r.text);
+    assert.match(r.text, /REFUSED: Nothing was locked[^]*HOOK NOT RUNNING/);
+    assert.match(r.text, /owner types \/release-cycle/);
+    assert.match(r.text, /node is not on the PATH[^]*install Node 18 or later, then restart Claude Code/);
+    assert.match(f.run('status').text, /No scope is locked/);
+  }
+});
+test('a dry run of lock only warns about a silent hook, and one hook call lets lock through', () => {
+  const f = fixture();
+  const dry = f.bare(...LOCK, '--dry-run');
+  ok(dry);
+  assert.match(dry.text, /DRY RUN, nothing saved[^]*HOOK NOT RUNNING/);
+  assert.equal(f.bash(`node scope.mjs ${LOCK.join(' ')}`), null); // what Claude Code does just before the command runs
+  const locked = f.bare(...LOCK);
+  ok(locked);
+  assert.match(locked.text, /Hook running/);
+});
+test('start refuses while the hook is not running and leaves the item queued', () => {
+  const f = fixture();
+  ok(f.lock('CART-SHIP=fee'));
+  f.silence();
+  const r = f.bare('start', 'CART-SHIP', '--paths', 'src/cart.js');
+  assert.ok(!r.ok, r.text);
+  assert.match(r.text, /REFUSED: CART-SHIP was not started\. HOOK NOT RUNNING/);
+  assert.match(f.run('status').text, /CART-SHIP \| queued/);
+  assert.match(f.edit('src/cart.js'), /Scope lock/, 'no file was opened for the item');
+  ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js'));
+});
+test('the hook check comes after the other refusals of start, so a wrong ID is still named', () => {
+  const f = fixture();
+  ok(f.lock('CART-SHIP=fee'));
+  f.silence();
+  assert.match(f.bare('start', 'SEARCH-CASE', '--paths', 'src/cart.js').text, /REFUSED: SEARCH-CASE is not in the locked scope/);
+});
+test('a cycle can still be proven, closed and finished after the hook went silent', () => {
+  const f = started();
+  f.silence();
+  proven(f);
+  const end = f.run('finish', '--nothing-open');
+  ok(end);
+  assert.match(end.text, /Cycle finished/);
+});
+const SKILL = readFileSync(join(dirname(SCRIPT), '..', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+const frontmatter = SKILL.slice(0, SKILL.indexOf('\n---\n', 4));
+const hookBlock = (event, next) => frontmatter.slice(frontmatter.indexOf(`\n  ${event}:`), next ? frontmatter.indexOf(`\n  ${next}:`) : undefined);
+const hookCommand = (block) => /command: >-\n\s+(.+)/.exec(block)[1];
+test('the tool-call hook of the skill blocks when it cannot run; the prompt hook does not', () => {
+  const [tool, prompt] = [hookBlock('PreToolUse', 'UserPromptSubmit'), hookBlock('UserPromptSubmit')];
+  assert.match(tool, /- type: command\n\s+onFailure: block\n/);
+  assert.doesNotMatch(prompt, /onFailure/); // a blocked prompt would shut the owner out of their own session
+  assert.match(tool, /matcher: "Edit\|Write\|NotebookEdit\|Bash\|PowerShell\|Monitor"/);
+  assert.equal(hookCommand(tool), hookCommand(prompt));
+});
+test('without node the hook command fails to start, which is the failure that onFailure blocks on', { skip: process.platform === 'win32' && 'needs /bin/sh' }, () => {
+  const empty = mkdtempSync(join(tmpdir(), 'scope-nopath-'));
+  made.push(empty);
+  const command = hookCommand(hookBlock('PreToolUse', 'UserPromptSubmit'));
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: empty, CLAUDE_PLUGIN_ROOT: join(dirname(SCRIPT), '..', '..', '..') };
+  const sh = (PATH) => spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', input: '{}', env: { ...env, PATH } });
+  const without = sh(empty);
+  assert.equal(without.status, 127, without.stderr);
+  assert.match(without.stderr, /node.*not found/);
+  assert.equal(without.stdout, '');
+  const withNode = sh(`${dirname(process.execPath)}:${process.env.PATH}`);
+  assert.equal(withNode.status, 0, withNode.stderr);
+  assert.equal(withNode.stdout, '');
 });
 test('missing audit tools are their own item, not a widening', () => {
   const f = fixture();

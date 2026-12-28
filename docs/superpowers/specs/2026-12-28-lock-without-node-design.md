@@ -32,7 +32,22 @@ is off without anyone deciding so breaks that rule for every step at once.
    must refuse (tool calls) or warn (prompts); with Node they pass harmless input. `lock`
    with a silent hook is refused. Each new test fails on the v5.3.0 files.
 
-## To settle while building
+## Settled while building (2026-12-28)
+
+- **No shell wrapper.** Claude Code has a hook setting for this: `onFailure: block`
+  (documented, needs Claude Code 2.1.295; the deploy scripts already ask for 2.1.354).
+  The tool-call hook now carries it. Checked in Claude Code itself with the skill's own
+  hook lines: without Node the command is refused and the message ends with
+  "node: not found"; with Node it runs. It also covers every other way the hook can fail
+  to start, in any shell. This replaces the wrapper of change 1.
+- **The prompt hook stays as it was.** It must never block the owner's message, and a
+  failed prompt hook does not. The first tool call is refused with the reason, and the
+  skill text says what to do, so it does not add a warning of its own.
+- **No trap.** `/clear` or a new session ends the refusals; the skill text says so.
+- **`lock` and `start` refuse with a silent hook.** `prove`, `done`, `block`, `audit` and
+  `finish` do not, so a cycle can always be closed.
+
+## Questions the design started with
 
 - **No trap.** With Node missing, `unlock scope` cannot work, because the same hook reads
   it. The refusal must say how to get out (restart Claude Code; a new session is not under

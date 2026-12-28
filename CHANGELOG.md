@@ -5,6 +5,23 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.4.1] - Refactor Map and a Lock That Is Never Silently Off (2026-12-28)
+
+There is no v5.4.0.
+
+### Fixed
+- **The scope lock no longer switches itself off when Node is missing (KI-064).**
+  Without `node` on the PATH that Claude Code started with, the hook of
+  `release-cycle` could not start, and Claude Code let every edit, commit, push,
+  tag and deploy through. The tool-call hook now carries `onFailure: block`, so a
+  hook that cannot run refuses the call and says why. `lock` and `start` refuse
+  while the hook is not running, and the message names both causes and what to do.
+  What closes a cycle (`prove`, `done`, `block`, `audit`, `finish`) still works.
+
+### Added
+- **Both deploy scripts warn when Node 18 or later is not on the PATH.** The exit
+  code and the files deployed stay the same.
+
 ## [Unreleased] - Documentation Sweep (2026-12-28)
 
 Docs only: no script, skill, agent or manifest changed, and no version bump.

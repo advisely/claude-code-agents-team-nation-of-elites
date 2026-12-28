@@ -69,9 +69,14 @@ const heartbeat = (repo) => { try { return JSON.parse(readFileSync(join(repo.com
 function beat(repo, fromSubagent) {
   writeFileSync(join(repo.common, HEARTBEAT), JSON.stringify({ ...heartbeat(repo), [fromSubagent ? 'subagent' : 'main']: Date.now() }));
 }
+const HOOK_OFF = 'HOOK NOT RUNNING: out-of-scope edits will not be blocked. Tell the owner. Either the skill was not started in this session (the owner types /release-cycle), '
+  + 'or node is not on the PATH this Claude Code window started with (install Node 18 or later, then restart Claude Code: a window keeps the PATH it started with). Only "audit" protects the scope now.';
+const hookSilent = (repo) => { const { main = 0, subagent = 0 } = heartbeat(repo); return Date.now() - Math.max(main, subagent) > 60_000; };
+/** Work begins only under a hook that was seen in the last minute. What closes or inspects a cycle stays free, so no cycle is left that cannot be ended. */
+const needHook = (repo, what) => { if (hookSilent(repo)) refuse(`${what} ${HOOK_OFF}`); };
 function hookState(repo, state) {
-  const { main = 0, subagent = 0 } = heartbeat(repo);
-  if (Date.now() - Math.max(main, subagent) > 60_000) return 'HOOK NOT RUNNING: out-of-scope edits will not be blocked. Tell the owner to start the skill by typing /release-cycle. Only "audit" protects the scope now.';
+  const { subagent = 0 } = heartbeat(repo);
+  if (hookSilent(repo)) return HOOK_OFF;
   return `Hook running. Subagent edits: ${subagent > Date.parse(state.lockedAt ?? 0) ? 'checked too' : 'not seen by the hook yet, so check their diff with "audit"'}.`;
 }
 
@@ -310,6 +315,7 @@ const commands = {
     if (state.phase === 'active') refuse(`A scope is already locked. Finish it first.\n${describe(repo, state)}`);
     if (state.phase === 'finished') refuse('This cycle is finished. Report and stop; a new one starts with the owner\'s next message.');
     if (!o.item?.length) refuse('Name each item: --item "ID=what ships".');
+    if (!o.dryRun) needHook(repo, 'Nothing was locked: a lock that the hook does not guard blocks nothing.');
     const picked = o.item.map(pair);
     const ids = picked.map(([id]) => id);
     if (new Set(ids).size !== ids.length) refuse('The same item is listed twice.');
@@ -338,6 +344,7 @@ const commands = {
   start(repo, state, o) {
     const item = itemOf(state, o._[0]);
     if (item.status !== 'queued') refuse(`${item.id} is already ${item.status}.`);
+    needHook(repo, `${item.id} was not started.`);
     const before = state.items.slice(0, state.items.indexOf(item)).filter((i) => !['done', 'blocked'].includes(i.status));
     if (before.length) refuse(`Finish ${before[0].id} first (${before[0].status}). Items run in priority order.`);
     item.paths = checkGlobs(repo, o.paths ?? []);

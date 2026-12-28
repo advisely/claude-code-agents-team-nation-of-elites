@@ -352,7 +352,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Refuses `done`, `finish`, tag and deploy until tests, simplify, review, security and mutation have a recorded proof for each item, and the gate for the cycle; only your typed `approve skip: <ID> <step>` leaves one out (v5.3.0)
   - Covers model routing by alias, build and verify order, audit tools, cleanup, status tables, and stop conditions
   - Starting it authorizes commit, merge, push, deploy, and tag for the locked items once the gate passes; edit section 4 to change that
-  - Works in Bash, Git Bash, and PowerShell; needs Node 18+ and git. Tests: `node --test skills/release-cycle/scripts/scope.test.mjs`
+  - Works in Bash, Git Bash, and PowerShell; needs git and Node 18+ on the PATH Claude Code starts with (restart it after installing Node; without Node every edit and command is refused while the skill is active). Tests: `node --test skills/release-cycle/scripts/scope.test.mjs`
   - Invoke with `/release-cycle [roadmap items or priorities]`
 
 #### Core Language Patterns (7 skills) - since v3.2.0

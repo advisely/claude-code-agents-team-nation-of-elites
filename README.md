@@ -82,7 +82,7 @@ Full rules: [docs/rules/delegation.md](docs/rules/delegation.md).
 | **Linux / WSL2** | `git`, `rsync` |
 | **macOS** | `git`, `rsync`. The script keeps its macOS code, but macOS is not tested since v5.3.0 |
 
-`release-cycle` also needs Node 18 or later for its scope lock. Nothing else needs Node.
+`release-cycle` also needs Node 18 or later, on the `PATH` that Claude Code starts with: after installing Node, restart Claude Code. Without it the skill refuses every edit and command instead of running unguarded, and both deploy scripts warn. Nothing else needs Node.
 
 ### Step 1: Install Claude Code
 
