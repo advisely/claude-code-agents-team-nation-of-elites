@@ -633,6 +633,7 @@ test('a proof has to be real text', () => {
   assert.match(say('review', '--proof', 'abcdefghijklmn').text, /at least 15 characters/);
   assert.match(say('review', '--proof', '      abcdefgh      ').text, /at least 15 characters/);
   assert.match(say('review', '--proof', '--red', 'the reviewer passed it').text, /at least 15 characters/);
+  assert.match(say('review', '--proof', '--reviewed by the gate agent').text, /at least 15 characters/); // an option taken for the text
   for (const opening of ['not run', 'Not applicable', 'n/a', 'NA', 'skipped', 'deferred', 'unavailable', 'none', 'TODO', 'tbd']) {
     assert.match(say('review', '--proof', `  ${opening}: no reviewer here today`).text, /approve skip: CART-SHIP review/, opening);
   }
@@ -698,6 +699,7 @@ test('every kind of late change is seen', () => {
   ok(f.run('widen', 'CART-SHIP', '--paths', 'src/format.js', '--why', 'the fee is rendered by this file')); back();
   f.put('src/format.js', '2'); assert.match(stepsOf(f), stale); f.put('src/format.js', '1'); back();
   rmSync(join(f.dir, 'src/cart.js')); assert.match(stepsOf(f), stale);
+  ['review', 'security'].forEach((step) => ok(prove(f, 'CART-SHIP', step))); back(); // proven as deleted, and still deleted
 });
 test('two items that share a file do not make each other stale', () => {
   const f = fixture(); ok(f.lock('CART-SHIP=fee', 'SEARCH-CASE=case'));
