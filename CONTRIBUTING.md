@@ -352,7 +352,7 @@ bash scripts/test-deploy.sh          # Windows: scripts\test-deploy.ps1
 npm ci --ignore-scripts && npm test
 ```
 
-The `tests` workflow runs the same suites on Linux and Windows when a change to a script, a skill or a test is pushed to this repository. It does not start for a pull request from a fork, so run the checks yourself. macOS is not tested.
+The `tests` workflow can run the same suites on Linux and Windows, but the maintainer starts it by hand and rarely does, so run the checks yourself. macOS is not tested.
 
 ### Manual Testing
 
@@ -404,7 +404,7 @@ Before submitting:
 
 ### PR Review Process
 
-1. **Automated Checks**: run the ones in [Testing Your Changes](#testing-your-changes) yourself; the `tests` workflow starts on a push to this repository, not on a pull request from a fork, and runs again once your change is pushed here
+1. **Automated Checks**: run the ones in [Testing Your Changes](#testing-your-changes) yourself; the `tests` workflow does not start for a pull request or a push
 2. **Code Review**: Maintainer reviews your changes
 3. **Feedback**: Address any requested changes
 4. **Approval**: Once approved, PR will be merged

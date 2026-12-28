@@ -5,17 +5,8 @@
 # Stryker does not run here: run it by hand on the lines that changed.
 name: tests
 
+# Started by hand only: the local suites are the release check (docs/rules/release-process.md, step 8).
 on:
-  push:
-    paths:
-      - "scripts/**"
-      # Every skill: scripts/published-skills.txt must be regenerated when one changes.
-      - "skills/**"
-      - "tests/**"
-      - "package.json"
-      - "package-lock.json"
-      - "stryker.config.json"
-      - ".github/workflows/tests.yml"
   workflow_dispatch:
 
 permissions:
