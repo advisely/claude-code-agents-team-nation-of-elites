@@ -48,8 +48,8 @@ There is no v5.4.0.
   for it. If your project already uses a `REFACTOR.md` or a `docs/refactor/` folder for
   something else, tell the session: the skill asks before it touches them, but the lock
   treats those paths as the map. Install Node 18 or later before starting `/release-cycle`.
-- Not tested in this release: an elevated Windows deploy, PowerShell 7, and the scope lock
-  on Windows (KI-069; GitHub CI is no longer run).
+- Not tested in this release: an elevated Windows deploy and PowerShell 7 (KI-069;
+  GitHub CI is no longer run).
 - Open: KI-063 (nothing checks yet that the map is complete), KI-065 to KI-069.
 
 ## Documentation Sweep (2026-12-28), released with 5.4.1
