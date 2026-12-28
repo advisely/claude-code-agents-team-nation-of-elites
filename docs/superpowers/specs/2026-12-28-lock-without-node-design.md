@@ -1,7 +1,7 @@
 # v5.4.1: the scope lock must not be silently off (KI-064)
 
 **Status:** the owner put this into v5.4.1 on 2026-12-28, together with KI-062, and asked
-for all of it. Not built yet: the build runs under `/release-cycle`.
+for all of it. Built on 2026-12-28 under `/release-cycle`.
 
 ## Why
 
@@ -48,7 +48,11 @@ is off without anyone deciding so breaks that rule for every step at once.
   `finish` do not, so a cycle can always be closed.
 - **Not every new test fails on v5.3.0.** The tests of the refusals do; others guard
   behaviour that had to stay (a cycle can still be closed, a wrong ID is still named).
-- **`Agent` is guarded too**, so work cannot be delegated around a hook that cannot run.
+- **`Agent` is guarded too**, so no new subagent starts while the hook cannot run. A
+  message to a subagent that already runs is not guarded.
+- **An elevated Windows deploy does not look for `node`.** It says so and names the version
+  the lock needs. As root, the Bash script starts it only when no other
+  account can change it. A root run judges root's PATH, not that of the install's owner.
 - **The hook's mark is kept per repository, not per session.** Another session that used
   the lock in the same repository within the last minute counts as a running hook.
 

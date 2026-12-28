@@ -1205,7 +1205,8 @@ try {
         }) -join ';'
     With-Env @{ PATH = $noNode } { Deploy $h }
     Check "exits 0" ($script:code -eq 0)
-    Check "warns once" (Test-WarnsOnce "none")
+    if ($reallyElevated) { Skip "this session is elevated, and an elevated run does not look for node" }
+    else { Check "warns once" (Test-WarnsOnce "none") }
 
     foreach ($node in @(
             @{ Case = "Node 16"; Dir = "node16"; Prints = "v16.20.0"; Found = "v16.20.0" },
@@ -1215,6 +1216,7 @@ try {
         $script:case = $node.Case
         $bin = Join-Path $work $node.Dir
         Write-File (Join-Path $bin "node.cmd") @("@echo $($node.Prints)")
+        if ($reallyElevated) { Skip "this session is elevated, and an elevated run does not look for node"; continue }
         With-Env @{ PATH = "$bin;$env:PATH" } { Deploy $h }
         Check "exits 0" ($script:code -eq 0)
         if ($node.Found) {
@@ -1224,6 +1226,27 @@ try {
             Check "says it is recent enough" (Says-Unwrapped "Node $($node.Prints) is recent enough")
         }
         Check "the raw answer is not printed" (-not (Says "GARBAGE"))
+    }
+
+    $bin = Join-Path $work "nodemark"
+    $marker = Join-Path $work "node-ran.txt"
+    Write-File (Join-Path $bin "node.cmd") @("@echo ran> `"$marker`"", "@echo v16.20.0")
+    foreach ($mode in $elevationModes) {
+        foreach ($path in @("$bin;$env:PATH", $noNode)) {
+            $script:case = "an elevated run ($mode) $(if ($path -eq $noNode) { 'without' } else { 'with' }) node on the PATH"
+            Set-Elevation $mode
+            With-Env @{ PATH = $path } { Deploy (New-Home "node-$mode-$($path.Length)") }
+            Check "exits 0" ($script:code -eq 0)
+            Check "node is not started" (-not (Has $marker))
+            Check "says so" (Says-Unwrapped "An elevated run does not look for Node")
+            Check "does not warn" (-not (Says-Unwrapped $nodeWarning))
+        }
+    }
+    $env:NOE_ASSUME_ELEVATED = $null
+    if (-not $reallyElevated) {
+        $script:case = "the marker of that node"
+        With-Env @{ PATH = "$bin;$env:PATH" } { Deploy $h }
+        Check "is left when the run is not elevated" (Has $marker)
     }
 
     # The official skills come from a small local repository here, never the network.

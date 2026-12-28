@@ -2046,10 +2046,11 @@ if (Get-Command claude -ErrorAction SilentlyContinue) {
 }
 
 # Node, for the release-cycle skill's scope lock. The version is printed only
-# when a whole line of the answer has the expected shape.
+# when a whole line of the answer has the expected shape. An elevated run does not
+# look for node.
 $nodeFound = "none"
 $nodeOk = $false
-if (Get-Command node -ErrorAction SilentlyContinue) {
+if (-not $script:Elevated -and (Get-Command node -ErrorAction SilentlyContinue)) {
     $nv = Invoke-Native node @("--version") -Quiet
     $nodeFound = "an unreadable version"
     if ($nv.ExitCode -eq 0 -and $nv.Output -cmatch '(?m)^v([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})(-[^\x00-\x1F\x7F-\x9F]*)?\r?$') {
@@ -2057,7 +2058,9 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
         $nodeOk = Test-VersionOk $Matches[1] $MinNodeVersion
     }
 }
-if ($nodeOk) {
+if ($script:Elevated) {
+    Write-Info "An elevated run does not look for Node. The release-cycle skill's scope lock needs Node $($MinNodeVersion.Major) or later on the PATH."
+} elseif ($nodeOk) {
     Write-Ok "Node $nodeFound is recent enough for the release-cycle skill's scope lock (>= $($MinNodeVersion.Major))"
 } else {
     Write-Warn "Node $($MinNodeVersion.Major) or later is not on the PATH (found: $nodeFound). The release-cycle skill's scope lock needs it there before Claude Code starts: install Node, then restart Claude Code. Everything else in the toolkit works without it."
