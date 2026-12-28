@@ -41,14 +41,14 @@ Tests: `scope.test.mjs` and the property tests in `tests/lock/`, on Linux and Wi
 
 | Block | Risk | Simplify | Review | Security | Tests: happy | Tests: non-happy | Tests: edge | Mutation | Failure handling | Performance |
 |-------|------|----------|--------|----------|--------------|------------------|-------------|----------|------------------|-------------|
-| **State, roadmap, paths**: `repoAt`, `load`, `save`, `beat`, `hookSilent`, `needHook`, `hookState`, `blobAt`, `recordGap`, `checkGlobs`, `readRoadmap`, `findItem`, `rowsPassedOver` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | None on record | n/a |
+| **State, roadmap, paths**: `repoAt`, `load`, `save`, `beat`, `hookSilent`, `needHook`, `hookState`, `blobAt`, `recordGap`, `checkGlobs`, `readRoadmap`, `findItem`, `rowsPassedOver` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1, without those of KI-062 (KI-068) | None on record | n/a |
 | **Audit**: `audit`, `uncommittedInScope`, `hashOf`, `hashesOf` | Normal | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | Changed lines, v5.2.0 | None on record | n/a |
-| **Commands**: `lock`, `start`, `widen`, `prove`, `done`, `block`, `status`, `audit`, `finish` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | None on record | n/a |
+| **Commands**: `lock`, `start`, `widen`, `prove`, `done`, `block`, `status`, `audit`, `finish` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1, without those of KI-062 (KI-068) | None on record | n/a |
 | **The owner's words**: `onPrompt`, `readApproval`, `readSkip`, `onSkip`, `onUnlock` | Normal | Changed lines, v5.3.0 | Changed lines, v5.3.0 | Changed lines, v5.3.0 | Cases | Cases | Cases | Changed lines, v5.2.0 | None on record | n/a |
 | **Edit guard**: `canonical`, `onEdit` | Normal | None on record | None on record | None on record | Cases | Cases | Cases | None on record | None on record | n/a |
 | **Command guard**: `guardedSteps`, `commitsUnstaged`, `callsScriptOddly`, `onBash`, `onlyLooks`, `withoutHeredocs`, `withoutMessages`, `interpreted`, `pushesTag` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | None on record | n/a |
 | **Hook entry**: `hook`, and the hook lines in `SKILL.md` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1; KI-067 open | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | None on record | None on record | n/a |
-| **Quality steps**: `isWork`, `changedIn`, `unproven`, `verdict`, `stepVerdict`, `gateVerdict`, `gaps`, `unready`, `evidence` | Normal | Full, v5.3.0, changed since v5.4.1; KI-058 open | Full, v5.3.0, changed since v5.4.1; fixes not reviewed again (KI-058) | Full, v5.3.0, changed since v5.4.1; fixes not reviewed again (KI-058) | Cases | Cases | Cases | Changed lines, v5.3.0; KI-042 open | None on record | n/a |
+| **Quality steps**: `isWork`, `changedIn`, `unproven`, `verdict`, `stepVerdict`, `gateVerdict`, `gaps`, `unready`, `evidence` | Normal | Full, v5.3.0, changed since v5.4.1; KI-058 open | Full, v5.3.0, changed since v5.4.1; fixes not reviewed again (KI-058) | Full, v5.3.0, changed since v5.4.1; fixes not reviewed again (KI-058) | Cases | Cases | Cases | Changed lines, v5.3.0; KI-042 open, KI-068 open | None on record | n/a |
 
 ## 2. Bash deploy (`scripts/deploy_agents.sh`)
 
@@ -127,6 +127,7 @@ High risk first. A line is not a task until the owner puts it on the roadmap or 
    The fixes that KI-025 lists (last round of v5.2.0, in both deploy scripts and the lock) have had no independent review.
 3. **The lock:** the edit guard has had no pass at all, and no block has a whole-block pass that still holds.
 4. **Mutation of the High blocks** of both deploy scripts: only the logic that v5.3.0 and v5.4.1 changed has had it.
+   In the lock, the lines of KI-062 have not (KI-068).
 5. **Test completeness:** every "Cases" cell. No tool measures which lines the deploy suites reach.
 6. **The two check scripts** every release relies on have no tests and no review.
 7. **Text:** the pipelines and small workflows run end to end (KI-059); the gate agents; the 8 pattern skills not looked at since v3.
