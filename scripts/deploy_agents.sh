@@ -9,6 +9,23 @@ set -euo pipefail
 #                                 [--claude-dir <dir>]... [--all-homes]
 #                                 [--list-homes] [--force-wipe]
 #                                 [--with-official-skills] [--strict]
+#                                 [--keep-local-skills | --replace-local-skills]
+#
+# Locally edited skills:
+#   A skill folder in an install is locally edited when its content is none of:
+#   the version being deployed, a version this toolkit has published
+#   (scripts/published-skills.txt in the source), or the version the last deploy
+#   installed there (<claude dir>/.noe-skill-prints). Line endings and
+#   .DS_Store, Thumbs.db and desktop.ini do not count. An install that holds
+#   one is not deployed: nothing in it is changed, the other installs still
+#   are, and the run ends with exit code 5. When installs fail for different
+#   reasons, the first failure decides the code.
+#     --keep-local-skills     leave those skills as they are, deploy the rest
+#                             (also exempts them from --force-wipe). A skill the
+#                             toolkit no longer ships is still removed, after
+#                             the backup of the skills folder
+#     --replace-local-skills  back each one up, then replace it
+#   --force-wipe alone does not override the stop.
 #
 # Choosing the target install:
 #   Claude Code may be run as your user, as root, or as several accounts on the
@@ -75,6 +92,9 @@ CLAUDE_DIR_ARGS=()
 STAGED_SOURCE=""   # internal: set when root hands one install to its owner
 PROJECT_DIR_ARG="" # internal: where the handing-over run was started from
 START_DIR="$(pwd -P 2>/dev/null || pwd)"
+KEEP_LOCAL=false
+REPLACE_LOCAL=false
+SHOWN_SOURCE=""    # internal: the source a handed-over run names in messages
 ALL_HOMES=false
 LIST_HOMES=false
 
@@ -101,12 +121,22 @@ while [[ $# -gt 0 ]]; do
       WITH_OFFICIAL_SKILLS=true; shift;;
     --strict)
       STRICT=true; shift;;
+    --keep-local-skills)
+      KEEP_LOCAL=true; shift;;
+    --replace-local-skills)
+      REPLACE_LOCAL=true; shift;;
+    --shown-source)
+      SHOWN_SOURCE="${2:-}"; shift 2;;
     -h|--help)
       sed -n '1,80p' "$0"; exit 0;;
     *)
       echo "Unknown argument: $1" >&2; exit 1;;
   esac
 done
+
+if [[ "$KEEP_LOCAL" == true && "$REPLACE_LOCAL" == true ]]; then
+  echo "Use --keep-local-skills or --replace-local-skills, not both." >&2; exit 1
+fi
 
 if [[ "$ALL_HOMES" == true && ${#CLAUDE_DIR_ARGS[@]} -gt 0 ]]; then
   echo "Use --all-homes or --claude-dir, not both." >&2; exit 1
@@ -350,6 +380,7 @@ set_target_paths() {
   # put there. Kept outside agents/ and skills/ so they are never mirrored away.
   MANIFEST_AGENTS="$CLAUDE_DIR/.noe-manifest-agents"
   MANIFEST_SKILLS="$CLAUDE_DIR/.noe-manifest-skills"
+  SKILL_PRINTS="$CLAUDE_DIR/.noe-skill-prints"
   BACKUP_ROOT="$CLAUDE_DIR/backups"
 }
 
@@ -602,6 +633,138 @@ managed_skill_name() {  # name from the skills manifest
   return 1
 }
 
+# ── Locally edited skills ───────────────────────────────────────────────────
+# The fingerprint of a skill folder is the SHA-256 of one "<sha256>  <path>"
+# line per file, sorted by path in byte order, each file hashed without its CR
+# bytes. scripts/gen-published-skills.sh and deploy_agents.ps1 compute the same.
+
+HASH_TOOL=""       # empty: no fingerprints, so any difference counts as an edit
+# Called by main(), after a root run has dropped the PERL* variables: shasum is
+# a Perl script, so no hash tool may run before that.
+find_hash_tool() {
+  if [[ "$(printf '' | sha256sum 2>/dev/null || true)" == e3b0c442* ]]; then HASH_TOOL=sha256sum
+  elif [[ "$(printf '' | shasum -a 256 2>/dev/null || true)" == e3b0c442* ]]; then HASH_TOOL=shasum
+  elif [[ "$(printf '' | openssl dgst -sha256 2>/dev/null || true)" == *e3b0c442* ]]; then HASH_TOOL=openssl
+  fi
+}
+
+LOCAL_EDITED=""        # this install's locally edited skills, one name per line
+KNOWN_PRINTS=""        # "<fingerprint> <name>" lines that are no local edit
+KEPT_SKILLS=()         # skills left as they were, every install of this run
+TARGET_BLOCKED=false   # true: this install was not deployed
+
+# The tool's own output, from which the 64 hex digits are taken. No function
+# layer in between: each would cost one more process per file.
+hash_stdin() {
+  case "$HASH_TOOL" in
+    sha256sum) exec sha256sum ;;
+    shasum)    exec shasum -a 256 ;;
+    openssl)   exec openssl dgst -sha256 ;;
+  esac
+  return 1
+}
+HEX64='[0-9a-f]{64}'
+
+# Sets PRINT. Fails when the folder has no fingerprint: no tool, something in
+# it that is not a file or a folder, a name with a line break, or anything
+# unreadable. Callers use it in a condition, where set -e is off: every step is
+# checked.
+PRINT=""
+skill_print() {  # folder
+  local odd list f out lines=""
+  PRINT=""
+  [[ -n "$HASH_TOOL" && -d "$1" && ! -L "$1" ]] || return 1
+  odd="$(find "$1" \( \( ! -type f ! -type d \) -o -name $'*\n*' \) 2>/dev/null)" || return 1
+  [[ -z "$odd" ]] || return 1
+  list="$(set -o pipefail; cd "$1" 2>/dev/null \
+    && find . -type f ! -name .DS_Store ! -name Thumbs.db ! -name desktop.ini 2>/dev/null | LC_ALL=C sort)" || return 1
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    f="${f#./}"
+    [[ -r "$1/$f" ]] || return 1
+    out="$(set -o pipefail; LC_ALL=C tr -d '\r' < "$1/$f" | hash_stdin)" || return 1
+    [[ "$out" =~ $HEX64 ]] || return 1
+    lines="${lines}${BASH_REMATCH[0]}  ${f}"$'\n'
+  done <<< "$list"
+  out="$(printf '%s' "$lines" | hash_stdin)" || return 1
+  [[ "$out" =~ $HEX64 ]] || return 1
+  PRINT="${BASH_REMATCH[0]}"
+}
+
+# The well-formed lines of a list of fingerprints. Anything else is ignored.
+print_lines() {  # file
+  manifest_lines "$1" | LC_ALL=C grep -aE '^[0-9a-f]{64} [A-Za-z0-9._-]+$' || true
+}
+
+# 0 when the folder at the destination is a local edit.
+skill_is_edited() {  # name
+  local src="$SKILLS_SRC/$1" dst="$SKILLS_DST/$1" have
+  # diff may open a named pipe and wait on it, so a tree that holds anything
+  # but files and folders is never handed to it.
+  if [[ -z "$(find "$dst" ! -type f ! -type d 2>/dev/null)" ]] \
+     && diff -rq "$src" "$dst" >/dev/null 2>&1; then return 1; fi
+  skill_print "$dst" || return 0
+  have="$PRINT"
+  if skill_print "$src" && [[ "$have" == "$PRINT" ]]; then return 1; fi
+  if grep -qxF -- "$have $1" <<<"$KNOWN_PRINTS"; then return 1; fi
+  return 0
+}
+
+is_local_edit() { grep -qxF -- "$1" <<<"$LOCAL_EDITED"; }
+
+# Reads only. Sets LOCAL_EDITED for the current target.
+find_local_edits() {
+  LOCAL_EDITED=""
+  [[ -d "$SKILLS_SRC" && -d "$SKILLS_DST" ]] || return 0
+  local name names
+  KNOWN_PRINTS="$(print_lines "$REPO_DIR/scripts/published-skills.txt"; print_lines "$SKILL_PRINTS")"
+  names="$(list_dirs_rel "$SKILLS_SRC")"
+  while IFS= read -r name; do
+    [[ -n "$name" && -d "$SKILLS_SRC/$name" ]] || continue
+    # A link, or a file where the folder goes, is dealt with by deploy_skills.
+    [[ -d "$SKILLS_DST/$name" && ! -L "$SKILLS_DST/$name" ]] || continue
+    if skill_is_edited "$name"; then LOCAL_EDITED="${LOCAL_EDITED}${name}"$'\n'; fi
+  done <<< "$names"
+}
+
+report_local_edits() {
+  local name from="$SKILLS_SRC"
+  if [[ -n "$STAGED_SOURCE" ]]; then from="${SHOWN_SOURCE:-<source>/skills}"
+  elif [[ -n "$PRIVATE_CACHE" ]]; then from="<a clone of the source>/skills"; fi
+  warn "Not deployed: $CLAUDE_DIR holds skills that were edited locally. Nothing in this install was changed."
+  if [[ -z "$HASH_TOOL" ]]; then
+    warn "No working SHA-256 tool (sha256sum, shasum or openssl) was found, so every skill that differs from the source counts as edited."
+  fi
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    warn "Locally edited skill '$name'. To see the difference:"
+    printf '      diff -r "%s/%s" "%s/%s"\n' "$from" "$name" "$SKILLS_DST" "$name"
+  done <<< "$LOCAL_EDITED"
+  info "To keep them as they are and deploy everything else, run again with --keep-local-skills"
+  info "To back them up and replace them, run again with --replace-local-skills"
+}
+
+# What this deploy installed, so that the next one knows it is no local edit.
+# A kept skill keeps the line it had.
+write_skill_prints() {  # names of the skills this source ships
+  [[ -n "$HASH_TOOL" ]] || return 0
+  local name print old lines=""
+  old="$(print_lines "$SKILL_PRINTS")"
+  while IFS= read -r name; do
+    [[ -n "$name" && -d "$SKILLS_SRC/$name" ]] || continue
+    if [[ "$KEEP_LOCAL" == true ]] && is_local_edit "$name"; then
+      print="$(awk -v n="$name" '$2 == n { print $1; exit }' <<<"$old")"
+    else
+      skill_print "$SKILLS_SRC/$name" || true
+      print="$PRINT"
+    fi
+    if [[ -n "$print" ]]; then lines="${lines}${print} ${name}"$'\n'; fi
+  done <<< "$1"
+  # A link is removed as a link, so nothing is written through it.
+  if [[ -L "$SKILL_PRINTS" ]]; then rm -f "$SKILL_PRINTS"; fi
+  write_manifest "$SKILL_PRINTS" "${lines%$'\n'}"
+}
+
 sanitize_target() {
   banner "🧽 Kitchen Cleanup — Sanitizing Workspace (data-safe)"
   mkdir -p "$CLAUDE_DIR"
@@ -634,6 +797,8 @@ sanitize_target() {
     backup_path "$SKILLS_DST" skills
     while IFS= read -r name; do
       managed_skill_name "$name" || continue
+      # Kept, or backed up and replaced by deploy_skills.
+      if is_local_edit "$name"; then continue; fi
       rm -rf "${SKILLS_DST:?}/$name"
     done < <(manifest_lines "$MANIFEST_SKILLS")
   fi
@@ -741,13 +906,24 @@ deploy_skills() {
       fi
     fi
 
-    # A skill already at one of our names that no earlier deploy recorded is
-    # someone else's: yours, or another tool's. An identical copy is adopted
-    # silently. A different one is backed up, replaced whole, and reported.
-    local dst
+    # What stands at one of our names. A link or a file is someone else's; a
+    # folder was judged by find_local_edits before anything was changed.
+    local dst manifest_list=""
+    local -a excludes=()
     while IFS= read -r name; do
       [[ -n "$name" && "$name" != */* ]] || continue
       dst="$SKILLS_DST/$name"
+      if [[ "$KEEP_LOCAL" == true ]] && is_local_edit "$name"; then
+        excludes+=("--exclude=/$name")
+        info "Left as it is (edited locally): skill '$name'"
+        KEPT_SKILLS+=("skill '$name' in $SKILLS_DST")
+        # A run handed over by root reports the name back on this line.
+        if [[ -n "$STAGED_SOURCE" ]]; then printf 'NOE-KEPT: %s\n' "$name"; fi
+        # The manifest claims it only if an earlier deploy did.
+        if grep -qxF -- "$name" <<<"$prev_skills"; then manifest_list="${manifest_list}${name}"$'\n'; fi
+        continue
+      fi
+      manifest_list="${manifest_list}${name}"$'\n'
       if [[ -L "$dst" ]]; then
         # A link is removed as a link, so nothing is written through it.
         rm -f "$dst"
@@ -755,22 +931,25 @@ deploy_skills() {
         continue
       fi
       [[ -e "$dst" ]] || continue
-      if [[ -d "$dst" ]]; then
-        if grep -qxF -- "$name" <<<"$prev_skills"; then continue; fi
-        # diff may open a named pipe and wait on it, so a tree that holds
-        # anything but files and directories is simply taken as different.
-        if [[ -z "$(find -H "$dst" ! -type f ! -type d 2>/dev/null)" ]] \
-           && diff -rq "$SKILLS_SRC/$name" "$dst" >/dev/null 2>&1; then continue; fi
+      if [[ -d "$dst" && -d "$SKILLS_SRC/$name" ]] && ! is_local_edit "$name"; then
+        # The source's version or one known to be the toolkit's. One that
+        # differs goes whole, so that no file of an older version stays.
+        if [[ -z "$(find "$dst" ! -type f ! -type d 2>/dev/null)" ]] \
+           && ! diff -rq "$SKILLS_SRC/$name" "$dst" >/dev/null 2>&1; then rm -rf "${dst:?}"; fi
+        continue
       fi
       backup_path "$dst" "skill-replaced-$name"
       rm -rf "${dst:?}"
-      FOREIGN_REPLACED="${FOREIGN_REPLACED}skill '$name', which no earlier deploy installed (your copy is in $BACKUP_ROOT)"$'\n'
+      local why="which no earlier deploy installed"
+      if grep -qxF -- "$name" <<<"$prev_skills"; then why="which was edited locally"; fi
+      FOREIGN_REPLACED="${FOREIGN_REPLACED}skill '$name', $why (your copy is in $BACKUP_ROOT)"$'\n'
     done <<< "$new_skills"
 
     info "Installing custom Nation of Elites skills → $SKILLS_DST"
     mkdir -p "$SKILLS_DST"
-    rsync -a "$SKILLS_SRC/" "$SKILLS_DST/"
-    write_manifest "$MANIFEST_SKILLS" "$new_skills"
+    rsync -a ${excludes[@]+"${excludes[@]}"} "$SKILLS_SRC/" "$SKILLS_DST/"
+    write_manifest "$MANIFEST_SKILLS" "${manifest_list%$'\n'}"
+    write_skill_prints "$new_skills"
     success "Custom skills installed"
   else
     info "No custom skills found (optional)"
@@ -1483,6 +1662,14 @@ deploy_to_target() {
   FOREIGN_REPLACED=""
   OUR_SKILL_NAMES="$(list_dirs_rel "$SKILLS_SRC")"
   OUR_AGENT_NAMES="$(find "$AGENTS_SRC" -type f -name '*.md' 2>/dev/null | while IFS= read -r f; do frontmatter_name "$f"; done)"
+  # Before anything in this install is changed.
+  TARGET_BLOCKED=false
+  find_local_edits
+  if [[ -n "$LOCAL_EDITED" && "$KEEP_LOCAL" != true && "$REPLACE_LOCAL" != true ]]; then
+    report_local_edits
+    TARGET_BLOCKED=true
+    return 0
+  fi
   sanitize_target
   deploy_agents
   deploy_skills
@@ -1813,6 +2000,7 @@ stage_copy() {  # stage, owner, group name or nothing, gid
     && { [[ ! -d "$SKILLS_SRC" ]] || cp -R "$SKILLS_SRC" "$stage/src/skills"; } \
     && { [[ ! -d "$REPO_DIR/.claude-plugin" ]] || cp -R "$REPO_DIR/.claude-plugin" "$stage/src/.claude-plugin"; } \
     && { [[ ! -f "$REPO_DIR/scripts/retired-agents.txt" ]] || cp "$REPO_DIR/scripts/retired-agents.txt" "$stage/src/scripts/"; } \
+    && { [[ ! -f "$REPO_DIR/scripts/published-skills.txt" ]] || cp "$REPO_DIR/scripts/published-skills.txt" "$stage/src/scripts/"; } \
     && cp "$SELF" "$stage/run/deploy_agents.sh" \
     || return 1
   if [[ -z "$group" ]] || ! chgrp "$group" "$stage/run" 2>/dev/null; then group="$gid"; fi
@@ -1899,6 +2087,11 @@ deploy_as_owner() {  # target, what controlling_user printed for it
 
   local -a args=(--claude-dir "$target" --staged-source "$stage/src")
   if [[ "$FORCE_WIPE" == true ]]; then args+=(--force-wipe); fi
+  if [[ "$KEEP_LOCAL" == true ]]; then args+=(--keep-local-skills); fi
+  if [[ "$REPLACE_LOCAL" == true ]]; then args+=(--replace-local-skills); fi
+  # The staged copy is removed afterwards: messages name the source kept here.
+  if [[ -n "$PRIVATE_CACHE" ]]; then args+=(--shown-source "<a clone of the source>/skills")
+  else args+=(--shown-source "$SKILLS_SRC"); fi
   # The invoking user's own install: it may look at the project it was run from.
   if [[ -n "${SUDO_USER:-}" && "$(id -u "$SUDO_USER" 2>/dev/null || true)" == "$uid" ]]; then
     args+=(--project-dir "$START_DIR")
@@ -1995,7 +2188,7 @@ deploy_as_owner() {  # target, what controlling_user printed for it
   # The output is shown without control characters and kept, so that the
   # overlap count can be read from it.
   { head -c "$cap" "$stage/out" || true; } \
-    | LC_ALL=C tr -d '\000-\010\013-\037\177' | strip_c1 | tee "$stage/log" | { grep -v '^NOE-OVERLAPS: ' || true; } || true
+    | LC_ALL=C tr -d '\000-\010\013-\037\177' | strip_c1 | tee "$stage/log" | { grep -vE '^NOE-(OVERLAPS|KEPT): ' || true; } || true
 
   # Said after the output, so that it is not lost in it.
   if [[ "$too_much" == true ]]; then
@@ -2005,9 +2198,19 @@ deploy_as_owner() {  # target, what controlling_user printed for it
   fi
 
   n="$(grep -Eo '^NOE-OVERLAPS: [0-9]{1,6}$' "$stage/log" 2>/dev/null | tail -n 1 | sed 's/^NOE-OVERLAPS: //' || true)"
+  local kept
+  while IFS= read -r kept; do
+    KEPT_SKILLS+=("skill '$kept' in $target/skills")
+  done < <(sed -n 's/^NOE-KEPT: \([A-Za-z0-9._-]\{1,\}\)$/\1/p' "$stage/log" 2>/dev/null || true)
   cleanup_temp_stage
   if [[ -n "$n" ]]; then OVERLAP_TOTAL=$((OVERLAP_TOTAL + 10#$n)); fi
   if [[ "$code" -eq 0 && -z "$n" ]]; then code=1; fi   # it ended without doing the work
+  if [[ "$code" -eq 5 ]]; then
+    warn "Not deployed: the deploy to $target, run as $who, stopped with exit code 5: it holds locally edited skills (named above)."
+    warn "Run again with --keep-local-skills or --replace-local-skills."
+    note_failure 5
+    return 0
+  fi
   if [[ "$code" -ne 0 ]]; then
     warn "Not deployed: the deploy to $target, run as $who, stopped with exit code $code."
     warn "If files there belong to root from an older deploy, hand them back to that account first."
@@ -2042,6 +2245,8 @@ main() {
     fi
   fi
 
+  find_hash_tool
+
   # One install, handed over by a root run: the source is already here, and
   # the machine-wide checks belong to the run that handed it over.
   if [[ -n "$STAGED_SOURCE" ]]; then
@@ -2059,6 +2264,7 @@ main() {
       if [[ -d "$part" ]]; then chmod -R u=rwX,g=rX,o= "$part"; fi
     done
     deploy_to_target "${CLAUDE_DIR_ARGS[0]}"
+    [[ "$TARGET_BLOCKED" != true ]] || exit 5
     exit 0
   fi
 
@@ -2127,7 +2333,10 @@ main() {
       note_failure 4; continue
     fi
     owner="$(controlling_user "$t")"
-    if [[ -n "$owner" ]]; then deploy_as_owner "$t" "$owner"; else deploy_to_target "$t"; DEPLOYED+=("$t"); fi
+    if [[ -n "$owner" ]]; then deploy_as_owner "$t" "$owner"; else
+      deploy_to_target "$t"
+      if [[ "$TARGET_BLOCKED" == true ]]; then note_failure 5; else DEPLOYED+=("$t"); fi
+    fi
   done
 
   # Machine-wide, not per-target.
@@ -2139,6 +2348,7 @@ main() {
 
   if [[ ${#DEPLOYED[@]} -gt 0 ]]; then banner "🍽️ Dinner Is Served — Installation Complete"; else banner "Nothing Was Deployed"; fi
   for t in ${DEPLOYED[@]+"${DEPLOYED[@]}"}; do success "Deployed: $t"; done
+  for t in ${KEPT_SKILLS[@]+"${KEPT_SKILLS[@]}"}; do warn "Kept as edited locally: $t"; done
   info "Claude Code version: ${CLAUDE_VERSION_STATUS:-not checked}"
   info "Provider model pins: ${PROVIDER_PIN_STATUS:-not checked}"
   if [[ "$OVERLAP_TOTAL" -eq 0 ]]; then

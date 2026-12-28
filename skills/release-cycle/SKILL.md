@@ -7,6 +7,7 @@ allowed-tools:
   - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" lock *)
   - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" start *)
   - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" widen *)
+  - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" prove *)
   - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" done *)
   - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" block *)
   - Bash(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" status)
@@ -15,6 +16,7 @@ allowed-tools:
   - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" lock *)
   - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" start *)
   - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" widen *)
+  - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" prove *)
   - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" done *)
   - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" block *)
   - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" status)
@@ -40,7 +42,7 @@ Run one release cycle for this project. The owner's priorities for this cycle: $
 
 **Goal:** ship the next open roadmap items so each target user can find and use them, with no regression on anything QA has already reported.
 
-The project's CLAUDE.md, release checklist and scripts win over this skill; tell the owner about any conflict. If a step does not apply, say so. If a needed script or check is missing, report the gap.
+The project's CLAUDE.md, release checklist and scripts win over this skill; tell the owner about any conflict. If a step does not apply, say so; the six proven steps (section 2) are different, and only the owner can skip one. If a needed script or check is missing, report the gap.
 
 ## 1. Lock the scope before changing anything
 
@@ -66,11 +68,20 @@ If nothing is open, have the council propose three ranked items, then stop. A pr
 - `done` means built, reviewed, tested and merged. The roadmap says shipped only after the production check, or after the merge if the project has nothing to deploy.
 - Put the locked item and its paths in every subagent brief, with this line: "Change nothing else. Report other problems instead of fixing them. Do not commit, push, tag or deploy." When it returns, run `SCOPE audit` and read its diff.
 
+**Proofs.** Six steps need recorded proof: `tests`, `simplify`, `review`, `security` and `mutation` for each item, and `gate` once for the cycle.
+
+- `SCOPE prove <ID> <step> --proof "what ran and what it showed"`, and `SCOPE prove gate --proof "..."` once every item is done or blocked and the work is committed.
+- `tests` also takes `--red "..."`: the regression test seen failing without the change, or for a new feature the new test seen failing before the code.
+- Only the coordinator runs `prove`, `done` and `block`, from the main worktree, after reading what the subagent produced.
+- Prove a step after the work exists. A later change makes `review`, `security` and `gate` stale for the changed files, so prove them again. The other steps only show "changed since".
+- `done` needs the item's five steps. A blocked item needs them too, unless none of its files changed.
+- The lock cannot check that a proof is true. It stops a step being left out by drift, or after an honest "not run". It does not stop a deploy over SSH or compose, `make`, a deploy that CI starts on a push, or a bare `git push origin v1.2.3`.
+
 **Anything else you notice goes under "Other work noticed" in the final report and gets a row in `KNOWN_ISSUES.md` at close (section 8). It stays unfixed.** That includes a bug in a nearby file, a TODO, a stale dependency, a cosmetic flaw, and a reviewer's finding outside the diff. The one exception: a defect this cycle caused, or one that stops a locked item from working, belongs to that item.
 
 Stage, commit, merge and push in separate commands, so the lock can check each step.
 
-When the lock refuses something, the answer is to leave that work alone, not to find another route. Only the owner can change the scope, by sending `approve scope: <ID>` or `unlock scope`.
+When the lock refuses something, the answer is to leave that work alone, not to find another route. Only the owner can change the scope, by sending `approve scope: <ID>` or `unlock scope`, or skip a step, by sending `approve skip: <ID> <step>` (several separated by commas; `gate` alone for the gate) as the whole message.
 
 An approval is read strictly, and the lock tells you how it read the message: repeat that reading to the owner, so a wrong one is caught at once. The sure form is one ID per comma, alone, on one line (`approve scope: V-1, V-2`); only the first line is read. Words after an ID and ` - `, `:` or `(` are the owner talking and end the list; the ID counts only when those words plainly go on (`V-2 - also ...`, `V-2 - yes`). The whole message is set aside, earlier IDs included, by a refusing or doubting word (`except`, `not`, `but`, `if`, ...), a question, a sentence about an ID, free text beside an ID, or a later part that begins by backing out (`V-2 - yes, but not yet`). A free-text title is approved only as that exact text; put it in double quotes when it holds a refusing word or stands beside an ID.
 
@@ -94,14 +105,14 @@ Before heavy work or a deploy, check for other sessions on this project or machi
 1. Implement with happy, non-happy and edge-case tests. Prove each regression test fails without the fix.
 2. Leave no new technical debt. Fix existing debt only in the lines the item changes; list the rest.
 3. Update project docs, help and support pages, and AI chat content.
-4. Run simplify, code review and security-guidance on the diff, using agents that did not write it. Fix, then re-review. Two rounds maximum. If agents are not allowed, review it yourself and report "no independent review".
+4. Run simplify, code review and security-guidance on the diff, using agents that did not write it. Fix, then re-review. Two rounds maximum. If agents are not allowed, review it yourself, report "no independent review", and ask the owner for `approve skip: <ID> review`.
 5. Run mutation tests on the changed logic, in a separate worktree.
 6. Test UI changes in a real browser as each affected role, on phone, tablet and desktop, in every supported language. Recheck earlier QA findings on every screen touched.
 7. Review PACKAGES.md, package.json and deployment scripts. Fix what this release made outdated.
 8. Commit, merge, run `SCOPE audit`, then run the full gate once on the merged code. Change nothing while it runs.
 9. Push, back up, record the rollback version, deploy, and check production by role with temporary accounts. Remove them, then tag and publish the release.
 
-By starting this skill, the owner authorises commit, merge, push, deploy and tag for the locked items, once the gate passes.
+By starting this skill, the owner authorises commit, merge, push, deploy and tag for the locked items, once the gate is proven. The lock refuses a tag or a deploy until every step and the gate are proven or skipped by the owner.
 
 **Audit tools.** The gate must run every tool that applies: knip, Stryker and fast-check (JS/TS), gitleaks (always), Trivy (dependencies and images), shellcheck (shell scripts), hadolint (Dockerfiles), squawk (PostgreSQL migrations), axe (web UI). Use equivalents for other languages. Stryker may run in step 5 instead. If one is missing, install, pin and add it to the gate once, under the `AUDIT-TOOLS` item. A missing or skipped tool is a FAILURE. Do not run the same audit twice.
 
@@ -113,6 +124,7 @@ By starting this skill, the owner authorises commit, merge, push, deploy and tag
 
 ## 6. Stop and ask the owner if
 
+- one of the six proven steps cannot run or seems not to apply: ask for `approve skip: <ID> <step>`; never decide this yourself
 - the same check fails after three fix attempts
 - a destructive or irreversible data change is needed
 - production fails its check: roll back first, then report
@@ -142,6 +154,6 @@ Every row in table 1 is a locked item. Write "unknown" rather than estimate.
    - Never write the input or the steps that exploit an unfixed vulnerability. In a public repo, or when you cannot confirm the repo is private, write only `KI-0NN | Security | severity | details given to the owner privately`, and give the owner the details in the final report. In a repo you have confirmed is private, the row may name the file and the weakness.
    - CLAUDE.md must link to the file. If it does not, add one line (CLAUDE.md is a shared file for that, see section 1; if it was not locked, `SCOPE widen` an item with it and say why).
    - Commit and push the file before the next step. After `finish`, nothing can be committed.
-5. Run `SCOPE finish`. It refuses while an item is open, a change is out of scope, `KNOWN_ISSUES.md` is not a committed file whose content changed in this cycle, or a file inside the scope has uncommitted or staged changes (one that was already changed when the scope was locked counts once the cycle changes it again): after `finish` nothing can be committed. If this cycle leaves nothing new open and no item is blocked, run `SCOPE finish --nothing-open` and say so in the report. To leave a file uncommitted on purpose, add `--leave-uncommitted` and list the files in the report. Neither form is pre-approved, so the owner may be asked. After it, report and stop. Do not pick more work.
+5. Run `SCOPE finish`. It refuses while an item is open, a step or the gate is not proven or is stale (`--nothing-open` also while the owner skipped one), a change is out of scope, `KNOWN_ISSUES.md` is not a committed file whose content changed in this cycle, or a file inside the scope has uncommitted or staged changes (one that was already changed when the scope was locked counts once the cycle changes it again): after `finish` nothing can be committed. If this cycle leaves nothing new open and no item is blocked, run `SCOPE finish --nothing-open` and say so in the report. To leave a file uncommitted on purpose, add `--leave-uncommitted` and list the files in the report. On a file of an item or a shared file, `--leave-uncommitted` also needs the owner's `approve skip: gate`, because the gate proof asks for committed files. Neither form is pre-approved, so the owner may be asked. After it, report and stop. Do not pick more work.
 
 **Final report, per item:** what changed, who can use it and where, the proof (test, browser, production), and anything NOT verified. Then: fixes, rows passed over, widenings with their reasons, open risks, and other work noticed. Every open item in the report names its row in `KNOWN_ISSUES.md`.

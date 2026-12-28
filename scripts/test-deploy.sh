@@ -132,7 +132,7 @@ CASE='your own skill with one of our names'
 H="$(newhome foreign-skill)"
 write "$H/skills/humanizer/SKILL.md" 'my own humanizer'
 write "$H/skills/humanizer/notes.md" 'my notes'
-deploy "$H"
+deploy "$H" --replace-local-skills
 check 'exits 0' code_is 0
 check 'reports the replacement' says "Replaced skill 'humanizer'"
 check 'counts it as an overlap' says '1 overlap(s) to review'
@@ -1060,6 +1060,21 @@ if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
   check 'says which are dropped' grep -q 'Run through sudo: not using .*GIT_TEMPLATE_DIR' <<<"$OUT"
   check 'the hook is not run' lacks "$WORK/env-hook-ran"
 
+  CASE='PERL variables under sudo, when the hash tool is shasum'
+  # shasum is a Perl script: without sha256sum, root must not call it before the
+  # PERL variables are dropped. The stand-in notes what each call was given.
+  H="$(newhome perl-env)"
+  REAL_SHA="$(command -v sha256sum || command -v shasum)"
+  write "$R/perlbin/sha256sum" '#!/bin/sh' 'exit 127'
+  write "$R/perlbin/shasum" '#!/bin/sh' "echo \"perl5opt=\${PERL5OPT+set}\" >> '$R/drop/perl-env'" \
+    "case \"$REAL_SHA\" in *sha256sum) shift 2 ;; esac" "exec '$REAL_SHA' \"\$@\""
+  chmod +x "$R/perlbin/sha256sum" "$R/perlbin/shasum"
+  SUDO_USER=nobody PERL5OPT=-w PATH="$R/perlbin:$PATH" run_root --repo-dir "$WORK/cache-perl" --claude-dir "$H"
+  check 'exits 0' code_is 0
+  check 'says it is dropped' grep -q 'Run through sudo: not using .*PERL5OPT' <<<"$OUT"
+  check 'shasum is used' grep -qxF 'perl5opt=' "$R/drop/perl-env"
+  check 'and never with PERL5OPT' test -z "$(grep -xF 'perl5opt=set' "$R/drop/perl-env")"
+
   CASE="root's git settings file that is another account's"
   mkdir -p "$R/roothome"
   write "$R/theirs/gitconfig" '[init]' "  templateDir = $R/theirs/tpl"; chown nobody "$R/theirs/gitconfig"
@@ -1410,6 +1425,219 @@ NOE_OFFICIAL_SKILLS_URL="$WORK/no-such-repo" deploy "$H" --with-official-skills
 check 'the deploy still exits 0' code_is 0
 check 'says nothing was installed' says 'No official skills were installed'
 check 'installs none' lacks "$H/skills/pdf"
+
+# ── Locally edited skills (KI-047) ──────────────────────────────────────────
+
+# The fingerprint as the spec words it, written apart from the deploy's own.
+sha_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -c1-64; else shasum -a 256 | cut -c1-64; fi
+}
+print_of() {  # skill folder
+  ( cd "$1" && find . -type f ! -name .DS_Store | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do
+      printf '%s  %s\n' "$(LC_ALL=C tr -d '\r' < "$f" | sha_of)" "$f"
+    done ) | sha_of
+}
+snapshot() { rm -rf "$WORK/snap"; cp -Rp "$1" "$WORK/snap"; }
+unchanged() { diff -r "$WORK/snap" "$1" >/dev/null 2>&1; }
+
+# A second source: this repo with one skill and one gate changed, a skill with a
+# dot in its name, and a published list with an older humanizer between lines
+# that must be ignored.
+KSRC="$WORK/ki-src"
+git clone -q "$ROOT" "$KSRC"
+write "$WORK/older/SKILL.md" '---' 'name: humanizer' '---' 'an older published version'
+write "$WORK/edited/SKILL.md" '---' 'name: humanizer' '---' 'edited by hand'
+OLDER="$(print_of "$WORK/older")"; EDITED="$(print_of "$WORK/edited")"
+printf '\nchanged in the second source\n' >> "$KSRC/skills/quick-fix/SKILL.md"
+printf '\nchanged in the second source\n' >> "$KSRC/agents/code-reviewer.md"
+write "$KSRC/skills/zz.dot-name/SKILL.md" '---' 'name: zz.dot-name' '---'
+write "$KSRC/scripts/published-skills.txt" '# fixture' 'not a line' \
+  "$EDITED humanizer and more" "$EDITED  humanizer" "$(printf '%s' "$EDITED" | tr 'a-f' 'A-F') HUMANIZER" \
+  "${EDITED%?} humanizer" "$OLDER humanizer"
+git -C "$KSRC" add -A
+git -C "$KSRC" -c user.name=test -c user.email=test@example.invalid commit -qm second
+second() {  # home, extra arguments: deploy the second source
+  local home="$1"; shift
+  deploy "$home" --repo-url "$KSRC" --repo-dir "$WORK/ki-cache" "$@"
+}
+installed() { local h; h="$(newhome "$1")"; deploy "$h"; printf '%s' "$h"; }
+edit_skill() { printf '\nedited by hand\n' >> "$1/skills/$2/SKILL.md"; }
+skill_is() { diff -r "$2/skills/$3" "$1/skills/$3" >/dev/null 2>&1; }  # home, source, name
+
+CASE='an edited skill stops the deploy'
+H="$(installed ki-stop)"; edit_skill "$H" humanizer; snapshot "$H"
+second "$H"
+check 'exits 5' code_is 5
+check 'names the skill' says "Locally edited skill 'humanizer'"
+check 'shows how to compare' says 'diff -r '
+check 'names --keep-local-skills' says '--keep-local-skills'
+check 'names --replace-local-skills' says '--replace-local-skills'
+check 'says nothing was changed' says 'Nothing in this install was changed'
+check 'nothing in the install is changed' unchanged "$H"
+second "$H" --force-wipe
+check 'a forced refresh stops too' code_is 5
+check 'and changes nothing' unchanged "$H"
+second "$H" --keep-local-skills --replace-local-skills
+check 'both flags: exits 1' code_is 1
+check 'both flags: nothing is changed' unchanged "$H"
+
+CASE='--keep-local-skills'
+PRINT_BEFORE="$(grep ' humanizer$' "$H/.noe-skill-prints" 2>/dev/null)"
+second "$H" --keep-local-skills --strict
+check 'exits 0' code_is 0
+check 'the edited skill is unchanged' skill_is "$H" "$WORK/snap" humanizer
+check 'another skill is updated' grep -qF 'changed in the second source' "$H/skills/quick-fix/SKILL.md"
+check 'the agents are updated' grep -qF 'changed in the second source' "$H/agents/code-reviewer.md"
+check 'the summary names the kept skill' says "Kept as edited locally: skill 'humanizer'"
+check 'it keeps its line of installed versions' test "$(grep ' humanizer$' "$H/.noe-skill-prints")" = "$PRINT_BEFORE"
+second "$H" --keep-local-skills --force-wipe
+check 'a forced refresh exits 0' code_is 0
+check 'and leaves the kept skill' skill_is "$H" "$WORK/snap" humanizer
+
+CASE='--replace-local-skills'
+second "$H" --replace-local-skills
+check 'exits 0' code_is 0
+check 'reports it' says "Replaced skill 'humanizer', which was edited locally"
+check 'the backup holds the edited copy' grep -rqF 'edited by hand' "$H/backups"
+check 'the skill is the source'\''s' skill_is "$H" "$KSRC" humanizer
+edit_skill "$H" humanizer
+second "$H" --replace-local-skills --force-wipe
+check 'with --force-wipe: exits 0' code_is 0
+check 'with --force-wipe: reports it' says "Replaced skill 'humanizer', which was edited locally"
+check 'with --force-wipe: redeployed' skill_is "$H" "$KSRC" humanizer
+
+CASE='what the deploy records as installed'
+H="$(installed ki-prints)"
+check 'a line for every installed skill' test "$(grep -cE '^[0-9a-f]{64} ' "$H/.noe-skill-prints")" -eq "$(find "$H/skills" -mindepth 1 -maxdepth 1 -type d | wc -l)"
+check 'the line is the fingerprint of the folder' grep -qxF "$(print_of "$H/skills/release-cycle") release-cycle" "$H/.noe-skill-prints"
+check 'and is the one the list generator writes' grep -qxF "$(grep ' release-cycle$' "$H/.noe-skill-prints")" "$ROOT/scripts/published-skills.txt"
+
+CASE='an older published version'
+rm -rf "$H/skills/humanizer"; cp -R "$WORK/older" "$H/skills/humanizer"
+second "$H"
+check 'is replaced without a stop' code_is 0
+check 'silently' silent 'Replaced '
+check 'with the source'\''s' skill_is "$H" "$KSRC" humanizer
+H="$(newhome ki-older-unnamed)"; mkdir -p "$H/skills"; cp -R "$WORK/older" "$H/skills/humanizer"
+write "$H/skills/humanizer/.DS_Store" 'finder'
+second "$H"
+check 'one no deploy recorded is adopted: exits 0' code_is 0
+check 'and silently' silent 'Replaced '
+check 'and is now the source'\''s' skill_is "$H" "$KSRC" humanizer
+
+CASE='the version the last deploy installed'
+H="$(installed ki-last)"
+write "$H/skills/humanizer/SKILL.md" 'from an unreleased branch'
+write "$H/skills/humanizer/dropped.md" 'a file that version had'
+write "$H/.noe-skill-prints" "$(print_of "$H/skills/humanizer") humanizer"
+deploy "$H"
+check 'is replaced without a stop' code_is 0
+check 'no file of it stays' lacks "$H/skills/humanizer/dropped.md"
+
+CASE='garbled lists'
+H="$(installed ki-garbled)"
+cp "$WORK/edited/SKILL.md" "$H/skills/humanizer/SKILL.md"
+write "$H/.noe-skill-prints" 'rubbish' "$EDITED" "$EDITED humanizer trailing" "x$EDITED humanizer"
+second "$H"
+check 'bad lines are ignored and the edit still stops' code_is 5
+
+CASE='your own skill with our name, never deployed'
+H="$(newhome ki-own)"; write "$H/skills/humanizer/SKILL.md" 'my own humanizer'
+snapshot "$H"
+deploy "$H"
+check 'exits 5' code_is 5
+check 'nothing is changed or added' unchanged "$H"
+deploy "$H" --keep-local-skills
+check 'kept: exits 0' code_is 0
+check 'kept: left as it is' grep -qxF 'my own humanizer' "$H/skills/humanizer/SKILL.md"
+check 'kept: the manifest does not claim it' test -z "$(grep -x humanizer "$H/.noe-manifest-skills")"
+
+CASE='what counts as an edit'
+H="$(installed ki-edges)"; S="$H/skills/release-cycle"
+for f in "$S/SKILL.md" "$H/skills/humanizer/SKILL.md"; do
+  awk '{ printf "%s\r\n", $0 }' "$f" > "$WORK/crlf-skill"; cp "$WORK/crlf-skill" "$f"
+done
+write "$S/.DS_Store" 'finder'
+deploy "$H"
+check 'line endings and .DS_Store are not' code_is 0
+write "$S/added.md" 'mine'
+deploy "$H"
+check 'an added file is' code_is 5
+rm "$S/added.md" "$S/SKILL.md"
+deploy "$H"
+check 'a deleted file is' code_is 5
+deploy "$H" --replace-local-skills
+write "$WORK/ki-outside/target.md" 'outside'
+rm "$S/SKILL.md"; ln -s "$WORK/ki-outside/target.md" "$S/SKILL.md"
+deploy "$H"
+check 'a link inside the skill is' code_is 5
+deploy "$H" --replace-local-skills
+check 'replacing it exits 0' code_is 0
+check 'nothing is written through it' grep -qxF 'outside' "$WORK/ki-outside/target.md"
+check 'and the file is a file again' test ! -L "$S/SKILL.md"
+H="$(newhome ki-dot)"; second "$H"; edit_skill "$H" zz.dot-name
+second "$H"
+check 'a name with a dot and a dash: exits 5' code_is 5
+check 'and is named' says "Locally edited skill 'zz.dot-name'"
+second "$H" --keep-local-skills
+check 'and can be kept' grep -qF 'edited by hand' "$H/skills/zz.dot-name/SKILL.md"
+
+CASE='no SHA-256 tool'
+H="$(newhome ki-nohash)"; second "$H"
+rm -rf "$H/skills/humanizer"; cp -R "$WORK/older" "$H/skills/humanizer"
+mkdir -p "$WORK/nohash"
+for t in sha256sum shasum openssl; do write "$WORK/nohash/$t" '#!/bin/sh' 'exit 127'; chmod +x "$WORK/nohash/$t"; done
+snapshot "$H"
+PATH="$WORK/nohash:$PATH" second "$H"
+check 'fails closed' code_is 5
+check 'says why' says 'No working SHA-256 tool'
+check 'changes nothing' unchanged "$H"
+H="$(newhome ki-nohash-same)"; second "$H"
+PATH="$WORK/nohash:$PATH" second "$H"
+check 'identical skills still deploy' code_is 0
+
+CASE='two installs, one with an edited skill'
+H="$(installed ki-two-a)"; edit_skill "$H" humanizer; H2="$(newhome ki-two-b)"
+deploy "$H" --claude-dir "$H2"
+check 'exits 5' code_is 5
+check 'the other one is deployed' has "$H2/skills/release-cycle/SKILL.md"
+check 'the edited one is left' grep -qF 'edited by hand' "$H/skills/humanizer/SKILL.md"
+
+CASE='an edited skill in an install of another account'
+if [[ "$(id -u)" -eq 0 ]] && id nobody >/dev/null 2>&1 \
+   && { command -v runuser >/dev/null 2>&1 || command -v sudo >/dev/null 2>&1; }; then
+  K="$(cd "$(mktemp -d /tmp/noe-handoff-test3.XXXXXX)" && pwd -P)"; chmod 755 "$K"
+  trap 'rm -rf "$WORK" "${OTHER:-}" "${O:-}" "$K"' EXIT
+  H="$K/home/.claude"; mkdir -p "$H"; chown -R nobody "$K/home"
+  second "$H"
+  edit_skill "$H" humanizer
+  second "$H"
+  check 'exits 5' code_is 5
+  check 'the run that handed over says why' says 'stopped with exit code 5: it holds locally edited skills'
+  second "$H" --keep-local-skills
+  check '--keep-local-skills reaches it' code_is 0
+  check 'the skill is kept' grep -qF 'edited by hand' "$H/skills/humanizer/SKILL.md"
+  check 'the summary names it' says "Kept as edited locally: skill 'humanizer'"
+  second "$H" --replace-local-skills
+  check '--replace-local-skills reaches it' code_is 0
+  check 'the skill is replaced' skill_is "$H" "$KSRC" humanizer
+  rm -rf "$H/skills/humanizer"; cp -R "$WORK/older" "$H/skills/humanizer"; chown -R nobody "$H/skills/humanizer"
+  second "$H"
+  check 'the published list reaches it' code_is 0
+else
+  printf '  skip  %s: needs root, runuser or sudo, and the nobody account\n' "$CASE"
+fi
+
+CASE='the list of published skills'
+check 'is what the generator writes' bash "$ROOT/scripts/gen-published-skills.sh" --check
+git clone -q "$ROOT" "$WORK/ki-gen"
+cp "$ROOT/scripts/gen-published-skills.sh" "$WORK/ki-gen/scripts/"
+bash "$WORK/ki-gen/scripts/gen-published-skills.sh" >/dev/null
+check 'passes right after it was written' bash "$WORK/ki-gen/scripts/gen-published-skills.sh" --check
+printf '\nchanged\n' >> "$WORK/ki-gen/skills/humanizer/SKILL.md"
+OUT="$(bash "$WORK/ki-gen/scripts/gen-published-skills.sh" --check 2>&1)"; CODE=$?
+check '--check fails after a skill file changes' code_is 1
+check 'and says so' says 'is stale'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

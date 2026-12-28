@@ -222,7 +222,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
 
 - **pipeline-quality** - Universal quality gate pipeline - NEW in v3.6.0, consolidated in v4.0.0
   - Auto-detects project stack (Python, Node, Rust, Go, Ruby, PHP, Java)
-  - 15-step gate: deterministic checks (0-9) — lint, type check, build, **three-part security gate**, tests, **test case matrix**, local E2E (Playwright), dead code detection, dependency audit
+  - 15-step gate: deterministic checks (0-9) — lint, type check, build, **four-part security gate** (now with a gitleaks secret scan), tests, **test case matrix**, local E2E (Playwright), dead code detection, dependency audit
   - Security gate: `security-guidance` readiness probe → Semgrep SAST → `/security-review`; records **NOT RUN** rather than passing a check that never executed
   - Test case matrix enforces happy path, non-happy path, and edge case coverage per changed behavior — plus an assertion-quality check that catches tests which run but assert nothing
   - Reasoning fan-out (10-11): parallel simplification pass (behavior-preserving: reuse, efficiency, altitude, naming) and a severity-rated correctness/security/performance review delegated to the `code-reviewer` agent — any 🔴 Critical / 🟠 High finding blocks
@@ -349,6 +349,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Only the user can change the scope, by sending `approve scope: <ID>` or `unlock scope`
   - Does not finish a cycle until what stays open is recorded in `KNOWN_ISSUES.md`, or you are told that nothing is (v5.1.0)
   - Reads an approval strictly and tells back how it read it; does not finish while a file inside the scope is uncommitted (v5.2.0)
+  - Refuses `done`, `finish`, tag and deploy until tests, simplify, review, security and mutation have a recorded proof for each item, and the gate for the cycle; only your typed `approve skip: <ID> <step>` leaves one out (v5.3.0)
   - Covers model routing by alias, build and verify order, audit tools, cleanup, status tables, and stop conditions
   - Starting it authorizes commit, merge, push, deploy, and tag for the locked items once the gate passes; edit section 4 to change that
   - Works in Bash, Git Bash, and PowerShell; needs Node 18+ and git. Tests: `node --test skills/release-cycle/scripts/scope.test.mjs`

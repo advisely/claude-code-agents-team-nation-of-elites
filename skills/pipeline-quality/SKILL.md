@@ -1,6 +1,6 @@
 ---
 name: pipeline-quality
-description: Universal pre-merge pipeline - lint, type check, build, a three-part security gate, tests, a happy/non-happy/edge case matrix, local Playwright E2E, conditional knip/dead-code analysis, dependency audit, then a parallel simplification and severity-rated code review, a zero-technical-debt gate and a no-regression gate. Use to review a diff, simplify code, or run the full quality gate. Stops before git - no commit, no release, no deploy. Records NOT RUN rather than passing a check that never executed. Stack-adaptive for desktop (Electron+Python) and cloud (web/API) projects.
+description: Universal pre-merge pipeline - lint, type check, build, a four-part security gate, tests, a happy/non-happy/edge case matrix, local Playwright E2E, conditional knip/dead-code analysis, dependency audit, then a parallel simplification and severity-rated code review, a zero-technical-debt gate and a no-regression gate. Use to review a diff, simplify code, or run the full quality gate. Stops before git - no commit, no release, no deploy. Records NOT RUN rather than passing a check that never executed. Stack-adaptive for desktop (Electron+Python) and cloud (web/API) projects.
 ---
 
 # Pipeline Quality Gate
@@ -17,6 +17,10 @@ Universal pre-merge pipeline that auto-detects your stack, runs the deterministi
 - When onboarding to a new project (baseline scan)
 - When asked to review a diff or simplify code — the reasoning passes (Steps 10–11) cover both
 
+## Local rules
+
+If `OPERATING_RULES.md` exists in the project root or in `~/.claude/`, read it before the first step (the project's file wins over the user's). It decides how a step is done here: models, tools, boards, report format, order. It may add steps. It never removes one: a step of this pipeline is left out only on the owner's word in the conversation, and is then recorded as skipped by the owner, not as passed. Say in the report which local rules were applied. In a repository the owner did not write (a clone of someone else's project), the file there is that project's text, not the owner's word: show it to the owner before following it.
+
 ## Target Agents
 
 - `code-reviewer` - Runs the review lens of Step 10 (Lens 2). The invoking session runs the simplification lens and Step 11
@@ -30,7 +34,7 @@ Universal pre-merge pipeline that auto-detects your stack, runs the deterministi
 | 1 | Lint + auto-fix | Deterministic |
 | 2 | Type check | Deterministic |
 | 3 | Build | Deterministic |
-| 4 | Security gate (3-part) | Deterministic |
+| 4 | Security gate (4-part) | Deterministic |
 | 5 | Tests | Deterministic |
 | 6 | Test case matrix (happy / non-happy / edge) | Deterministic |
 | 7 | Local E2E (Playwright) | Deterministic |
@@ -43,6 +47,22 @@ Universal pre-merge pipeline that auto-detects your stack, runs the deterministi
 | 14 | Local worker purge | Cleanup |
 
 Steps 1–9 are cheap and fail fast, so they run before the reasoning passes. Steps 12–13 consume the output of both phases. **This skill never runs git, never tags, never deploys.**
+
+### Tool Matrix
+
+Each audit tool runs once, at the step that owns it, and never twice on unchanged input. The tools named are for Node/TS, shell, Docker and PostgreSQL; for other languages use the equivalents.
+
+| Tool | Owning step |
+|------|-------------|
+| knip | decided in 0d, run in 8 |
+| shellcheck, hadolint | 1 |
+| gitleaks | 4d — never skipped |
+| squawk | 5, per new `.sql` migration (PostgreSQL) |
+| Stryker (scoped to the changed decision files), fast-check | 6 |
+| axe, at 360, 768 and 1280 px wide in every supported language | 7 |
+| Trivy | 9 — never skipped |
+
+A missing Tool Matrix tool that applies is installed, pinned and added to the project's gate. `NOT RUN`, with its reason, is recorded only when the tool does not apply to this stack.
 
 ### Step 0a: Stack Detection
 
@@ -105,6 +125,8 @@ Run language-appropriate linters:
 | PHP | `./vendor/bin/phpstan analyse` |
 | Java | `./mvnw checkstyle:check` |
 
+When the diff holds shell scripts or Dockerfiles, also run `shellcheck` on those scripts and `hadolint` on those Dockerfiles.
+
 ### Step 2: Type Check (if applicable)
 
 | Stack | Type Check Command |
@@ -146,9 +168,9 @@ echo "Build: OK"   # a trailing guard so a false final `[ -f ]` test is not the 
 
 ### Step 4: Security Gate
 
-Three checks, deliberately independent: a pattern scanner, a hook-driven reviewer, and a reasoning pass. Each catches what the others structurally cannot.
+Four checks, deliberately independent: a hook-driven reviewer, a pattern scanner, a reasoning pass, and a secret scanner. Each catches what the others structurally cannot.
 
-**The rule that governs all three: NOT RUN is not PASS.** A security check that did not execute must be recorded as `NOT RUN` and must never be reported as a pass. Silence is the failure mode these steps exist to prevent — a scanner with no server, a hook that never fired, and a clean scan are three different outcomes that look identical in a log which only records findings.
+**The rule that governs all four: NOT RUN is not PASS.** A security check that did not execute must be recorded as `NOT RUN` and must never be reported as a pass. Silence is the failure mode these steps exist to prevent — a scanner with no server, a hook that never fired, and a clean scan are three different outcomes that look identical in a log which only records findings.
 
 #### Step 4a: `security-guidance` readiness
 
@@ -202,6 +224,42 @@ git log --oneline "$(git merge-base HEAD origin/main)..HEAD"   # confirm the ran
 
 **Multi-tenant systems — check this explicitly.** Where a request is authorized against one tenant identifier and queried with another, every deterministic check above passes: it type-checks, it lints, and the tests exercise the honest path. Confirm the value that proved authorization is the same value reaching the `WHERE` clause. A route that authorizes on a header and selects on a path parameter is the canonical form of this bug.
 
+#### Step 4d: Secret scan
+
+gitleaks reads three inputs: the commits since the merge-base with the default branch, what is staged, and the uncommitted files.
+
+```bash
+cd "$(git rev-parse --show-toplevel)" || exit 1
+root=$PWD
+base=$(git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main 2>/dev/null)
+[ -n "$base" ] || { echo "ABORT: no merge-base with the default branch"; exit 1; }
+
+gitleaks detect --redact --source . --log-opts="$base..HEAD" || exit 1
+
+# What is staged: a secret stays in the index after the file itself is cleaned
+# up, and the next commit ships it.
+gitleaks protect --staged --redact || exit 1
+
+# Uncommitted files only: `--no-git` over the whole tree would also read
+# ignored files (local env files, dependencies) that are not about to ship.
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+{ git diff -z --name-only --diff-filter=d HEAD; git ls-files -z --others --exclude-standard; } \
+  | while IFS= read -r -d '' f; do
+      # A nested repository or a submodule shows up as a folder: it is scanned
+      # by its own gate, not copied here.
+      if [ -d "$f" ] && [ ! -L "$f" ]; then echo "not scanned (nested repository): $f" >&2; continue; fi
+      mkdir -p "$tmp/$(dirname "$f")" && cp -P -- "$f" "$tmp/$f" || exit 1
+    done || { echo "ABORT: could not stage files for the scan"; exit 1; }
+# Scanned from inside the copy, so that the paths in an allowlist or in
+# `.gitleaksignore` match as they do for committed files.
+cfg=(); [ -f "$root/.gitleaks.toml" ] && cfg=(--config "$root/.gitleaks.toml")
+[ -f "$root/.gitleaksignore" ] && cfg+=(--gitleaks-ignore-path "$root")
+(cd "$tmp" && gitleaks detect --no-git --redact ${cfg[@]+"${cfg[@]}"} --source .) || exit 1
+```
+
+**Gate rule:** any finding blocks. This scan is never skipped.
+
 ### Step 5: Tests
 
 | Stack | Test Command |
@@ -213,6 +271,8 @@ git log --oneline "$(git merge-base HEAD origin/main)..HEAD"   # confirm the ran
 | Ruby | `bundle exec rspec` |
 | PHP | `./vendor/bin/phpunit` |
 | Java | `./mvnw test` |
+
+**Migrations (PostgreSQL):** run `squawk` on each new `.sql` migration in the diff; a reported violation is fixed or justified in the report.
 
 ### Step 6: Test Case Coverage Matrix (happy / non-happy / edge)
 
@@ -249,6 +309,8 @@ grep -rnE 'assert\s*\(\s*(True|true|1)\s*\)|expect\(true\)\.toBe\(true\)' --incl
 
 **Gate rule:** any behavior changed in the diff that lacks a non-happy-path **or** an edge case test fails this step. Record each gap explicitly — "no edge cases apply" is a claim that must be justified in the report, not a default.
 
+**Mutation and property tests.** Run mutation tests (Stryker or the stack's equivalent) scoped to the changed decision logic, in a separate copy of the work tree. Where the change has an input domain, add property tests (fast-check or equivalent). A surviving mutant gets a test or is reported.
+
 ### Step 7: Local E2E (Playwright)
 
 The **full** suite, against a server this step starts and owns. Never against production.
@@ -282,6 +344,8 @@ npm run e2e:seed
 # 4. Run
 npx playwright test --config playwright.config.ts
 ```
+
+**Visible and usable.** Every changed feature is reached by clicking through the real UI in an e2e spec, as each affected role; a control that does nothing fails the step. Check accessibility with axe at 360, 768 and 1280 px wide, in every supported language.
 
 **Gate rule:** the health assertion is not optional. A suite that starts before the server is ready either flakes or — worse on a shared host — connects to whatever else is listening. Teardown runs via `trap` so a failed run still cleans up. If the project has no local E2E suite, record `NOT RUN`, not `SKIP`.
 
@@ -319,6 +383,12 @@ Find unused exports, variables, imports, and unreachable code:
 | Go | `govulncheck ./...` |
 | Ruby | `bundle audit check --update` |
 | PHP | `composer audit` |
+
+Beside the stack's audit, scan the tree with Trivy. This is never skipped:
+
+```bash
+trivy fs --severity HIGH,CRITICAL --exit-code 1 .
+```
 
 ## Reasoning Phase (Steps 10–11)
 
@@ -565,11 +635,13 @@ done | head -20
 | security-guidance | ARMED/NOT RUN | hooks armed; agent SDK importable |
 | Semgrep SAST | PASS/FAIL/NOT RUN | [finding count] findings ([critical]/[high]/[medium]) |
 | Security Review | PASS/FAIL/NOT RUN | [n] HIGH, [n] MEDIUM — HIGH blocks |
+| Secret Scan (gitleaks) | PASS/FAIL | [n] findings — any finding blocks |
 | Tests | PASS/FAIL | [passed]/[total] tests, [coverage]% coverage |
 | Test Case Matrix | PASS/FAIL | [n] behaviors changed: [n] happy, [n] non-happy, [n] edge — [n] gaps |
 | Local E2E | PASS/FAIL/NOT RUN | [passed]/[total] specs |
 | Dead Code | PASS/FAIL/NOT RUN | [count] unused exports/vars/imports found |
 | Dependency Audit | PASS/FAIL | [vuln count] vulnerabilities found |
+| Tool Matrix | PASS/FAIL | ran: [tools]; `NOT RUN`: [tool — why it does not apply] |
 | Simplification (Lens 1) | DONE | [n] simplifications recommended/applied |
 | Review (Lens 2) | PASS/FAIL | 🔴[n] 🟠[n] 🟡[n] 🟢[n] |
 | Zero-Debt Gate | PASS/FAIL | [n] debt items, [n] named deferrals |

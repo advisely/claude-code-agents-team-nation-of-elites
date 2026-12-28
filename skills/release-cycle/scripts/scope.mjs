@@ -3,7 +3,8 @@
 // It is a guard against drift, not a security boundary: file writes made through Bash are only caught at the next
 // commit, push, tag or deploy.
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +26,11 @@ const MAX_WIDEN = 3;
 const STANDING = ['AUDIT-TOOLS'];
 const CLOSED_HEADING = /\b(frozen|gated|deferred|archived?|delivered|done|shipped|completed|parked|rejected|unfixed)\b/i;
 const CLOSED_STATUS = /^\W*(done|shipped|delivered|completed|closed|frozen|gated|deferred|parked|stopped|rejected|cancell?ed)\b/i;
+/** The quality steps each item proves; "gate" is the one the whole cycle proves. */
+const STEPS = ['tests', 'simplify', 'review', 'security', 'mutation'];
+/** Only these block again when a file changes after the proof. */
+const STALES = ['review', 'security'];
+const NOT_RUN = /^(not\s+run|not\s+applicable|n\/a|na|skipped|deferred|unavailable|none|todo|tbd)(?!\w)/i;
 
 class Refusal extends Error {}
 const refuse = (message) => { throw new Refusal(message); };
@@ -164,17 +170,28 @@ function audit(repo, state) {
   const held = unstaged.filter(old);
   return { recorded, loose: unstaged.filter((f) => !old(f)), held, heldTracked: held.filter((f) => tracked.includes(f)) };
 }
+/** True for a file that was already changed when the scope was locked, has not changed since and is still not committed: not this cycle's. */
+const untouched = (repo, state, f) => (state.dirtyAtLock ?? []).includes(f) && !git(repo.root, 'diff', '--name-only', '--no-renames', state.base, 'HEAD', '--', `:(literal)${f}`)
+  && (!(f in (state.dirtyHashes ?? {})) || state.dirtyHashes[f] === hashOf(repo, f));
 /** Files inside the scope with changes that no commit holds. One already changed when the scope was locked counts only if it changed again. */
-function uncommittedInScope(repo, state) {
-  const globs = allowedGlobs(state);
+function uncommittedInScope(repo, state, globs = allowedGlobs(state)) {
   const changed = [...lines(git(repo.root, 'diff', '--name-only', '--no-renames', 'HEAD')), ...lines(git(repo.root, 'diff', '--name-only', '--no-renames', '--cached')),
     ...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))];
-  const before = state.dirtyHashes ?? {};
-  const untouched = (f) => (state.dirtyAtLock ?? []).includes(f) && (!(f in before) || before[f] === hashOf(repo, f));
-  return [...new Set(changed)].filter((f) => matches(f, globs) && !untouched(f));
+  return [...new Set(changed)].filter((f) => matches(f, globs) && !untouched(repo, state, f));
 }
-/** The content id of a file in the work tree, to tell whether it changed since the lock. */
-function hashOf(repo, file) { try { return git(repo.root, 'hash-object', '--', file); } catch { return 'gone'; } }
+/** The content id of a path in the work tree. "gone" only when nothing is there; what cannot be read never compares equal. */
+function hashOf(repo, file) {
+  const path = join(repo.root, file);
+  const unreadable = () => `unreadable:${randomUUID()}`;
+  let stat;
+  try { stat = lstatSync(path); } catch (e) { return e.code === 'ENOENT' ? 'gone' : unreadable(); }
+  try {
+    if (stat.isSymbolicLink()) return `link:${readlinkSync(path)}`;
+    if (stat.isDirectory() && existsSync(join(path, '.git'))) return `repo:${git(path, 'rev-parse', 'HEAD')}`; // a submodule
+    if (stat.isFile()) return git(repo.root, 'hash-object', '--', file); // never for a FIFO, which would block it
+  } catch { /* unreadable */ }
+  return unreadable();
+}
 /** The same for many files with one git process; a file that is missing, odd or oddly named is hashed on its own. */
 function hashesOf(repo, files) {
   const plainFile = (f) => { try { return !f.includes('\n') && lstatSync(join(repo.root, f)).isFile(); } catch { return false; } };
@@ -185,6 +202,71 @@ function hashesOf(repo, files) {
   } catch { ids = []; }
   const known = ids.length === batch.length ? Object.fromEntries(batch.map((f, n) => [f, ids[n]])) : {};
   return Object.fromEntries(files.map((f) => [f, known[f] ?? hashOf(repo, f)]));
+}
+
+// ---- quality steps ----
+/** The bookkeeping files are not the work: a proof neither covers them nor goes stale with them. */
+const isWork = (state, f) => f !== ISSUES && !(state.roadmaps ?? []).includes(f);
+const itemGlobs = (state) => state.items.flatMap((i) => i.paths ?? []);
+/** Each file matching the globs that differs from the locked commit, with the hash it has now. */
+function changedIn(repo, state, globs) {
+  const files = [...lines(git(repo.root, 'diff', '--name-only', '--no-renames', state.base)), ...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))];
+  return hashesOf(repo, [...new Set(files)].filter((f) => matches(f, globs) && isWork(state, f) && !untouched(repo, state, f)));
+}
+/**
+ * The files whose present content none of the records has seen: the changed ones, and those of the own record that are
+ * no longer changes here (reverted, or another branch is checked out).
+ */
+function unproven(repo, now, records, own = {}) {
+  const all = { ...now, ...hashesOf(repo, Object.keys(own).filter((f) => !Object.hasOwn(now, f))) };
+  return Object.keys(all).filter((f) => !records.some((files) => files?.[f] === all[f]));
+}
+const skipLine = (picks) => `approve skip: ${[...picks, 'gate'].join(', ')}`;
+const NOT_HERE = 'Switch to the branch that holds the work (or merge it) and prove again. If the change was taken out on purpose, ask the owner to send';
+function verdict(record, unseen, stales) {
+  if (!record) return { word: 'MISSING', files: [] };
+  if (record.skippedByOwner) return { word: 'SKIPPED BY OWNER', files: [] };
+  const files = unseen();
+  return { word: stales && files.length ? 'STALE' : 'ok', files };
+}
+/** Another item's proof of the same step covers a shared file, so two items do not make each other stale. */
+const stepVerdict = (repo, state, item, step, now) => verdict(item.steps?.[step], () => unproven(repo, now, state.items.map((i) => i.steps?.[step]?.files), item.steps[step].files), STALES.includes(step));
+function gateVerdict(repo, state, shared) {
+  const over = (globs, files) => unproven(repo, changedIn(repo, state, globs), [files], files);
+  return verdict(state.gate, () => [...new Set([
+    ...over(itemGlobs(state), state.gate.files),
+    ...(shared ? over(state.shared ?? [], state.gate.shared) : []),
+  ])], true);
+}
+const count = (files) => `${files.length} file${files.length === 1 ? '' : 's'}`;
+const shown = ({ word, files }) => (word === 'STALE' ? `STALE (${count(files)})` : files.length ? `ok (${count(files)} changed since)` : word);
+const gapLine = (name, { word, files }) => (word === 'MISSING' ? `${name} MISSING` : word === 'STALE' ? `${name} STALE (changed since the proof: ${files.join(', ')})` : '');
+/** Every proof still owed. Every check asks here. */
+function gaps(repo, state, { gate = false, shared = false, items = state.items } = {}) {
+  const found = items.flatMap((item) => {
+    const now = changedIn(repo, state, item.paths ?? []);
+    if (item.status === 'blocked' && !Object.keys(now).length) return [];
+    return STEPS.map((step) => gapLine(`${item.id}: ${step}`, stepVerdict(repo, state, item, step, now)));
+  });
+  if (gate) found.push(gapLine('gate', gateVerdict(repo, state, shared)));
+  return found.filter(Boolean);
+}
+const records = (state) => [...state.items.flatMap((i) => STEPS.map((step) => [`${i.id} ${step}`, i.steps?.[step]])), ['gate', state.gate]].filter(([, r]) => r);
+const stillOpen = (state) => state.items.filter((i) => !['done', 'blocked'].includes(i.status));
+/** What stops a tag or a deploy, or ''. */
+function unready(repo, state) {
+  const open = stillOpen(state).map((i) => i.id);
+  const loose = uncommittedInScope(repo, state, itemGlobs(state)).filter((f) => isWork(state, f));
+  const owed = gaps(repo, state, { gate: true, shared: true });
+  const why = [open.length && `still open: ${open.join(', ')}`, loose.length && `not committed: ${loose.join(', ')}`, owed.length && `not proven: ${owed.join('; ')}`].filter(Boolean);
+  return why.length ? `${why.join('. ')}. Record each step with scope.mjs prove, or the owner sends: approve skip: <ID> <step>.` : '';
+}
+/** The words of a proof, refused when they cannot be evidence. */
+function evidence(values, flag, skip) {
+  const text = values?.[0]?.trim() ?? '';
+  if (NOT_RUN.test(text)) refuse(`"${text}" says the step did not run. Run it, or ask the owner to send: approve skip: ${skip}`);
+  if (text.length < 15 || text.startsWith('--')) refuse(`${flag} needs at least 15 characters saying what ran and what it showed.`);
+  return text;
 }
 const fixHint ='Undo or unstage them, or, only if the item cannot ship without them, run: scope.mjs widen <ID> --paths "..." --why "...". Anything else goes in "Other work noticed" in the final report.';
 
@@ -206,21 +288,26 @@ function itemOf(state, id) {
   needActive(state);
   return state.items.find((i) => i.id === id) ?? refuse(`${id} is not in the locked scope (${state.items.map((i) => i.id).join(', ')}). Do not start it. List it under "Other work noticed".`);
 }
-function describe(state) {
+const ownerLine = (step, r) => (r?.skippedByOwner ? `  SKIPPED BY OWNER: ${step}, by the line "${r.line}"` : '');
+function stepLines(repo, state, item) {
+  const now = item.paths && changedIn(repo, state, item.paths);
+  return [now ? `  steps: ${STEPS.map((step) => `${step} ${shown(stepVerdict(repo, state, item, step, now))}`).join(' | ')}` : '', ...STEPS.map((step) => ownerLine(step, item.steps?.[step]))];
+}
+function describe(repo, state) {
   const said = state.approved?.length ? `the owner's approvals in chat: ${state.approved.join(', ')}` : '';
   if (state.phase === 'none') return ['No scope is locked.', said].filter(Boolean).join('\n');
   const rows = state.items.map((i) => [
     `${i.id} | ${i.status} | ${i.title || '-'} | ${i.source}`,
     i.paths ? `  files: ${i.paths.join(', ')}` : '', ...(i.widened ?? []).map((w) => `  WIDENED: ${w.paths.join(', ')} because ${w.why}`),
-    i.proof ? `  proof: ${i.proof}` : '', i.reason ? `  blocked: ${i.reason}` : '',
+    i.proof ? `  proof: ${i.proof}` : '', i.reason ? `  blocked: ${i.reason}` : '', ...stepLines(repo, state, i),
   ].filter(Boolean).join('\n'));
-  return [`Scope ${state.phase} since ${state.lockedAt}, base ${state.base.slice(0, 9)}`, ...rows,
+  return [`Scope ${state.phase} since ${state.lockedAt}, base ${state.base.slice(0, 9)}`, ...rows, `gate: ${shown(gateVerdict(repo, state, true))}`, ownerLine('gate', state.gate),
     state.shared?.length ? `shared files: ${state.shared.join(', ')}` : '', said, ...(state.skipped ?? []).map((s) => `passed over: ${s.id} (${s.where}) because ${s.reason}`)].filter(Boolean).join('\n');
 }
 
 const commands = {
   lock(repo, state, o) {
-    if (state.phase === 'active') refuse(`A scope is already locked. Finish it first.\n${describe(state)}`);
+    if (state.phase === 'active') refuse(`A scope is already locked. Finish it first.\n${describe(repo, state)}`);
     if (state.phase === 'finished') refuse('This cycle is finished. Report and stop; a new one starts with the owner\'s next message.');
     if (!o.item?.length) refuse('Name each item: --item "ID=what ships".');
     const picked = o.item.map(pair);
@@ -241,12 +328,12 @@ const commands = {
     const skipped = (rows.length ? rowsPassedOver(entries, rows, ids) : []).map((r) => ({ ...r, reason: reasons.get(r.id) }));
     const silent = skipped.filter((s) => !s.reason);
     if (silent.length) refuse(`These open rows come first:\n${silent.map((s) => `  ${s.id} (${s.where})`).join('\n')}\nPick them, or give a reason for each: --skip "ID=reason"`);
-    const next = { ...state, phase: 'active', lockedAt: new Date().toISOString(), base: git(repo.root, 'rev-parse', 'HEAD'), roadmaps, items, skipped,
+    const next = { ...state, phase: 'active', lockedAt: new Date().toISOString(), base: git(repo.root, 'rev-parse', 'HEAD'), roadmaps, items, skipped, gate: null,
       shared: o.shared ? checkGlobs(repo, o.shared) : [],
       dirtyAtLock: [...lines(git(repo.root, 'diff', '--name-only', '--no-renames', 'HEAD')),...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))] };
     next.dirtyHashes = hashesOf(repo, next.dirtyAtLock);
     if (!o.dryRun) save(repo, next);
-    return `${o.dryRun ? 'DRY RUN, nothing saved\n' : ''}${describe(next)}\n${hookState(repo, next)}`;
+    return `${o.dryRun ? 'DRY RUN, nothing saved\n' : ''}${describe(repo, next)}\n${hookState(repo, next)}`;
   },
   start(repo, state, o) {
     const item = itemOf(state, o._[0]);
@@ -256,7 +343,7 @@ const commands = {
     item.paths = checkGlobs(repo, o.paths ?? []);
     item.status = 'active';
     save(repo, state);
-    return describe(state);
+    return describe(repo, state);
   },
   widen(repo, state, o) {
     const item = itemOf(state, o._[0]);
@@ -269,24 +356,60 @@ const commands = {
     (item.widened ??= []).push({ paths, why });
     item.paths.push(...paths);
     save(repo, state);
-    return describe(state);
+    return describe(repo, state);
+  },
+  prove(repo, state, o) {
+    needActive(state);
+    const [id, step] = o._;
+    const at = () => ({ at: new Date().toISOString(), head: git(repo.root, 'rev-parse', 'HEAD') });
+    if (id === 'gate' && !step) {
+      const open = stillOpen(state).map((i) => i.id);
+      if (open.length) refuse(`The gate runs on the finished work, and these are neither done nor blocked: ${open.join(', ')}.`);
+      const loose = uncommittedInScope(repo, state, [...itemGlobs(state), ...(state.shared ?? [])]).filter((f) => isWork(state, f));
+      if (loose.length) refuse(`The gate runs on committed, merged code. Commit first, then run it again. Still not committed: ${loose.join(', ')}`);
+      const absent = state.items.filter((i) => i.status === 'done' && STEPS.some((s) => Object.keys(i.steps?.[s]?.files ?? {}).length) && !Object.keys(changedIn(repo, state, i.paths)).length);
+      if (absent.length) refuse(`${absent.map((i) => i.id).join(', ')} has proofs for changes that are not in this tree. ${NOT_HERE}: ${skipLine(absent.flatMap((i) => STALES.map((s) => `${i.id} ${s}`)))}`);
+      state.gate = { proof: evidence(o.proof, '--proof', 'gate'), ...at(), files: changedIn(repo, state, itemGlobs(state)), shared: changedIn(repo, state, state.shared ?? []) };
+    } else {
+      const item = itemOf(state, id);
+      if (!STEPS.includes(step)) refuse(`"${step ?? ''}" is not a step. The steps are: ${STEPS.join(', ')}, gate (without an ID).`);
+      if (!item.paths) refuse(`Start ${item.id} first.`);
+      const files = changedIn(repo, state, item.paths);
+      if (!Object.keys(files).length) {
+        if (item.status !== 'blocked' && STEPS.some((s) => Object.keys(item.steps?.[s]?.files ?? {}).length)) {
+          refuse(`There is nothing to prove: no file of ${item.id} differs from the locked commit in this tree. ${NOT_HERE}: ${skipLine(STALES.map((s) => `${item.id} ${s}`))}`);
+        }
+        refuse(item.status === 'blocked' ? `${item.id} is blocked with no changes, so there is nothing to prove.`
+          : `There is nothing to prove: nothing has changed in this item's files yet. Do the work first, or ask the owner to send: approve skip: ${item.id} ${step}`);
+      }
+      const proof = evidence(o.proof, '--proof', `${item.id} ${step}`);
+      const twin = STEPS.find((other) => other !== step && item.steps?.[other]?.proof?.toLowerCase() === proof.toLowerCase());
+      if (twin) refuse(`This is the same proof as ${twin}. Say what the ${step} step itself ran and showed.`);
+      const red = step === 'tests' ? { red: evidence(o.red, '--red (the test seen failing without the change)', `${item.id} ${step}`) } : {};
+      (item.steps ??= {})[step] = { proof, ...red, ...at(), files };
+    }
+    save(repo, state);
+    return describe(repo, state);
   },
   done(repo, state, o) {
     const item = itemOf(state, o._[0]);
     if (item.status !== 'active') refuse(`${item.id} is ${item.status}, not active.`);
     if (!o.proof?.[0]?.trim()) refuse('Give the evidence: --proof "test, browser or production check that passed"');
+    const owed = gaps(repo, state, { items: [item] });
+    if (owed.length) refuse(`${item.id} is not proven: ${owed.join('; ')}. Record each step with: scope.mjs prove ${item.id} <step> --proof "..."`);
     Object.assign(item, { status: 'done', proof: o.proof[0].trim() });
     save(repo, state);
-    return describe(state);
+    return describe(repo, state);
   },
   block(repo, state, o) {
     const item = itemOf(state, o._[0]);
     if (!o.why?.[0]?.trim()) refuse('Say what blocks it: --why "..."');
     Object.assign(item, { status: 'blocked', reason: o.why[0].trim() });
     save(repo, state);
-    return describe(state);
+    const changed = Object.keys(changedIn(repo, state, item.paths ?? [])).length;
+    return `${describe(repo, state)}${changed ? `\n${item.id} has changed files, so it still needs its proofs before a tag, a deploy or finish.` : ''}`;
   },
-  status: (repo, state) => `${describe(state)}\n${hookState(repo, state)}`,
+  status: (repo, state) => `${describe(repo, state)}\n${hookState(repo, state)}`,
   audit(repo, state) {
     needActive(state);
     const { recorded, loose } = audit(repo, state);
@@ -295,7 +418,7 @@ const commands = {
   },
   finish(repo, state, o = {}) {
     needActive(state);
-    const open = state.items.filter((i) => !['done', 'blocked'].includes(i.status));
+    const open = stillOpen(state);
     if (open.length) refuse(`Still open: ${open.map((i) => `${i.id} (${i.status})`).join(', ')}. Mark each one done or blocked.`);
     const summary = commands.audit(repo, state);
     const blocked = state.items.filter((i) => i.status === 'blocked').map((i) => i.id);
@@ -305,9 +428,14 @@ const commands = {
     if (gap) refuse(`${gap}. Give every item this cycle noticed and did not fix a row there and commit it, then run finish. If this cycle leaves nothing new open, run finish --nothing-open.`);
     const stranded = uncommittedInScope(repo, state);
     if (stranded.length && !o.leaveUncommitted) refuse(`Not committed, inside the scope:\n  ${stranded.join('\n  ')}\nAfter finish nothing can be committed. Commit or undo them, or run finish --leave-uncommitted and list them in the final report.`);
+    const owed = gaps(repo, state, { gate: true });
+    if (owed.length) refuse(`Not proven: ${owed.join('; ')}. Record each with scope.mjs prove, or the owner sends: approve skip: <ID> <step>`);
+    const skips = records(state).filter(([, r]) => r.skippedByOwner).map(([name]) => name);
+    if (o.nothingOpen && skips.length) refuse(`${skips.join(', ')} was skipped by the owner, and a skipped step stays open: it needs a row in ${ISSUES}. Run finish without --nothing-open.`);
     save(repo, { ...state, phase: 'finished', approved: [] });
+    const proofs = records(state).filter(([, r]) => r.proof).map(([name, r]) => `proof of ${name}: ${r.proof}${r.red ? ` (red: ${r.red})` : ''}\n`).join('');
     const left = `${o.nothingOpen ? `Nothing new stays open, by your word: ${ISSUES} was not required.\n` : ''}${stranded.length ? `Left uncommitted, by your word (list them in the final report):\n  ${stranded.join('\n  ')}\n` : ''}`;
-    return `${summary}\n${describe({ ...state, phase: 'finished' })}\n${left}Cycle finished. Report and stop. Do not pick more work.`;
+    return `${summary}\n${describe(repo, { ...state, phase: 'finished' })}\n${proofs}${left}Cycle finished. Report and stop. Do not pick more work.`;
   },
 };
 
@@ -317,11 +445,44 @@ const notReady = (state) => state.phase === 'finished'
   ? 'this cycle is finished. Report and stop.'
   : 'no scope is locked for this repo. Pick the items and run scope.mjs lock before changing anything.';
 
+const told = (text) => ({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: `Scope lock: ${text}` } });
+/** The steps an "approve skip:" message names, or null when any part of it is not exact. */
+function readSkip(prompt, state) {
+  const said = /^approve skip:[ \t]*([^\r\n]+)$/i.exec(prompt.trim());
+  if (!said) return null;
+  const picks = said[1].replace(/\.$/, '').split(',').map((piece) => {
+    const words = piece.trim().split(/\s+/);
+    const step = words.pop().toLowerCase();
+    if (step === 'gate') return words.length ? null : { step };
+    const item = state.items.find((i) => i.id.toLowerCase() === words.join(' ').toLowerCase());
+    return item && STEPS.includes(step) ? { item, step } : null;
+  });
+  return picks.every(Boolean) ? picks : null;
+}
+/** Only the owner's own message reaches this, so there is no command that skips a step. */
+function onSkip(repo, state, prompt, session) {
+  const picks = state.phase === 'active' && readSkip(prompt, state);
+  if (!picks) {
+    return told(`NOTHING was skipped${state.phase === 'active' ? '' : ': no scope is active'}. The exact form, alone on one line: approve skip: <ID> <step>, <ID> <step> (steps: ${STEPS.join(', ')}; "gate" alone for the gate). Tell the owner this reading in your reply.`);
+  }
+  const record = { skippedByOwner: true, at: new Date().toISOString(), line: prompt.trim(), session };
+  for (const { item, step } of picks) { if (item) (item.steps ??= {})[step] = record; else state.gate = record; }
+  save(repo, state);
+  return told(`skipped by the owner: ${picks.map(({ item, step }) => (item ? `${item.id} ${step}` : step)).join(', ')}. Tell the owner this reading in your reply.`);
+}
+function onUnlock(repo, state, session) {
+  save(repo, { phase: 'unlocked', approved: [], session }); // first, so that nothing below can keep the lock on
+  if (state.phase !== 'active') return null;
+  const owed = gaps(repo, state, { gate: true, shared: true });
+  return told(`unlocked. ${owed.length ? `Left unproven: ${owed.join('; ')}` : 'No step was left unproven'}. Tell the owner this list.`);
+}
+
 function onPrompt(repo, prompt, session) {
   if (/^\s*(<|Another Claude session)/.test(prompt)) return null; // notifications are not the owner speaking
   let state = load(repo, session);
-  if (/^\s*unlock scope\b/i.test(prompt)) { save(repo, { phase: 'unlocked', approved: [], session }); return null; }
+  if (/^\s*unlock scope\b/i.test(prompt)) return onUnlock(repo, state, session);
   if (state.phase === 'finished') { rmSync(statePath(repo), { force: true }); state = { ...NONE }; }
+  if (/^\s*approve skip\b/i.test(prompt)) return onSkip(repo, state, prompt, session);
   const said = /^\s*approve scope:?\s+([^\n]+)((?:\n[^\n]*)*)/i.exec(prompt);
   if (!said) return null;
   const { ids, titles, refused, unread } = readApproval(said[1], lines(said[2]).map((line) => line.trim()).filter(Boolean));
@@ -335,9 +496,8 @@ function onPrompt(repo, prompt, session) {
     unread.length ? `did NOT read ${list(unread)}: only the first line counts, and everything after an ID and " - ", ":" or "(" is taken as the owner talking` : '',
     refused.length && state.approved.length ? `approvals from earlier messages still stand: ${list(state.approved)}` : '',
   ].filter(Boolean);
-  return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext:
-    `Scope lock: the owner's line ${parts.length ? parts.join('; ') : 'approved nothing'}. Tell the owner this reading in your reply. `
-    + 'The sure form is one ID per comma, alone, on one line: approve scope: V-1, V-2. A title goes in double quotes when it holds a refusing word or stands beside an ID.' } };
+  return told(`the owner's line ${parts.length ? parts.join('; ') : 'approved nothing'}. Tell the owner this reading in your reply. `
+    + 'The sure form is one ID per comma, alone, on one line: approve scope: V-1, V-2. A title goes in double quotes when it holds a refusing word or stands beside an ID.');
 }
 /**
  * What an "approve scope:" line approves. The pieces are separated by commas (a comma inside double quotes does not
@@ -429,6 +589,10 @@ function onEdit(typed, session) {
 }
 const DEPLOY_SCRIPT = /(^|[\\/])[\w.-]*deploy[\w.-]*\.(sh|mjs|js|ts|py|ps1|cmd|bat)$/i;
 const WRAPPER = /^(sudo|exec|nohup|time|timeout|env|bash|sh|zsh|dash|command|eval|xargs|powershell|pwsh|cmd|wsl|iex|invoke-expression)$/;
+/** Kept apart from the wrappers: their quoted arguments are code or text, not shell commands to read. */
+const INTERPRETER = /^(node|deno|tsx|ts-node|npx|python3?|py)$/;
+/** A deploy-named script whose name says it is a test ships nothing. */
+const TEST_SCRIPT = /^tests?[-_.]|[-_.](test|spec)\.[a-z0-9]+$|\.(test|spec)\./i;
 const VALUE_OPTION = /^--(message|file|template|author|date|cleanup|reuse-message|reedit-message|fixup|squash|trailer)$/;
 const PLAIN_OPTION = /^--(amend|(no-)?edit|(no-)?signoff|(no-)?verify|quiet|verbose|(no-)?gpg-sign|allow-empty|allow-empty-message|reset-author|(no-)?status|dry-run|(message|file|template|author|date|cleanup|reuse-message|reedit-message|fixup|squash|trailer|gpg-sign)=.*)$/;
 /** Git commands that change what a later commit, push or deploy contains. */
@@ -445,6 +609,50 @@ function commitsUnstaged(args) {
   }
   return false;
 }
+/** Commands that only read a file they are given, so one of them behind a wrapper runs no deploy script. */
+const READER = /^(shellcheck|shfmt|cat|head|tail|less|more|grep|rg|wc|ls|stat|file|diff|sha256sum)$/;
+/** True when the deploy script is only checked or read: `before` holds the words ahead of it, `args` those after it. */
+function onlyLooks(before, args) {
+  const names = before.map(toolName);
+  const option = (shell, pattern) => { const at = names.findIndex((n) => shell.test(n)); return at >= 0 && before.slice(at + 1).some((w) => pattern.test(w)); };
+  if (option(/^(bash|sh|zsh|dash)$/, /^-(?![a-z]*c)[a-z]*n[a-z]*$/) || option(/^node$/, /^(-c|--check)$/)) return true;
+  let i = 0; // step over wrappers, their options, durations and settings to the first command
+  while (i < before.length && (/^(sudo|env|time|timeout|nohup|exec)$/.test(names[i]) || /^(-|[A-Za-z_]\w*=|\d+(\.\d+)?[smhd]?$)/.test(before[i]))) i += /^-[ugks]$/.test(before[i]) ? 2 : 1;
+  if (READER.test(names[i] ?? '')) return true;
+  const given = args.join(' ').replace(/\d*>+\s*(&?\d|\S+)?/g, ' ').split(/\s+/).filter(Boolean);
+  return given.length > 0 && given.every((w) => /^(--help|-h|--list-homes)$/.test(w));
+}
+/** A quoted value of a message option, or else a comment, a quoted string or an escaped character, which stay as they are. */
+const MESSAGE = /((?<![^\s;&|()])(?:-[aeinopqsvzS]*m|--(?:message|proof|red|why))(?:\s*=\s*|\s*))("(?:\\[\s\S]|[^"\\])*"|'[^']*')|(?<![^\s;&|()])#[^\n]*|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]/g;
+/** A heredoc fed to one of these is code, not text. */
+const SHELL_FED = /(?<![\w.-])(bash|sh|zsh|dash|ksh|pwsh|powershell|cmd|wsl|ssh|eval|source|xargs|iex|node|python3?|py)(?![\w.-])/;
+function withoutHeredocs(command) {
+  const out = [];
+  let open = null;
+  for (const line of command.split('\n')) {
+    if (open) {
+      if (line.trim() !== open.end) { open.body.push(line); continue; }
+      if (open.fed || (!open.literal && /\$\(|`/.test(open.body.join('\n')))) out.push(...open.body);
+      open = null;
+    } else {
+      const start = /(?<!<)<<(?!<)-?[ \t]*(\\?)(['"]?)([A-Za-z_]\w*)\2/.exec(line);
+      if (start) open = { end: start[3], literal: Boolean(start[1] || start[2]), fed: SHELL_FED.test(line), body: [] };
+    }
+    out.push(line);
+  }
+  return [...out, ...(open?.body ?? [])].join('\n'); // no closing word: it was not a heredoc
+}
+/** The command without its message text, so that a quoted "git tag" or script name is not taken for a real one. */
+const withoutMessages = (command) => withoutHeredocs(command).replace(MESSAGE, (all, option, value) => (
+  option && !(value.startsWith('"') && /\$\(|(?<!\\)`/.test(value)) ? `${option}""` : all)); // a substitution does run
+/** The words from what an interpreter runs: its options, and deno's "run", are stepped over. */
+function interpreted(words) {
+  let i = 0;
+  while (INTERPRETER.test(toolName(words[i]))) { i++; while (words[i]?.startsWith('-') || words[i] === 'run') i++; }
+  return words.slice(i);
+}
+/** A push that sends a tag publishes a release. */
+const pushesTag = (args) => args.some((w, n) => /^--(tags|follow-tags|mirror)$/.test(w) || w.includes('refs/tags/') || (w === 'tag' && n + 1 < args.length));
 /** Where a command commits, pushes, tags or deploys, and whether it also stages content the lock cannot see yet. */
 function guardedSteps(command, cwd, seen = { staged: false, changed: false }) {
   let dir = cwd;
@@ -452,10 +660,12 @@ function guardedSteps(command, cwd, seen = { staged: false, changed: false }) {
   for (const raw of command.split(/&&|\|\||[;|&\n()`]/)) {
     let words = (raw.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((w) => w.replace(/["']/g, ''));
     while (/^([A-Za-z_]\w*=.*|[{!]|if|then|else|elif|do|while|until)$/.test(words[0] ?? '')) words.shift();
+    const all = words;
     if (WRAPPER.test(toolName(words[0]))) {
       for (const inner of words.slice(1).filter((w) => /\s/.test(w))) found.push(...guardedSteps(inner, dir, seen));
-      words = words.slice(Math.max(1, words.findIndex((w, n) => n > 0 && (/^(git|pnpm|npm|yarn|bun)$/.test(toolName(w)) || DEPLOY_SCRIPT.test(w)))));
+      words = words.slice(Math.max(1, words.findIndex((w, n) => n > 0 && (/^(git|gh|pnpm|npm|yarn|bun)$/.test(toolName(w)) || DEPLOY_SCRIPT.test(w)))));
     }
+    words = interpreted(words);
     const tool = toolName(words[0]);
     if (/^(cd|chdir|pushd|sl|set-location|push-location)$/.test(tool)) {
       const target = words.slice(1).find((w) => !w.startsWith('-') && !/^\/d$/i.test(w));
@@ -474,24 +684,35 @@ function guardedSteps(command, cwd, seen = { staged: false, changed: false }) {
       const makesTag = words[i] === 'tag' && rest.some((w) => !w.startsWith('-')) && !rest.some((w) => /^(-l|--list|-n\d*|--contains|--points-at|--merged|-v|--verify)/.test(w));
       if (/^(add|stage)$/.test(words[i])) seen.staged = true;
       if (CHANGES_CONTENT.test(words[i]) && !(rest.length === 2 && /^(-b|-c|--create)$/.test(rest[0]))) seen.changed = true;
-      if (['commit', 'push'].includes(words[i]) || makesTag) found.push({ at, changed: seen.changed, adds: seen.staged, unseen: seen.staged || (words[i] === 'commit' && commitsUnstaged(rest)) });
-    } else if (DEPLOY_SCRIPT.test(words[0] ?? '') || (/^(pnpm|npm|yarn|bun)$/.test(tool) && words.slice(1).some((w) => /^(deploy|release)([:\w-]*)$/.test(w)))) {
-      found.push({ at, changed: seen.changed, adds: seen.staged, unseen: seen.staged });
+      const untags = makesTag && rest.some((w) => w === '-d' || w === '--delete');
+      const kind = untags ? 'untag' : makesTag || (words[i] === 'push' && pushesTag(rest)) ? 'tag' : words[i];
+      if (['commit', 'push'].includes(words[i]) || makesTag) found.push({ kind, at, changed: seen.changed, adds: seen.staged, unseen: seen.staged || (words[i] === 'commit' && commitsUnstaged(rest)) });
+    } else {
+      const script = DEPLOY_SCRIPT.test(words[0] ?? '');
+      const ships = script || (/^(pnpm|npm|yarn|bun)$/.test(tool) && words.slice(1).some((w) => /^(deploy|release|publish)([:\w-]*)$/.test(w)));
+      const releases = tool === 'gh' && words.includes('release') && words.slice(words.indexOf('release') + 1).some((w) => /^(create|new)$/.test(w));
+      const looks = script && onlyLooks(all.slice(0, all.length - words.length), words.slice(1));
+      const kind = releases ? 'tag' : looks ? 'look' : script && TEST_SCRIPT.test(words[0].split(/[\\/]/).pop()) ? 'test-script' : 'deploy';
+      if (ships || releases) found.push({ kind, at, changed: seen.changed, adds: seen.staged, unseen: seen.staged });
     }
   }
   return found;
 }
 /** Anything that can aim git at another repo, folder, index or configuration. */
 const REDIRECTS_GIT = /\bGIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|NAMESPACE|CONFIG\w*)\b|--(git-dir|work-tree|namespace)\b|core\.(worktree|bare)\b/i;
+const unquoted = (command) => command.replace(/["'`^\\]/g, '');
+/** Only the coordinator records an outcome, after reading what its subagent did. */
+const RECORDS = /scope\.mjs\s+(prove|done|block)(?=\s|$)/i;
 /** True unless every mention of the lock script, with shell quoting removed, is a known subcommand. */
 function callsScriptOddly(command) {
-  const plain = command.replace(/["'`^\\]/g, '');
+  const plain = unquoted(command);
   const known = new RegExp(`^\\s+(${Object.keys(commands).join('|')})(?=\\s|$)`);
   return /UserPromptSubmit|hook_event_name/i.test(plain) || plain.split(/scope\.mjs/i).slice(1).some((after) => !known.test(after));
 }
 function onBash(command, cwd, session, fromSubagent) {
   if (callsScriptOddly(command)) return deny(`a command that names scope.mjs must run it with one of: ${Object.keys(commands).join(', ')}. Only Claude Code itself may call the hook; scope changes come from the owner's own message.`);
   if (command.includes(STATE) || command.includes(HEARTBEAT)) return deny('do not touch the lock files. Use the scope.mjs commands.');
+  if (fromSubagent && RECORDS.test(unquoted(command))) return deny('only the coordinator records prove, done and block. Report what you ran and what it showed; the coordinator records it.');
   const here = repoAt(cwd);
   if (here && (fromSubagent || command.includes('scope.mjs'))) beat(here, fromSubagent);
   for (const { at, unseen, changed, adds } of guardedSteps(command, cwd)) {
@@ -506,6 +727,13 @@ function onBash(command, cwd, session, fromSubagent) {
     if (changed) return deny('this command changes the content and then commits, pushes, tags or deploys it before the lock can check it. Run the steps as separate commands.');
     if (recorded.length) return deny(`out of scope, staged or committed since the lock: ${recorded.join(', ')}. ${fixHint}`);
     if (unseen && (loose.length || held.length)) return deny(`this command stages and commits in one go while files outside the scope are changed (${[...loose, ...held].join(', ')}). Stage only the item's files with "git add <files>", then commit in a separate command.`);
+  }
+  // The proofs are asked of the command without its message text; the checks above read all of it.
+  for (const { kind, at } of guardedSteps(withoutMessages(command), cwd)) {
+    const repo = (kind === 'tag' || kind === 'deploy') && repoAt(at);
+    const state = repo && load(repo, session);
+    const owed = state?.phase === 'active' && unready(repo, state);
+    if (owed) return deny(`${owed}${kind === 'deploy' ? ' A script named as a test (test-deploy.sh, x-deploy.test.mjs) needs no proofs.' : ''}`);
   }
   return null;
 }

@@ -255,7 +255,7 @@ try {
     $h = New-Home "foreign-skill"
     Write-File (Join-Path $h "skills\humanizer\SKILL.md") @("my own humanizer")
     Write-File (Join-Path $h "skills\humanizer\notes.md") @("my notes")
-    Deploy $h
+    Deploy $h @("-ReplaceLocalSkills")
     Check "exits 0" ($script:code -eq 0)
     Check "reports the replacement" (Says "Replaced skill 'humanizer'")
     Check "counts it as an overlap" (Says "1 overlap(s) to review")
@@ -690,7 +690,8 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $beyond "b\empty") | Out-Null
     New-Junction (Join-Path $h "skills\humanizer\outside") (Join-Path $beyond "a")
     New-Junction (Join-Path $h "agents\kept\link") (Join-Path $beyond "b")
-    Deploy $h @("-ForceWipe")
+    # A link inside a skill is a local edit, so the refresh says what to do with it.
+    Deploy $h @("-ForceWipe", "-ReplaceLocalSkills")
     Check "exits 0: nothing behind a link is listed" ($script:code -eq 0)
     Check "the files outside are untouched" ((Holds (Join-Path $beyond "a\keep.md") "under a skill") -and (Holds (Join-Path $beyond "b\Code_Reviewer.md") "under agents"))
     Check "an empty folder outside stays" (Has (Join-Path $beyond "b\empty"))
@@ -717,10 +718,10 @@ try {
     $sub = Join-Path $h "skills\release-cycle\scripts"
     Remove-Item $sub -Recurse -Force
     New-Junction $sub $beyond
-    Deploy $h
+    Deploy $h @("-ReplaceLocalSkills")
     Check "exits 0" ($script:code -eq 0)
     Check "nothing is written through the link" ((Holds (Join-Path $beyond $script:sample) "my own file") -and @(Get-ChildItem $beyond -Force).Count -eq 1)
-    Check "reports the link" (Says "Replaced skill entry release-cycle\scripts, which was a link")
+    Check "reports the replacement" (Says "Replaced skill 'release-cycle', which was edited locally")
     Check "the folder is now real" (-not (Get-Item $sub -Force).LinkType)
 
     $script:case = "a linked folder where a retired agent was"
@@ -1214,6 +1215,214 @@ try {
     Check "says nothing was installed" (Says "No official skills were installed")
     Check "installs none" (-not (Has (Join-Path $h "skills\pdf")))
     Remove-Item Env:NOE_OFFICIAL_SKILLS_URL -ErrorAction SilentlyContinue
+
+    # --- Locally edited skills (KI-047) ---
+
+    # The fingerprint as the spec words it, written apart from the deploy's own.
+    function Get-BytesPrint([byte[]]$Bytes) {
+        $stream = New-Object System.IO.MemoryStream(, $Bytes)
+        return (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    function Get-TestPrint($Dir) {
+        $root = (Get-Item -LiteralPath $Dir -Force).FullName
+        $rels = [string[]]@(Get-ChildItem -LiteralPath $root -Recurse -Force -File | Where-Object { $_.Name -cne '.DS_Store' } |
+            ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') })
+        [Array]::Sort($rels, [System.StringComparer]::Ordinal)
+        $latin1 = [System.Text.Encoding]::GetEncoding(28591)
+        $text = ""
+        foreach ($rel in $rels) {
+            $content = $latin1.GetString([System.IO.File]::ReadAllBytes((Join-Path $root $rel))).Replace("`r", "")
+            $text += "$(Get-BytesPrint ($latin1.GetBytes($content)))  $rel`n"
+        }
+        return (Get-BytesPrint ([System.Text.Encoding]::UTF8.GetBytes($text)))
+    }
+    # Every entry of an install with the content of each file.
+    function Get-State($Root) {
+        return (@(Get-ChildItem -LiteralPath $Root -Recurse -Force | Sort-Object FullName | ForEach-Object {
+            if ($_.PSIsContainer) { $_.FullName } else { "$($_.FullName) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }
+        }) -join "`n")
+    }
+    function Get-Line($File, $Name) {
+        if (-not (Test-Path $File)) { return "" }
+        return "" + (@(Get-Content -LiteralPath $File | Where-Object { $_.EndsWith(" $Name") }) | Select-Object -First 1)
+    }
+
+    # A second source: this repo with one skill and one gate changed, a skill
+    # with a dot in its name, and a published list with an older humanizer
+    # between lines that must be ignored.
+    $ksrc = Join-Path $work "ki-src"
+    & git clone -q $Source $ksrc 2>&1 | Out-Null
+    $older = Join-Path $work "older"
+    Write-File (Join-Path $older "SKILL.md") @("---", "name: humanizer", "---", "an older published version")
+    $editedCopy = Join-Path $work "edited-copy"
+    Write-File (Join-Path $editedCopy "SKILL.md") @("---", "name: humanizer", "---", "edited by hand")
+    $olderPrint = Get-TestPrint $older
+    $editedPrint = Get-TestPrint $editedCopy
+    Add-Content -LiteralPath (Join-Path $ksrc "skills\quick-fix\SKILL.md") -Value "changed in the second source"
+    Add-Content -LiteralPath (Join-Path $ksrc "agents\code-reviewer.md") -Value "changed in the second source"
+    Write-File (Join-Path $ksrc "skills\zz.dot-name\SKILL.md") @("---", "name: zz.dot-name", "---")
+    Write-File (Join-Path $ksrc "scripts\published-skills.txt") @("# fixture", "not a line", "$editedPrint humanizer and more",
+        "$editedPrint  humanizer", "$($editedPrint.ToUpperInvariant()) HUMANIZER", "$($editedPrint.Substring(1)) humanizer", "$olderPrint humanizer")
+    & git -C $ksrc add -A 2>&1 | Out-Null
+    & git -C $ksrc -c user.name=test -c user.email=test@example.invalid commit -qm second 2>&1 | Out-Null
+
+    # Deploy the second source into one home.
+    function Deploy-Second($Target, [string[]]$Extra = @()) {
+        $argList = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $DeployScript,
+            "-RepoUrl", $ksrc, "-RepoDir", (Join-Path $work "ki-cache"), "-ClaudeDirOverride", $Target) + $Extra
+        $raw = (& $shell @argList 2>&1 | Out-String)
+        $script:code = $LASTEXITCODE
+        $script:raw = $raw
+        $script:out = ($raw -replace '\s+', ' ')
+    }
+    function New-Installed($Name) { $h = New-Home $Name; Deploy $h; return $h }
+    function Edit-Skill($Target, $Name) { Add-Content -LiteralPath (Join-Path $Target "skills\$Name\SKILL.md") -Value "edited by hand" }
+    function Set-Older($Target) {
+        $at = Join-Path $Target "skills\humanizer"
+        if (Test-Path $at) { Remove-Item $at -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path (Join-Path $Target "skills") | Out-Null
+        Copy-Item -Path $older -Destination $at -Recurse -Force
+    }
+    function Test-SourceSkill($Target, $Name) {
+        return ((Get-TestPrint (Join-Path $Target "skills\$Name")) -ceq (Get-TestPrint (Join-Path $ksrc "skills\$Name")))
+    }
+
+    $script:case = "an edited skill stops the deploy"
+    $h = New-Installed "ki-stop"; Edit-Skill $h "humanizer"
+    $state = Get-State $h
+    $editedText = Get-TestPrint (Join-Path $h "skills\humanizer")
+    Deploy-Second $h
+    Check "exits 5" ($script:code -eq 5)
+    Check "names the skill" (Says "Locally edited skill 'humanizer'")
+    Check "shows how to compare" (Says "git diff --no-index")
+    Check "names -KeepLocalSkills" (Says "-KeepLocalSkills")
+    Check "names -ReplaceLocalSkills" (Says "-ReplaceLocalSkills")
+    Check "says nothing was changed" (Says "Nothing in this install was changed")
+    Check "nothing in the install is changed" ((Get-State $h) -ceq $state)
+    Deploy-Second $h @("-ForceWipe")
+    Check "a forced refresh stops too" ($script:code -eq 5)
+    Check "and changes nothing" ((Get-State $h) -ceq $state)
+    Deploy-Second $h @("-KeepLocalSkills", "-ReplaceLocalSkills")
+    Check "both switches: exits 1" ($script:code -eq 1)
+    Check "both switches: nothing is changed" ((Get-State $h) -ceq $state)
+
+    $script:case = "-KeepLocalSkills"
+    $lineBefore = Get-Line (Join-Path $h ".noe-skill-prints") "humanizer"
+    Deploy-Second $h @("-KeepLocalSkills", "-Strict")
+    Check "exits 0" ($script:code -eq 0)
+    Check "the edited skill is unchanged" ((Get-TestPrint (Join-Path $h "skills\humanizer")) -ceq $editedText)
+    Check "another skill is updated" (Holds (Join-Path $h "skills\quick-fix\SKILL.md") "changed in the second source")
+    Check "the agents are updated" (Holds (Join-Path $h "agents\code-reviewer.md") "changed in the second source")
+    Check "the summary names the kept skill" (Says "Kept as edited locally: skill 'humanizer'")
+    Check "it keeps its line of installed versions" ($lineBefore -and ((Get-Line (Join-Path $h ".noe-skill-prints") "humanizer") -ceq $lineBefore))
+    Deploy-Second $h @("-KeepLocalSkills", "-ForceWipe")
+    Check "a forced refresh exits 0" ($script:code -eq 0)
+    Check "and leaves the kept skill" ((Get-TestPrint (Join-Path $h "skills\humanizer")) -ceq $editedText)
+
+    $script:case = "-ReplaceLocalSkills"
+    Deploy-Second $h @("-ReplaceLocalSkills")
+    Check "exits 0" ($script:code -eq 0)
+    Check "reports it" (Says "Replaced skill 'humanizer', which was edited locally")
+    Check "the backup holds the edited copy" (Backup-Holds $h "edited by hand")
+    Check "the skill is the source's" (Test-SourceSkill $h "humanizer")
+    Edit-Skill $h "humanizer"
+    Deploy-Second $h @("-ReplaceLocalSkills", "-ForceWipe")
+    Check "with -ForceWipe: exits 0" ($script:code -eq 0)
+    Check "with -ForceWipe: reports it" (Says "Replaced skill 'humanizer', which was edited locally")
+    Check "with -ForceWipe: redeployed" (Test-SourceSkill $h "humanizer")
+
+    $script:case = "what the deploy records as installed"
+    $h = New-Installed "ki-prints"
+    $prints = Join-Path $h ".noe-skill-prints"
+    $recorded = @(Get-Content -LiteralPath $prints -ErrorAction SilentlyContinue | Where-Object { $_ -cmatch '^[0-9a-f]{64} ' })
+    Check "a line for every installed skill" ($recorded.Count -eq @(Get-ChildItem -LiteralPath (Join-Path $h "skills") -Directory -Force).Count)
+    $line = Get-Line $prints "release-cycle"
+    Check "the line is the fingerprint of the folder" ($line -ceq "$(Get-TestPrint (Join-Path $h 'skills\release-cycle')) release-cycle")
+    $listFile = Join-Path $PSScriptRoot "published-skills.txt"
+    Check "and the generated list holds it" ($line -and (@(Get-Content -LiteralPath $listFile) -ccontains $line))
+
+    $script:case = "an older published version"
+    Set-Older $h
+    Deploy-Second $h
+    Check "is replaced without a stop" ($script:code -eq 0)
+    Check "silently" (-not (Says "Replaced "))
+    Check "with the source's" (Test-SourceSkill $h "humanizer")
+    $h = New-Home "ki-older-unnamed"; Set-Older $h
+    Write-File (Join-Path $h "skills\humanizer\.DS_Store") @("finder")
+    Deploy-Second $h
+    Check "one no deploy recorded is adopted: exits 0" ($script:code -eq 0)
+    Check "and silently" (-not (Says "Replaced "))
+    Check "and is now the source's" (Holds (Join-Path $h "skills\humanizer\SKILL.md") "name: humanizer")
+
+    $script:case = "the version the last deploy installed"
+    $h = New-Installed "ki-last"
+    Write-File (Join-Path $h "skills\humanizer\SKILL.md") @("from an unreleased branch")
+    Write-File (Join-Path $h "skills\humanizer\dropped.md") @("a file that version had")
+    Write-File (Join-Path $h ".noe-skill-prints") @("$(Get-TestPrint (Join-Path $h 'skills\humanizer')) humanizer")
+    Deploy $h
+    Check "is replaced without a stop" ($script:code -eq 0)
+    Check "no file of it stays" (-not (Has (Join-Path $h "skills\humanizer\dropped.md")))
+
+    $script:case = "garbled lists"
+    $h = New-Installed "ki-garbled"
+    Copy-Item -LiteralPath (Join-Path $editedCopy "SKILL.md") -Destination (Join-Path $h "skills\humanizer\SKILL.md") -Force
+    Write-File (Join-Path $h ".noe-skill-prints") @("rubbish", $editedPrint, "$editedPrint humanizer trailing", "x$editedPrint humanizer")
+    Deploy-Second $h
+    Check "bad lines are ignored and the edit still stops" ($script:code -eq 5)
+
+    $script:case = "your own skill with our name, never deployed"
+    $h = New-Home "ki-own"; Write-File (Join-Path $h "skills\humanizer\SKILL.md") @("my own humanizer")
+    $state = Get-State $h
+    Deploy $h
+    Check "exits 5" ($script:code -eq 5)
+    Check "nothing is changed or added" ((Get-State $h) -ceq $state)
+    Deploy $h @("-KeepLocalSkills")
+    Check "kept: exits 0" ($script:code -eq 0)
+    Check "kept: left as it is" (Holds (Join-Path $h "skills\humanizer\SKILL.md") "my own humanizer")
+    $claimed = @(Get-Content -LiteralPath (Join-Path $h ".noe-manifest-skills") -ErrorAction SilentlyContinue)
+    Check "kept: the manifest does not claim it" ($claimed.Count -gt 0 -and $claimed -cnotcontains "humanizer")
+
+    $script:case = "what counts as an edit"
+    $h = New-Installed "ki-edges"; $s = Join-Path $h "skills\release-cycle"
+    foreach ($f in @((Join-Path $s "SKILL.md"), (Join-Path $h "skills\humanizer\SKILL.md"))) {
+        # Whichever line ending the checkout has, the copy gets the other.
+        $text = [System.IO.File]::ReadAllText($f)
+        $text = if ($text.Contains("`r")) { $text.Replace("`r", "") } else { $text.Replace("`n", "`r`n") }
+        [System.IO.File]::WriteAllText($f, $text, (New-Object System.Text.UTF8Encoding($false)))
+    }
+    Write-File (Join-Path $s ".DS_Store") @("finder")
+    Deploy $h
+    Check "line endings and .DS_Store are not" ($script:code -eq 0)
+    Write-File (Join-Path $s "added.md") @("mine")
+    Deploy $h
+    Check "an added file is" ($script:code -eq 5)
+    Remove-Item (Join-Path $s "added.md"), (Join-Path $s "SKILL.md") -Force
+    Deploy $h
+    Check "a deleted file is" ($script:code -eq 5)
+    Deploy $h @("-ReplaceLocalSkills")
+    $outside = Join-Path $work "ki-outside"
+    Write-File (Join-Path $outside "target.md") @("outside")
+    New-Junction (Join-Path $s "linked") $outside
+    Deploy $h
+    Check "a link inside the skill is" ($script:code -eq 5)
+    Deploy $h @("-ReplaceLocalSkills")
+    Check "replacing it exits 0" ($script:code -eq 0)
+    Check "nothing is written through it" (@(Get-ChildItem -LiteralPath $outside -Force).Count -eq 1 -and (Holds (Join-Path $outside "target.md") "outside"))
+    Check "and the link is gone" (-not (Has (Join-Path $s "linked")))
+    $h = New-Home "ki-dot"; Deploy-Second $h; Edit-Skill $h "zz.dot-name"
+    Deploy-Second $h
+    Check "a name with a dot and a dash: exits 5" ($script:code -eq 5)
+    Check "and is named" (Says "Locally edited skill 'zz.dot-name'")
+    Deploy-Second $h @("-KeepLocalSkills")
+    Check "and can be kept" (Holds (Join-Path $h "skills\zz.dot-name\SKILL.md") "edited by hand")
+
+    $script:case = "two installs, one with an edited skill"
+    $h = New-Installed "ki-two-a"; Edit-Skill $h "humanizer"; $h2 = New-Home "ki-two-b"
+    Deploy-Many @($h, $h2)
+    Check "exits 5" ($script:code -eq 5)
+    Check "the other one is deployed" (Has (Join-Path $h2 "skills\release-cycle\SKILL.md"))
+    Check "the edited one is left" (Holds (Join-Path $h "skills\humanizer\SKILL.md") "edited by hand")
+
 } finally {
     Remove-Junctions $work
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue

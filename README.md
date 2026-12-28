@@ -11,7 +11,7 @@ Take work from concept to production with skills loaded on demand and roles writ
 [![Agents](https://img.shields.io/badge/agents-2-blueviolet?style=for-the-badge&logo=robot&logoColor=white)](docs/rules/delegation.md)
 [![Skills](https://img.shields.io/badge/skills-35-green?style=for-the-badge&logo=bookopen&logoColor=white)](SKILLS.md)
 [![License](https://img.shields.io/badge/license-MIT-orange?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE.md)
-[![Version](https://img.shields.io/badge/version-5.2.0-red?style=for-the-badge&logo=semanticrelease&logoColor=white)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-5.3.0-red?style=for-the-badge&logo=semanticrelease&logoColor=white)](CHANGELOG.md)
 [![Opus](https://img.shields.io/badge/Claude_Opus-5.6-9B59B6?style=for-the-badge&logo=anthropic&logoColor=white)](https://platform.claude.com/docs/en/models/opus-5-6/overview)
 [![Sonnet](https://img.shields.io/badge/Claude_Sonnet-5.6-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://platform.claude.com/docs/en/models/sonnet-5-6/overview)
 [![Haiku](https://img.shields.io/badge/Claude_Haiku-5.5-2E86C1?style=for-the-badge&logo=anthropic&logoColor=white)](https://www.anthropic.com/claude-haiku-5-5)
@@ -136,6 +136,8 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy_agents.ps1
 A plugin that shares more than five names is reported in one line, since that usually means a second copy of this toolkit. Add `--strict` (`-Strict` on Windows) to exit with code 3 when anything is found. Test the scripts with `bash scripts/test-deploy.sh` or `scripts\test-deploy.ps1`; both use throwaway directories.
 
 **More than one install.** Repeat `--claude-dir <dir>` or use `--all-homes` to deploy to several installs in one run; the overlap total covers all of them. In PowerShell, pass the list through `-Command`, because `-File` hands it over as one string: `powershell -NoProfile -ExecutionPolicy Bypass -Command "& .\scripts\deploy_agents.ps1 -ClaudeDirOverride 'C:\a\.claude','D:\b\.claude'; exit $LASTEXITCODE"` (the `exit` keeps the script's exit code). Run as root on Linux or macOS, an install that belongs to another account is deployed *as that account* (`runuser`, `sudo` or `setpriv`), with a clean environment and without root's terminal, so root never writes into a home it does not own. An install that cannot be handed over, or that sits below a folder other accounts can write to (a Windows drive seen from WSL, for example), is not deployed; the others still are, and the run ends with exit code 4. On Windows there is no hand-over: an elevated run deploys only inside your own profile and skips any other install (exit code 4). Run the script as that account, without elevation.
+
+**Skills you edited yourself.** Before a deploy changes an install, it compares each installed skill that carries one of our names with the source, with every published version and with what the last deploy wrote there. A skill that matches none of them was edited on that machine. That install is then left untouched, the run names the skills and ends with exit code 5; other installs in the same run are still deployed. Choose one: `--keep-local-skills` (`-KeepLocalSkills`) deploys everything else and leaves those skills as they are, or `--replace-local-skills` (`-ReplaceLocalSkills`) backs them up and installs ours. `--force-wipe` alone does not override the stop. A link or other special file inside a skill counts as an edit.
 
 #### Plugin Installation (Alternative)
 
@@ -333,7 +335,7 @@ The deploy script auto-detects and offers to configure these official Anthropic 
 |:---|:---|
 | security-audit | OWASP Top 10 checklist |
 | semgrep-sast | SAST scanning + MCP plugin |
-| pipeline-quality | Universal quality gate — lint, types, build, 3-part security gate, tests, happy/non-happy/edge matrix, dead code, dep audit, simplify + severity-rated review. Stops before git |
+| pipeline-quality | Universal quality gate — lint, types, build, 4-part security gate (reviewer hook, Semgrep, reasoning pass, gitleaks), tests, happy/non-happy/edge matrix, dead code, dep audit, simplify + severity-rated review. Stops before git |
 | pipeline-full-build-cloud | Standalone release chain for web/API apps on a VPS or container platform — failsafe backup with remote DB dump, quality gate, container build with SBOM and CVE gate, staging validation against a restored production schema, deploy over SSH, production smoke, one-command rollback, app-scoped cleanup |
 | pipeline-full-build-desktop | Standalone release chain for installable desktop apps — failsafe backup, quality gate, native module rebuilds against the Electron ABI, code signing and notarization, packaged-binary launch/offline/clean-VM validation, staged update-feed publish, telemetry gate, local cleanup |
 | github-actions | CI/CD templates |
@@ -459,7 +461,7 @@ If you find this project useful:
 
 <div align="center">
 
-**Nation of Elites v5.2.0** -- Claude Opus 5.6 + Sonnet 5.6 + Haiku 5.5 | 2 Agents | 35 Skills | Council of Experts | Claude Code + Cowork | Dynamic Workflows | /loop Recurring Tasks | Task Budgets | Adaptive Thinking | Official Plugins | Agent Teams | Semgrep SAST
+**Nation of Elites v5.3.0** -- Claude Opus 5.6 + Sonnet 5.6 + Haiku 5.5 | 2 Agents | 35 Skills | Council of Experts | Claude Code + Cowork | Dynamic Workflows | /loop Recurring Tasks | Task Budgets | Adaptive Thinking | Official Plugins | Agent Teams | Semgrep SAST
 
 *[Yassine Boumiza](https://boumiza.com)*
 

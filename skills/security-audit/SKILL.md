@@ -414,4 +414,4 @@ def fetch_url(user_url):
 
 - `/semgrep-sast` — automated SAST scanning via the Semgrep MCP plugin
 - `/silent-failure-audit` — swallowed errors, hardcoded status, no-op handlers
-- `/pipeline-quality` step 4 — the three-part security gate this skill feeds
+- `/pipeline-quality` step 4 — the four-part security gate this skill feeds

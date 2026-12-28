@@ -64,12 +64,32 @@
     deploy had to replace (backed up first). Without -Strict these are warnings.
     Another plugin's agent that shares a name is only a note, not an overlap.
 
+.PARAMETER KeepLocalSkills
+    Leave locally edited skills as they are and deploy everything else. They are
+    also exempt from -ForceWipe. A skill the toolkit no longer ships is still
+    removed, after the backup of the skills folder.
+
+.PARAMETER ReplaceLocalSkills
+    Back each locally edited skill up, then replace it. Not together with
+    -KeepLocalSkills.
+
 .NOTES
+    Locally edited skills: a skill folder in an install is locally edited when
+    its content is none of: the version being deployed, a version this toolkit
+    has published (scripts/published-skills.txt in the source), or the version
+    the last deploy installed there (.noe-skill-prints in the install). Line
+    endings and .DS_Store, Thumbs.db and desktop.ini do not count. An install
+    that holds one is not deployed: nothing in it is changed, the other installs
+    still are, and the run ends with exit code 5, unless -KeepLocalSkills or
+    -ReplaceLocalSkills is given. -ForceWipe alone does not override this.
+
     Exit codes: 0 done; 2 an install failed validation; 1 a backup could not be written for an install (the
     others are still deployed) or the run stopped on an error; 3 -Strict found
     overlaps; 4 an elevated run skipped an install it was asked to deploy to.
     An elevated run skips an install outside your own profile, or one reached
     through a junction or link.
+    5 an install was not deployed because it holds locally edited skills. When
+    installs fail for different reasons, the first failure decides the code.
 
 .EXAMPLE
     .\deploy_agents.ps1
@@ -86,10 +106,17 @@ param(
     [switch]$ListHomes,
     [switch]$ForceWipe,
     [switch]$WithOfficialSkills,
-    [switch]$Strict
+    [switch]$Strict,
+    [switch]$KeepLocalSkills,
+    [switch]$ReplaceLocalSkills
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($KeepLocalSkills -and $ReplaceLocalSkills) {
+    Write-Host "Use -KeepLocalSkills or -ReplaceLocalSkills, not both."
+    exit 1
+}
 
 # The project the deploy was started from, whose CLAUDE.md is looked at.
 $StartDir = (Get-Location -PSProvider FileSystem).ProviderPath
@@ -189,6 +216,7 @@ function Set-TargetPaths($Path) {
     # purge its own stale output without deleting anything the user put there.
     $script:ManifestAgents = Join-Path $script:ClaudeDir ".noe-manifest-agents"
     $script:ManifestSkills = Join-Path $script:ClaudeDir ".noe-manifest-skills"
+    $script:SkillPrints    = Join-Path $script:ClaudeDir ".noe-skill-prints"
     $script:BackupRoot     = Join-Path $script:ClaudeDir "backups"
 }
 
@@ -502,12 +530,14 @@ function Copy-Tree($Source, $Destination) {
 
 # A copy writes through a link in its way, so a link that sits where the source
 # has something is removed first, as a link.
-function Remove-LinksInTheWay($Source, $Destination, $What, [switch]$FoldersOnly) {
+function Remove-LinksInTheWay($Source, $Destination, $What, [switch]$FoldersOnly, [string[]]$Skip = @()) {
     if (-not (Test-Path -LiteralPath $Source)) { return }
     # Parents come first, so nothing is looked at through a link.
     foreach ($item in @(Get-TreeItems $Source)) {
         if ($FoldersOnly -and -not $item.PSIsContainer) { continue }
         $rel = $item.RelativePath
+        # A top-level entry that is left as it is, with all it holds.
+        if ($Skip -contains ($rel -split '[\\/]')[0]) { continue }
         $there = Join-Path $Destination $rel
         if (Test-IsLink $there) {
             Remove-Link $there
@@ -595,6 +625,102 @@ function Test-ManagedPath($Rel, [switch]$NameOnly) {
     return $ok
 }
 
+# --- Locally edited skills ---
+# The fingerprint of a skill folder is the SHA-256 of one "<sha256>  <path>"
+# line per file, sorted by path in byte order, each file hashed without its CR
+# bytes. deploy_agents.sh and gen-published-skills.sh compute the same.
+function Get-BytesHash([byte[]]$Bytes) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return [System.BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
+
+# $null when the folder has no fingerprint: it holds a link, or something in it
+# cannot be read. Files and folders are the only other things here.
+function Get-SkillPrint($Dir) {
+    try {
+        $root = Get-Item -LiteralPath $Dir -Force -ErrorAction Stop
+        if ((Test-LinkItem $root) -or -not $root.PSIsContainer) { return $null }
+        $latin1 = [System.Text.Encoding]::GetEncoding(28591)   # one character per byte
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        # Keyed by the bytes of the path, so that the order is byte order.
+        $lines = New-Object 'System.Collections.Generic.SortedDictionary[string,string]' ([System.StringComparer]::Ordinal)
+        $pending = New-Object System.Collections.Generic.Stack[object]
+        $pending.Push(@($root.FullName, ""))
+        while ($pending.Count -gt 0) {
+            $folder, $prefix = $pending.Pop()
+            foreach ($item in @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop)) {
+                if (Test-LinkItem $item) { return $null }
+                $rel = $prefix + $item.Name
+                if ($item.PSIsContainer) { $pending.Push(@($item.FullName, "$rel/")); continue }
+                if (@('.DS_Store', 'Thumbs.db', 'desktop.ini') -ccontains $item.Name) { continue }
+                $text = $latin1.GetString([System.IO.File]::ReadAllBytes($item.FullName)).Replace("`r", "")
+                $lines.Add([System.BitConverter]::ToString($utf8.GetBytes($rel)), "$(Get-BytesHash ($latin1.GetBytes($text)))  $rel`n")
+            }
+        }
+        return (Get-BytesHash ($utf8.GetBytes((-join @($lines.Values)))))
+    } catch { return $null }
+}
+
+# The well-formed lines of a list of fingerprints. Anything else is ignored.
+function Get-PrintLines($Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
+    return @(Get-Content -LiteralPath $Path -ErrorAction SilentlyContinue |
+        Where-Object { $_ -cmatch '\A[0-9a-f]{64} [A-Za-z0-9._-]+\z' })
+}
+
+# The names of this install's locally edited skills. Reads only.
+function Find-LocalEdits {
+    if (-not ((Test-Path -LiteralPath $SkillsSrc) -and (Test-Path -LiteralPath $SkillsDst -PathType Container))) { return @() }
+    $known = @(Get-PrintLines (Join-Path (Join-Path $RepoDir "scripts") "published-skills.txt")) +
+        @(Get-PrintLines $SkillPrints)
+    $edited = @()
+    foreach ($name in @(Get-TopLevelNames $SkillsSrc)) {
+        $source = Join-Path $SkillsSrc $name
+        $existing = Join-Path $SkillsDst $name
+        if (-not (Test-Path -LiteralPath $source -PathType Container)) { continue }
+        # A link, or a file where the folder goes, is dealt with where skills are copied.
+        if ((Test-IsLink $existing) -or -not (Test-Path -LiteralPath $existing -PathType Container)) { continue }
+        $print = Get-SkillPrint $existing
+        if ($print -and (($print -ceq (Get-SkillPrint $source)) -or ($known -ccontains "$print $name"))) { continue }
+        $edited += $name
+    }
+    return $edited
+}
+
+function Show-LocalEdits {
+    $from = $SkillsSrc
+    # A private clone is removed when the run ends.
+    if ($script:PrivateCache -and (Test-UnderFolder $SkillsSrc $script:PrivateCache)) { $from = "<a clone of the source>\skills" }
+    Write-Warn "Not deployed: $ClaudeDir holds skills that were edited locally. Nothing in this install was changed."
+    foreach ($name in $script:LocalEdited) {
+        Write-Warn "Locally edited skill '$name'. To see the difference:"
+        Write-Host "      git diff --no-index `"$(Join-Path $from $name)`" `"$(Join-Path $SkillsDst $name)`""
+    }
+    Write-Info "To keep them as they are and deploy everything else, run again with -KeepLocalSkills"
+    Write-Info "To back them up and replace them, run again with -ReplaceLocalSkills"
+}
+
+# What this deploy installed, so that the next one knows it is no local edit.
+# A kept skill keeps the line it had.
+function Write-SkillPrints($Names) {
+    $old = @(Get-PrintLines $SkillPrints)
+    $lines = @()
+    foreach ($name in $Names) {
+        $source = Join-Path $SkillsSrc $name
+        if (-not (Test-Path -LiteralPath $source -PathType Container)) { continue }
+        if ($KeepLocalSkills -and ($script:LocalEdited -contains $name)) {
+            $lines += @($old | Where-Object { ($_ -split ' ')[1] -ceq $name } | Select-Object -First 1)
+        } else {
+            $print = Get-SkillPrint $source
+            if ($print) { $lines += "$print $name" }
+        }
+    }
+    # A link is removed as a link, so nothing is written through it.
+    if (Test-IsLink $SkillPrints) { Remove-Link $SkillPrints }
+    Write-Manifest $SkillPrints $lines
+}
+
 # --- Overlap check ---
 # A deploy that copies cleanly can still leave a mess: the same skill listed
 # twice, or two things answering to one name. This looks for every overlap that
@@ -611,6 +737,9 @@ $script:OverlapTotal    = 0     # every target of this run
 $script:SkippedTargets  = @()   # installs this run refused to write to
 $script:DeployedTargets = @()   # installs this run deployed to
 $script:BackupFailures  = 0     # installs given up because a backup failed
+$script:BlockedTargets  = @()   # installs left alone: they hold locally edited skills
+$script:KeptSkills      = @()   # skills left as they were, every install of this run
+$script:LocalEdited     = @()   # this install's locally edited skills
 # Elevated in fact, not only assumed so by the tests.
 $script:ReallyElevated = ([System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
 # NOE_ASSUME_ELEVATED=1 lets the tests reach the elevated rule; it can only add refusals.
@@ -806,7 +935,7 @@ function Get-SkipReason($Target) {
     if (-not (Test-InOwnProfile $full)) { return "this run is elevated and $full is outside your own profile" }
     # What an unelevated process could have planted: a write or a delete would
     # follow it to files that only an elevated run can change.
-    $paths = @($full) + @('agents', 'skills', 'backups', '.noe-manifest-agents', '.noe-manifest-skills' |
+    $paths = @($full) + @('agents', 'skills', 'backups', '.noe-manifest-agents', '.noe-manifest-skills', '.noe-skill-prints' |
         ForEach-Object { Join-Path $full $_ })
     foreach ($path in $paths) {
         $link = Get-LinkOnTheWay $path
@@ -1368,6 +1497,15 @@ $script:OurAgentNames = @(Get-ChildItem -Path $AgentsSrc -Recurse -Filter "*.md"
     ForEach-Object { Get-FrontmatterName $_.FullName } | Where-Object { $_ })
 Write-Banner "Target: $script:ClaudeDir"
 
+# Before anything in this install is changed.
+$script:LocalEdited = @(Find-LocalEdits)
+if ($script:LocalEdited.Count -gt 0 -and -not $KeepLocalSkills -and -not $ReplaceLocalSkills) {
+    Show-LocalEdits
+    $script:BlockedTargets += $TargetDir
+    Add-RunFailure 5
+    return
+}
+
 # --- 2. Sanitize (data-safe) ---
 Write-Banner "Sanitizing Workspace (data-safe)"
 
@@ -1404,6 +1542,8 @@ if ($ForceWipe) {
     if ($wipeSkills) {
         foreach ($name in $managedSkills) {
             if (-not (Test-ManagedPath $name -NameOnly)) { continue }
+            # Kept, or backed up and replaced where skills are copied.
+            if ($script:LocalEdited -contains $name) { continue }
             $target = Join-Path $SkillsDst $name
             if (Test-Path $target) { Remove-Tree $target }
         }
@@ -1528,14 +1668,25 @@ if (Test-Path $SkillsSrc) {
         }
     }
 
-    # A skill already at one of our names that no earlier deploy recorded is
-    # someone else's: yours, or another tool's. An identical copy is adopted
-    # silently. A different one is backed up, replaced whole, and reported.
+    # What stands at one of our names. A link or a file is someone else's; a
+    # folder was judged by Find-LocalEdits before anything was changed.
     $recordedSkills = $previousSkills
     if (-not $recordedSkills) { $recordedSkills = @() }
+    $keptNames = @()
+    $manifestNames = @()
     foreach ($name in $newSkillList) {
         if ($name -match '[\\/]') { continue }
         $existing = Join-Path $SkillsDst $name
+        $edited = $script:LocalEdited -contains $name
+        if ($edited -and $KeepLocalSkills) {
+            $keptNames += $name
+            Write-Info "Left as it is (edited locally): skill '$name'"
+            $script:KeptSkills += "skill '$name' in $SkillsDst"
+            # The manifest claims it only if an earlier deploy did.
+            if ($recordedSkills -contains $name) { $manifestNames += $name }
+            continue
+        }
+        $manifestNames += $name
         if (Test-IsLink $existing) {
             # A link is removed as a link, so nothing is written through it.
             Remove-Link $existing
@@ -1543,22 +1694,30 @@ if (Test-Path $SkillsSrc) {
             continue
         }
         if (-not (Test-Path $existing)) { continue }
-        if (Test-Path $existing -PathType Container) {
-            if ($recordedSkills -contains $name) { continue }
-            if (Test-SameTree (Join-Path $SkillsSrc $name) $existing) { continue }
+        $source = Join-Path $SkillsSrc $name
+        if ((Test-Path $existing -PathType Container) -and (Test-Path -LiteralPath $source -PathType Container) -and -not $edited) {
+            # The source's version or one known to be the toolkit's. One that
+            # differs goes whole, so that no file of an older version stays.
+            if (-not (Test-SameTree $source $existing) -and (Get-SkillPrint $existing)) { Remove-Tree $existing }
+            continue
         }
         Backup-Path $existing "skill-replaced-$name"
         Remove-Tree $existing
-        $script:ForeignReplaced += "skill '$name', which no earlier deploy installed (your copy is in $BackupRoot)"
+        $why = if ($recordedSkills -contains $name) { "which was edited locally" } else { "which no earlier deploy installed" }
+        $script:ForeignReplaced += "skill '$name', $why (your copy is in $BackupRoot)"
     }
 
     Write-Info "Installing custom Nation of Elites skills"
     if (-not (Test-Path $SkillsDst)) {
         New-Item -ItemType Directory -Force -Path $SkillsDst | Out-Null
     }
-    Remove-LinksInTheWay $SkillsSrc $SkillsDst "skill entry"
-    Copy-Item -Path (Join-Path $SkillsSrc "*") -Destination $SkillsDst -Recurse -Force
-    Write-Manifest $ManifestSkills $newSkillList
+    Remove-LinksInTheWay $SkillsSrc $SkillsDst "skill entry" -Skip $keptNames
+    foreach ($name in $newSkillList) {
+        if ($keptNames -contains $name) { continue }
+        Copy-Item -LiteralPath (Join-Path $SkillsSrc $name) -Destination $SkillsDst -Recurse -Force
+    }
+    Write-Manifest $ManifestSkills $manifestNames
+    Write-SkillPrints $newSkillList
     Write-Ok "Custom skills installed"
 } else {
     Write-Info "No custom skills found (optional)"
@@ -1917,6 +2076,7 @@ if ($providers.Count -eq 0) {
 Write-Banner "Installation Complete"
 Write-Host ""
 foreach ($t in $script:DeployedTargets) { Write-Info "Deployed: $t (agents and skills)" }
+foreach ($kept in $script:KeptSkills) { Write-Warn "Kept as edited locally: $kept" }
 Write-Info "Claude Code version: $ClaudeVersionStatus"
 Write-Info "Provider model pins: $ProviderPinStatus"
 if ($script:OverlapTotal -eq 0) {
@@ -1933,7 +2093,7 @@ Write-Host ""
 if ($script:SkippedTargets.Count -gt 0) {
     Write-Host "Not deployed (see `"Skipped`" above): $($script:SkippedTargets -join '; ')"
 }
-if ($script:BackupFailures -gt 0) {
+if ($script:BackupFailures -gt 0 -or $script:BlockedTargets.Count -gt 0) {
     Write-Host "Not every install was deployed: see `"Not deployed`" above"
 }
 if ($script:RunFailure -ne 0) { exit $script:RunFailure }
