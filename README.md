@@ -2,7 +2,7 @@
 
 # Claude Code Agents - Team Nation of Elites
 
-<img src="banner_v2.jpeg" alt="Nation of Elites Banner" width="600"/>
+<img src="assets/banner.jpg" alt="Nation of Elites: a skills-first toolkit for Claude Code. One session coordinates, built-in agents work from a brief, and two independent gates review before merge." width="820"/>
 
 **A coordinator, briefed workers, two independent review gates and 35 skills for Claude Code.**
 
@@ -12,13 +12,12 @@ Take work from concept to production with skills loaded on demand and roles writ
 [![Skills](https://img.shields.io/badge/skills-35-green?style=for-the-badge&logo=bookopen&logoColor=white)](SKILLS.md)
 [![License](https://img.shields.io/badge/license-MIT-orange?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE.md)
 [![Version](https://img.shields.io/badge/version-5.3.0-red?style=for-the-badge&logo=semanticrelease&logoColor=white)](CHANGELOG.md)
-[![Opus](https://img.shields.io/badge/Claude_Opus-5.6-9B59B6?style=for-the-badge&logo=anthropic&logoColor=white)](https://platform.claude.com/docs/en/models/opus-5-6/overview)
-[![Sonnet](https://img.shields.io/badge/Claude_Sonnet-5.6-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://platform.claude.com/docs/en/models/sonnet-5-6/overview)
-[![Haiku](https://img.shields.io/badge/Claude_Haiku-5.5-2E86C1?style=for-the-badge&logo=anthropic&logoColor=white)](https://www.anthropic.com/claude-haiku-5-5)
+[![Models](https://img.shields.io/badge/models-opus_|_sonnet_|_haiku-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](#models)
+[![Tests](https://img.shields.io/github/actions/workflow/status/advisely/claude-code-agents-team-nation-of-elites/tests.yml?branch=main&style=for-the-badge&label=tests)](https://github.com/advisely/claude-code-agents-team-nation-of-elites/actions/workflows/tests.yml)
 
 *Created by [Yassine Boumiza](https://boumiza.com)*
 
-[Quick Start](#quick-start) | [How It Works](#how-it-works) | [Skills](#agent-skills-system) | [Docs](#documentation) | [Contributing](#contributing)
+[Quick Start](#quick-start) | [How It Works](#how-it-works) | [What You Get](#what-you-get) | [Skills](#agent-skills-system) | [Docs](#documentation) | [Contributing](#contributing)
 
 </div>
 
@@ -29,184 +28,6 @@ Take work from concept to production with skills loaded on demand and roles writ
 A capable model still needs the right knowledge for the task, a clear brief when work is delegated, and a second pair of eyes before a merge.
 
 **Nation of Elites provides those.** Skills carry framework and domain knowledge, a short delegation rule says how to brief built-in agents, and two report-only agents review code and security with project memory.
-
----
-
-## Platform Compatibility
-
-Agents are platform-independent `.md` files -- they work identically on **Windows**, **Linux**, **macOS**, and **WSL2**.
-
-| Interface | Supported | Config Path |
-|:---|:---:|:---|
-| Claude Code CLI (terminal) | Yes | `~/.claude/agents/` |
-| VS Code + Claude Code extension | Yes | `~/.claude/agents/` |
-| JetBrains + Claude Code extension | Yes | `~/.claude/agents/` |
-
----
-
-## Quick Start
-
-Get your AI workforce operational in under one minute.
-
-### Prerequisites
-
-| Platform | Requirement |
-|:---|:---|
-| **Windows** | [Git for Windows](https://git-scm.com/downloads/win) |
-| **Linux / WSL2** | `git`, `rsync` |
-| **macOS** | `git` (included with Xcode CLI tools). Not tested since v5.3.0 |
-
-### Step 1: Install Claude Code
-
-<details>
-<summary><strong>Linux / macOS / WSL2</strong></summary>
-
-```bash
-# npm (if Node.js is installed)
-npm install -g @anthropic-ai/claude-code
-
-# Or use the official installer
-curl -fsSL https://claude.ai/install.sh | sh
-```
-
-</details>
-
-<details>
-<summary><strong>Windows (native)</strong></summary>
-
-```powershell
-# PowerShell (recommended)
-irm https://claude.ai/install.ps1 | iex
-
-# Or via WinGet
-winget install Anthropic.ClaudeCode
-```
-
-**Git for Windows is required.** If using a portable Git, set:
-
-```powershell
-$env:CLAUDE_CODE_GIT_BASH_PATH = "C:\Program Files\Git\bin\bash.exe"
-```
-
-</details>
-
-Verify with `claude doctor`.
-
-### Step 2: Deploy the Agents
-
-#### Automated Deployment (Recommended)
-
-<details>
-<summary><strong>Linux / macOS / WSL2 (Bash)</strong></summary>
-
-```bash
-git clone https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
-cd claude-code-agents-team-nation-of-elites
-bash scripts/deploy_agents.sh
-```
-
-**Done!** The two gate agents are now in `~/.claude/agents/` and the skills in `~/.claude/skills/`.
-
-**WSL2 note:** The path `~/.claude` appears in Windows Explorer as `\\wsl.localhost\Ubuntu\home\<USER>\.claude`.
-
-</details>
-
-<details>
-<summary><strong>Windows (PowerShell)</strong></summary>
-
-```powershell
-git clone https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
-cd claude-code-agents-team-nation-of-elites
-powershell -ExecutionPolicy Bypass -File scripts\deploy_agents.ps1
-```
-
-**Done!** The two gate agents are now in `%USERPROFILE%\.claude\agents\` and the skills in `%USERPROFILE%\.claude\skills\`.
-
-</details>
-
-**Every deploy ends with an overlap check.** It reports, and deletes nothing:
-
-| It finds | What it tells you |
-|:---|:---|
-| This repo also installed as the `noe` plugin | Every skill and both agents are listed twice, and for which project. Keep one install method |
-| Another installed plugin with a skill, command or agent of the same name, unless `settings.json` disables it | Which plugin, which name, and the project it is installed for |
-| Your own `~/.claude/commands/<name>.md` named like a skill | `/name` is ambiguous |
-| A same-named skill or agent file the deploy did not install | It was backed up to `~/.claude/backups` before being replaced. A link is replaced without touching what it points to |
-
-A plugin that shares more than five names is reported in one line, since that usually means a second copy of this toolkit. Add `--strict` (`-Strict` on Windows) to exit with code 3 when anything is found. Test the scripts with `bash scripts/test-deploy.sh` or `scripts\test-deploy.ps1`; both use throwaway directories.
-
-**More than one install.** Repeat `--claude-dir <dir>` or use `--all-homes` to deploy to several installs in one run; the overlap total covers all of them. In PowerShell, pass the list through `-Command`, because `-File` hands it over as one string: `powershell -NoProfile -ExecutionPolicy Bypass -Command "& .\scripts\deploy_agents.ps1 -ClaudeDirOverride 'C:\a\.claude','D:\b\.claude'; exit $LASTEXITCODE"` (the `exit` keeps the script's exit code). Run as root on Linux or macOS, an install that belongs to another account is deployed *as that account* (`runuser`, `sudo` or `setpriv`), with a clean environment and without root's terminal, so root never writes into a home it does not own. An install that cannot be handed over, or that sits below a folder other accounts can write to (a Windows drive seen from WSL, for example), is not deployed; the others still are, and the run ends with exit code 4. On Windows there is no hand-over: an elevated run deploys only inside your own profile and skips any other install (exit code 4). Run the script as that account, without elevation.
-
-**Skills you edited yourself.** Before a deploy changes an install, it compares each installed skill that carries one of our names with the source, with every published version and with what the last deploy wrote there. A skill that matches none of them was edited on that machine. That install is then left untouched, the run names the skills and ends with exit code 5; other installs in the same run are still deployed. Choose one: `--keep-local-skills` (`-KeepLocalSkills`) deploys everything else and leaves those skills as they are, or `--replace-local-skills` (`-ReplaceLocalSkills`) backs them up and installs ours. `--force-wipe` alone does not override the stop. A link or other special file inside a skill counts as an edit.
-
-#### Plugin Installation (Alternative)
-
-Nation of Elites is a third-party plugin, so you add its marketplace first, then install from it (two steps):
-
-```bash
-# 1. Register this repo as a marketplace
-/plugin marketplace add advisely/claude-code-agents-team-nation-of-elites
-
-# 2. Install the plugin from it
-/plugin install noe@noe
-```
-
-The two gate agents become available as `noe:code-reviewer` and `noe:cyber-sentinel`, plus the 35 skills.
-
-To hack on the plugin locally without installing, load it straight from a clone:
-
-```bash
-git clone https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
-claude --plugin-dir ./claude-code-agents-team-nation-of-elites
-```
-
-#### Manual Installation
-
-<details>
-<summary><strong>Linux / macOS / WSL2</strong></summary>
-
-```bash
-git clone https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
-cd claude-code-agents-team-nation-of-elites
-mkdir -p ~/.claude/agents ~/.claude/skills
-cp agents/*.md ~/.claude/agents/
-cp -r skills/* ~/.claude/skills/
-```
-
-</details>
-
-<details>
-<summary><strong>Windows (PowerShell)</strong></summary>
-
-```powershell
-git clone https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
-cd claude-code-agents-team-nation-of-elites
-New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.claude\agents", "$env:USERPROFILE\.claude\skills" | Out-Null
-Copy-Item -Force agents\*.md "$env:USERPROFILE\.claude\agents\"
-Copy-Item -Recurse -Force skills\* "$env:USERPROFILE\.claude\skills\"
-```
-
-</details>
-
-### Using the Agents
-
-The main session does the work, loads skills as needed, and calls a gate when you want an independent read.
-
-```bash
-cd my-project
-
-# Run the full quality gate on the current diff
-claude "/pipeline-quality"
-
-# Convene a panel of lenses on a design before building it
-claude "/council-of-experts audit docs/payment-spec.md"
-
-# Run one release from the roadmap with a scope lock
-claude "/release-cycle"
-
-# Independent review: spawns code-reviewer
-claude "review this diff"
-```
 
 ---
 
@@ -236,48 +57,258 @@ Full rules: [docs/rules/delegation.md](docs/rules/delegation.md).
 
 ---
 
-## Key Capabilities
+## What You Get
 
-### Claude Agent SDK Features
-
-| Feature | Description |
+| | What it does |
 |:---|:---|
-| **[Claude Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview)** | `opus` alias resolves to `claude-opus-5-6` (Claude Code v2.1.354+, Anthropic API; released 2026-12-21). Long-running agentic coding and knowledge work at $4/$20 per Mtok, 1M context, 128K output. Thinking always on, **default effort `medium`**, same thinking, effort and tool-choice settings as Opus 5.5. Both gate agents run on it |
-| **[Claude Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview)** | `sonnet` alias resolves to `claude-sonnet-5-6` (Claude Code v2.1.354+, Anthropic API; released 2026-12-21) — the default workhorse at $2/$10 per Mtok (Opus is exactly 2×), 1M context, 128K output, **default effort `medium`**. On Bedrock, Vertex, Foundry, and Claude Platform on AWS check what the alias resolves to and pin `ANTHROPIC_DEFAULT_SONNET_MODEL` |
-| **[Claude Haiku 5.5](https://www.anthropic.com/claude-haiku-5-5)** | `haiku` alias resolves to `claude-haiku-5-5` (Claude Code v2.1.293+, Anthropic API) — **per-invocation only**, never in frontmatter (both shipped agents are `opus`). $0.10/$0.50 per Mtok at ≤100K-token prompts (20× cheaper than Sonnet), 1M context, 128K output, fastest Claude model at standard speed. The coordinator passes `model: haiku` for read-only sweeps, log/CI digests, bulk extraction or classification, and council pre-reads. Terminal-Bench 4.0 39.2% vs Sonnet 5.5's 70.6% at its launch, so never for edits, review, security, or architecture. Third-party providers: pin `ANTHROPIC_DEFAULT_HAIKU_MODEL` |
-| **Subagent Coordination** | Parallel processing with isolated context windows; background by default, nested to depth 3. [delegation.md](docs/rules/delegation.md) allows at most 2 workers in parallel |
-| **Dynamic Workflows** | Plan a task, then spin up parallel verified subagents in one session. Defaults to a medium size guideline (<15 agents) via `workflowSizeGuideline` |
-| **Recurring Tasks (`/loop`)** | Session-level scheduler — repeat a prompt on a cadence (or self-paced), auto-expires after 7 days. |
-| **Agent Teams** (experimental) | Multi-agent parallel work with shared task lists (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`) |
-| **Mid-conversation system messages** | `role: "system"` after a user turn (no beta header) — preserves prompt cache on long agentic loops |
-| **Task Budgets** (beta) | Advisory token countdown across a full agentic loop (`task-budgets-2026-03-13` beta header) |
-| **Context Compaction** | Automatic summarization at 80% usage (47% token reduction) |
-| **Persistent Memory** | Both gate agents retain project knowledge across sessions via `memory: project` |
-| **MCP Integration** | External services (Slack, GitHub, Jira, Figma, Sentry) via Model Context Protocol |
-| **Worktree Isolation** | Subagents work in isolated git worktrees for parallel development |
-| **Official Plugins** | Auto-detection and setup of Anthropic official plugins (GitHub, Slack, Jira, etc.) |
-| **Semgrep SAST** | Automated security scanning via CLI and MCP plugin integration |
-| **Universal Pipelines** | Stack-adaptive quality gates and full build pipelines |
-| **Claude Cowork** (research preview) | The 2 gate agents + 35 skills load in Cowork — Anthropic's agentic surface for non-technical knowledge work, now on web and mobile |
+| **Two gate agents** | `code-reviewer` gives a severity-rated review of a diff; `cyber-sentinel` audits a change, component or dependency set. Both report and do not patch, and both remember the project's conventions and past findings |
+| **`pipeline-quality`** | The single pre-merge gate: lint, types, build, a four-part security gate, tests, a happy / non-happy / edge case matrix, dead code, dependency audit, then a simplify pass and a severity-rated review. It records **NOT RUN** for a check that never executed, and stops before git |
+| **`release-cycle`** | One release from the roadmap to production under a scope lock. A hook refuses edits, commits, pushes, tags and deploys outside the locked items, and the lock does not let a cycle finish until tests, simplify, review, security and mutation each have recorded proof. Only your typed approval changes the scope or skips a step |
+| **`council-of-experts`** | A panel of 3-5 expert lenses on a spec, fix, architecture or release plan: independent first opinions, one cross-critique round, a ranked verdict |
+| **Full build pipelines** | `pipeline-full-build-cloud` (web/API on a VPS or container platform) and `pipeline-full-build-desktop` (installable desktop apps): backup, quality gate, build, release, deploy or publish, verification, rollback target |
+| **Pattern skills** | Framework, language, infrastructure and domain knowledge (Django, React, Next.js, Go, Terraform, Kubernetes and more), loaded only when the task calls for them |
+| **Deploy scripts** | Bash and PowerShell installers that touch only what they installed: never your projects, settings, commands, plugins or credentials. They back up what they remove and any same-named file they did not install, stop before overwriting a skill you edited, and end with an overlap check |
+| **A record of what is open** | In your project, `release-cycle` keeps a `KNOWN_ISSUES.md` and does not finish a cycle until what stays open is written there. For the toolkit itself, [KNOWN_ISSUES.md](KNOWN_ISSUES.md) lists what no release has fixed yet and [REFACTOR.md](REFACTOR.md) shows which blocks have been through simplify, review, security review and path tests; no skill creates a `REFACTOR.md` in your project |
 
-### Official Plugin Integrations
+---
 
-The deploy script auto-detects and offers to configure these official Anthropic plugins:
+## Quick Start
 
-| Plugin | Category |
+### Prerequisites
+
+| Platform | Requirement |
 |:---|:---|
-| **GitHub** | Development |
-| **Slack** | Communication |
-| **Jira** | Project Management |
-| **Linear** | Project Management |
-| **Figma** | Design |
-| **Sentry** | Monitoring |
-| **Vercel** | Deployment |
-| **Firebase** | Backend |
-| **Supabase** | Database |
-| **Notion** | Documentation |
-| **Confluence** | Documentation |
-| **Asana** | Project Management |
+| **Windows** | [Git for Windows](https://git-scm.com/downloads/win) |
+| **Linux / WSL2** | `git`, `rsync` |
+| **macOS** | `git`, `rsync`. The script keeps its macOS code, but macOS is not tested since v5.3.0 |
+
+`release-cycle` also needs Node 18 or later for its scope lock. Nothing else needs Node.
+
+### Step 1: Install Claude Code
+
+Follow Anthropic's [setup guide](https://code.claude.com/docs/en/setup), then verify with `claude doctor`.
+
+<details>
+<summary><strong>The usual commands</strong></summary>
+
+```bash
+# Linux / macOS / WSL2
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://claude.ai/install.ps1 | iex
+```
+
+On Windows, Git for Windows is required. With a portable Git, set:
+
+```powershell
+$env:CLAUDE_CODE_GIT_BASH_PATH = "C:\Program Files\Git\bin\bash.exe"
+```
+
+</details>
+
+### Step 2: Deploy the Toolkit
+
+Pick **one** install method: the deploy script or the plugin. Installing both lists every skill twice.
+
+#### Automated Deployment (Recommended)
+
+<details open>
+<summary><strong>Linux / WSL2 / macOS (Bash)</strong></summary>
+
+```bash
+git clone https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
+cd claude-code-agents-team-nation-of-elites
+bash scripts/deploy_agents.sh
+```
+
+The two gate agents are now in `~/.claude/agents/` and the skills in `~/.claude/skills/`.
+
+**WSL2 note:** the path `~/.claude` appears in Windows Explorer as `\\wsl.localhost\Ubuntu\home\<USER>\.claude`.
+
+</details>
+
+<details>
+<summary><strong>Windows (PowerShell)</strong></summary>
+
+```powershell
+git clone https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
+cd claude-code-agents-team-nation-of-elites
+powershell -ExecutionPolicy Bypass -File scripts\deploy_agents.ps1
+```
+
+The two gate agents are now in `%USERPROFILE%\.claude\agents\` and the skills in `%USERPROFILE%\.claude\skills\`.
+
+</details>
+
+**What a deploy leaves alone.** `~/.claude/projects` (memory and session transcripts), `settings.json`, `commands/`, `plugins/`, credentials and the Claude Code install itself are never touched. The deploy removes only paths listed in its own manifest. It backs up to `~/.claude/backups` what it removes, any same-named file it did not install, and a skill you edited when you choose to replace it. **The two agent files are the exception:** an edit you made to `code-reviewer.md` or `cyber-sentinel.md` is overwritten without a backup ([KNOWN_ISSUES.md](KNOWN_ISSUES.md), KI-054), so keep your own version under another file name.
+
+**Every deploy ends with an overlap check.** It reports, and deletes nothing:
+
+| It finds | What it tells you |
+|:---|:---|
+| This repo also installed as the `noe` plugin | Every skill and both agents are listed twice, and for which project. Keep one install method |
+| Another installed plugin with a skill, command or agent of the same name, unless `settings.json` disables it | Which plugin, which name, and the project it is installed for |
+| Your own `~/.claude/commands/<name>.md` named like a skill | `/name` is ambiguous |
+| A same-named skill or agent file the deploy did not install | It was backed up to `~/.claude/backups` before being replaced. A link is replaced without touching what it points to |
+
+A plugin that shares more than five names is reported in one line, since that usually means a second copy of this toolkit.
+
+**Exit codes.**
+
+| Code | Meaning | What to do |
+|:---:|:---|:---|
+| 0 | Deployed | Nothing |
+| 1 | A wrong option, a missing dependency or a refused input; in PowerShell also a backup that could not be written for an install (the others are still deployed) | Read the message |
+| 2 | The deployed files failed validation | Read the message; redeploy |
+| 3 | `--strict` (`-Strict`) and the overlap check found something | Fix what it names, or run without `--strict` |
+| 4 | An install was not deployed because it belongs to another account and could not be handed over | Run the script as that account |
+| 5 | An install holds a skill edited on that machine and was left untouched | Choose `--keep-local-skills` or `--replace-local-skills` |
+
+<details>
+<summary><strong>More than one install, root, and elevated runs</strong></summary>
+
+Repeat `--claude-dir <dir>` or use `--all-homes` to deploy to several installs in one run; the overlap total covers all of them. `--list-homes` shows every install found and when it was last used.
+
+In PowerShell, pass the list through `-Command`, because `-File` hands it over as one string:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& .\scripts\deploy_agents.ps1 -ClaudeDirOverride 'C:\a\.claude','D:\b\.claude'; exit $LASTEXITCODE"
+```
+
+The `exit` keeps the script's exit code.
+
+Run as root on Linux, an install that belongs to another account is deployed *as that account* (`runuser`, `sudo` or `setpriv`), with a clean environment and without root's terminal, so root never writes into a home it does not own. An install that cannot be handed over, or that sits below a folder other accounts can write to (a Windows drive seen from WSL, for example), is not deployed; the others still are, and the run ends with exit code 4.
+
+On Windows there is no hand-over: an elevated run deploys only inside your own profile. An install outside it that you name is skipped (exit code 4); with `-AllHomes` such installs are not looked at, and the run says so without changing its exit code. Run the script as that account, without elevation.
+
+</details>
+
+<details>
+<summary><strong>Skills you edited yourself</strong></summary>
+
+Before a deploy changes an install, it compares each installed skill that carries one of our names with the source, with every published version and with what the last deploy wrote there. A skill that matches none of them was edited on that machine. That install is then left untouched, the run names the skills and ends with exit code 5; other installs in the same run are still deployed.
+
+Choose one:
+
+- `--keep-local-skills` (`-KeepLocalSkills`) deploys everything else and leaves those skills as they are.
+- `--replace-local-skills` (`-ReplaceLocalSkills`) backs them up and installs ours.
+
+`--force-wipe` alone does not override the stop. A link or other special file inside a skill counts as an edit.
+
+</details>
+
+Test the scripts with `bash scripts/test-deploy.sh` or `scripts\test-deploy.ps1`; both use throwaway directories.
+
+#### Plugin Installation (Alternative)
+
+Nation of Elites is a third-party plugin, so you add its marketplace first, then install from it (two steps):
+
+```bash
+# 1. Register this repo as a marketplace
+/plugin marketplace add advisely/claude-code-agents-team-nation-of-elites
+
+# 2. Install the plugin from it
+/plugin install noe@noe
+```
+
+The two gate agents become available as `noe:code-reviewer` and `noe:cyber-sentinel`, plus the 35 skills.
+
+To hack on the plugin locally without installing, load it straight from a clone:
+
+```bash
+git clone https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
+claude --plugin-dir ./claude-code-agents-team-nation-of-elites
+```
+
+#### Manual Installation
+
+<details>
+<summary><strong>Linux / WSL2 / macOS</strong></summary>
+
+```bash
+git clone https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
+cd claude-code-agents-team-nation-of-elites
+mkdir -p ~/.claude/agents ~/.claude/skills
+cp agents/*.md ~/.claude/agents/
+cp -r skills/* ~/.claude/skills/
+```
+
+</details>
+
+<details>
+<summary><strong>Windows (PowerShell)</strong></summary>
+
+```powershell
+git clone https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
+cd claude-code-agents-team-nation-of-elites
+New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.claude\agents", "$env:USERPROFILE\.claude\skills" | Out-Null
+Copy-Item -Force agents\*.md "$env:USERPROFILE\.claude\agents\"
+Copy-Item -Recurse -Force skills\* "$env:USERPROFILE\.claude\skills\"
+```
+
+</details>
+
+A manual copy has no backup, no overlap check and no stop for skills you edited.
+
+### Step 3: Use It
+
+The main session does the work, loads skills as needed, and calls a gate when you want an independent read.
+
+```bash
+cd my-project
+
+# Run the full quality gate on the current diff
+claude "/pipeline-quality"
+
+# Convene a panel of lenses on a design before building it
+claude "/council-of-experts audit docs/payment-spec.md"
+
+# Run one release from the roadmap with a scope lock
+claude "/release-cycle"
+
+# Independent review: spawns code-reviewer
+claude "review this diff"
+```
+
+---
+
+## Models
+
+The docs, skills and agents name models by alias only, so they need no edit when Anthropic ships a model. The coordinator passes the alias on each Agent call:
+
+| Alias | Used for |
+|:---|:---|
+| `haiku` | Read-only sweeps, log and CI digests, bulk extraction. Per call only, on `Explore`; never for edits, review, security or architecture |
+| `sonnet` | Coding and well-scoped execution |
+| `opus` | Judgment, architecture and review. Both gate agents run on it |
+
+Which model each alias resolves to, since which Claude Code release, and what changed with it is kept in one dated place: [docs/rules/sdk-compliance.md](docs/rules/sdk-compliance.md). The deploy scripts carry the matching minimum Claude Code version and pin hints.
+
+**Third-party providers do not move the aliases.** On Bedrock, Vertex, Foundry and Claude Platform on AWS, pin `ANTHROPIC_DEFAULT_SONNET_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL` (and `ANTHROPIC_DEFAULT_OPUS_MODEL` on Foundry). The deploy scripts warn when they are not pinned on Bedrock, Vertex or Foundry, and when Claude Code is too old for the current aliases.
+
+---
+
+## Where It Runs
+
+| Surface | Skills | Gate agents and hooks |
+|:---|:---:|:---:|
+| Claude Code: CLI, Desktop, VS Code and JetBrains extensions | Yes | Yes |
+| Claude Cowork | Yes | Yes |
+| Claude Desktop and web chat | Yes | No |
+
+| System | Status |
+|:---|:---|
+| Linux | Tested in CI (Ubuntu), also as root, on every push that changes a script, a skill or a test |
+| WSL2 | Where the toolkit is developed and deployed at each release; not a CI runner |
+| Windows | Tested in CI. The runner is always elevated, so the cases that need an ordinary session run only locally ([KNOWN_ISSUES.md](KNOWN_ISSUES.md), KI-033) |
+| macOS | Not tested since v5.3.0 ([KNOWN_ISSUES.md](KNOWN_ISSUES.md), KI-030) |
+
+Agents and skills are plain Markdown files, so they read the same on every system; only the deploy scripts differ.
+
+The toolkit builds on Claude Code features rather than replacing them: background and nested subagents, worktree isolation, `/loop`, Agent Teams (experimental), dynamic workflows, MCP connectors and Anthropic's official plugins. How each one fits, and the limits to set: [docs/rules/orchestration.md](docs/rules/orchestration.md). The deploy script can also offer to set up official connector plugins (GitHub, GitLab, Slack, Atlassian, Linear, Figma, Sentry, Vercel, Firebase, Supabase, Notion, Asana) when run interactively.
 
 ---
 
@@ -289,26 +320,38 @@ The deploy script auto-detects and offers to configure these official Anthropic 
 
 | Aspect | Agents | Skills |
 |:---|:---|:---|
-| **What** | Report-only gates (2) | Training manuals & toolkits |
+| **What** | Report-only gates (2) | Knowledge and procedures |
 | **Where** | `~/.claude/agents/` | `~/.claude/skills/` |
-| **Loading** | Spawned for a review or audit | Progressive disclosure |
+| **Loading** | Spawned for a review or audit | Name and description always; the body when the task matches; bundled files on demand |
 
 ### Skills Library
 
 <details>
-<summary><strong>Official Anthropic Skills (optional copies)</strong></summary>
+<summary><strong>Workflow (5 skills)</strong></summary>
 
 | Skill | Purpose |
 |:---|:---|
-| pdf | PDF manipulation, forms, extraction |
-| docx | Word document creation/editing |
-| pptx | PowerPoint presentations |
-| xlsx | Excel with formulas and charts |
-| mcp-builder | MCP server development |
-| webapp-testing | Playwright UI testing |
-| skill-creator | Interactive skill development |
-| web-artifacts-builder | React/Tailwind components |
-| canvas-design | Visual art creation |
+| release-cycle | One release from roadmap to production, with a scope lock that refuses off-roadmap work and enforces the quality steps |
+| council-of-experts | A panel of 3-5 lenses: independent review, cross-critique, ranked verdict |
+| feature-workflow | Plan, implement, test, edge cases, simplify, review, document |
+| quick-fix | Diagnose, fix, test, report, for simple bugs |
+| pr-ready | Quality checks, commit, push, pull request, optional release |
+
+</details>
+
+<details>
+<summary><strong>Security & DevOps (8 skills)</strong></summary>
+
+| Skill | Purpose |
+|:---|:---|
+| pipeline-quality | Universal quality gate — lint, types, build, 4-part security gate (reviewer hook, Semgrep, reasoning pass, gitleaks), tests, happy/non-happy/edge matrix, dead code, dep audit, simplify + severity-rated review. Stops before git |
+| pipeline-full-build-cloud | Standalone release chain for web/API apps on a VPS or container platform — failsafe backup with remote DB dump, quality gate, container build with SBOM and CVE gate, staging validation against a restored production schema, deploy over SSH, production smoke, one-command rollback, app-scoped cleanup |
+| pipeline-full-build-desktop | Standalone release chain for installable desktop apps — failsafe backup, quality gate, native module rebuilds against the Electron ABI, code signing and notarization, packaged-binary launch/offline/clean-VM validation, staged update-feed publish, telemetry gate, local cleanup |
+| security-audit | OWASP Top 10 checklist |
+| semgrep-sast | SAST scanning + MCP plugin |
+| github-actions | CI/CD templates |
+| kubernetes-deployment | K8s patterns, autoscaling |
+| terraform-patterns | IaC modules, state mgmt |
 
 </details>
 
@@ -329,42 +372,6 @@ The deploy script auto-detects and offers to configure these official Anthropic 
 </details>
 
 <details>
-<summary><strong>Security & DevOps (8 skills)</strong></summary>
-
-| Skill | Purpose |
-|:---|:---|
-| security-audit | OWASP Top 10 checklist |
-| semgrep-sast | SAST scanning + MCP plugin |
-| pipeline-quality | Universal quality gate — lint, types, build, 4-part security gate (reviewer hook, Semgrep, reasoning pass, gitleaks), tests, happy/non-happy/edge matrix, dead code, dep audit, simplify + severity-rated review. Stops before git |
-| pipeline-full-build-cloud | Standalone release chain for web/API apps on a VPS or container platform — failsafe backup with remote DB dump, quality gate, container build with SBOM and CVE gate, staging validation against a restored production schema, deploy over SSH, production smoke, one-command rollback, app-scoped cleanup |
-| pipeline-full-build-desktop | Standalone release chain for installable desktop apps — failsafe backup, quality gate, native module rebuilds against the Electron ABI, code signing and notarization, packaged-binary launch/offline/clean-VM validation, staged update-feed publish, telemetry gate, local cleanup |
-| github-actions | CI/CD templates |
-| kubernetes-deployment | K8s patterns, autoscaling |
-| terraform-patterns | IaC modules, state mgmt |
-
-</details>
-
-<details>
-<summary><strong>More Skills (11)</strong></summary>
-
-| Skill | Category |
-|:---|:---|
-| humanizer | Writing Quality (removes AI writing patterns) |
-| tailwind-patterns | UI/Styling |
-| antd-patterns | UI/Styling |
-| financial-trading-patterns | Specialized Domain |
-| crypto-defi-patterns | Specialized Domain |
-| pytest-patterns | Testing |
-| silent-failure-audit | Quality Assurance |
-| feature-workflow | Workflow Automation |
-| quick-fix | Workflow Automation |
-| pr-ready | Workflow Automation |
-| council-of-experts | Workflow Automation (convene a panel of 3–5 lenses: independent review, cross-critique, ranked verdict) |
-| release-cycle | Workflow Automation (one release from roadmap to production, with a scope lock that refuses off-roadmap work) |
-
-</details>
-
-<details>
 <summary><strong>Core Language Patterns (7 skills)</strong></summary>
 
 | Skill | Focus |
@@ -379,6 +386,38 @@ The deploy script auto-detects and offers to configure these official Anthropic 
 
 </details>
 
+<details>
+<summary><strong>Quality, UI, Writing and Domains (7 skills)</strong></summary>
+
+| Skill | Category |
+|:---|:---|
+| silent-failure-audit | Quality: status, health and detection code that reports what is not true |
+| pytest-patterns | Testing |
+| tailwind-patterns | UI/Styling |
+| antd-patterns | UI/Styling |
+| humanizer | Writing: removes AI writing patterns |
+| financial-trading-patterns | Specialized domain |
+| crypto-defi-patterns | Specialized domain |
+
+</details>
+
+<details>
+<summary><strong>Official Anthropic Skills (optional copies, not counted above)</strong></summary>
+
+| Skill | Purpose |
+|:---|:---|
+| pdf | PDF manipulation, forms, extraction |
+| docx | Word document creation/editing |
+| pptx | PowerPoint presentations |
+| xlsx | Excel with formulas and charts |
+| mcp-builder | MCP server development |
+| webapp-testing | Playwright UI testing |
+| skill-creator | Interactive skill development |
+| web-artifacts-builder | React/Tailwind components |
+| canvas-design | Visual art creation |
+
+</details>
+
 For detailed skills documentation, see **[SKILLS.md](SKILLS.md)**.
 
 ---
@@ -388,14 +427,17 @@ For detailed skills documentation, see **[SKILLS.md](SKILLS.md)**.
 | Document | Purpose |
 |:---|:---|
 | [README.md](README.md) | Quick start and overview (this file) |
-| [CLAUDE.md](CLAUDE.md) | Project configuration and rule index |
-| [SKILLS.md](SKILLS.md) | Agent Skills system documentation |
-| [CHANGELOG.md](CHANGELOG.md) | Version history and release notes |
+| [SKILLS.md](SKILLS.md) | Every skill, how skills load, how to write one |
+| [docs/rules/delegation.md](docs/rules/delegation.md) | Coordinator, workers, gates and skills; how to brief; model per call |
+| [docs/rules/](docs/rules/) | The other rule files: orchestration, SDK and model notes, skills integration, agent format, release process |
 | [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) | Migrating from v4 to v5, and earlier upgrades |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Community contribution guidelines |
-| [docs/CONTEXT_ENGINEERING.md](docs/CONTEXT_ENGINEERING.md) | Context management best practices |
-| [docs/rules/delegation.md](docs/rules/delegation.md) | Coordinator, workers, gates and skills |
-| [docs/rules/](docs/rules/) | Modular rule files (6 files) |
+| [CHANGELOG.md](CHANGELOG.md) | What shipped, release by release |
+| [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | What no release has fixed yet |
+| [REFACTOR.md](REFACTOR.md) | Which blocks have been through which quality passes, and when |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability privately |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution guidelines |
+| [CLAUDE.md](CLAUDE.md) | Project configuration and rule index for Claude Code sessions in this repo |
+| [docs/CONTEXT_ENGINEERING.md](docs/CONTEXT_ENGINEERING.md) | Context management practices |
 
 ---
 
@@ -405,9 +447,9 @@ For detailed skills documentation, see **[SKILLS.md](SKILLS.md)**.
 <summary><strong>From any previous version</strong></summary>
 
 ```bash
-git clone https://github.com/advisely/claude-code-agents-team-nation-of-elites.git
 cd claude-code-agents-team-nation-of-elites
-bash scripts/deploy_agents.sh     # Linux/macOS/WSL2
+git pull origin main
+bash scripts/deploy_agents.sh     # Linux/WSL2/macOS
 # or
 powershell -ExecutionPolicy Bypass -File scripts\deploy_agents.ps1  # Windows
 ```
@@ -415,6 +457,8 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy_agents.ps1  # Windows
 v5.0.0 is a breaking change: the role roster is gone. See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).
 
 The first v5 deploy removes the retired role files that an earlier deploy installed in `~/.claude/agents` and backs them up under `~/.claude/backups`.
+
+If you edited one of our skills on your machine, the deploy stops for that install and tells you (exit code 5, see [Skills you edited yourself](#step-2-deploy-the-toolkit)).
 
 </details>
 
@@ -429,6 +473,8 @@ Contributions are welcome! See **[CONTRIBUTING.md](CONTRIBUTING.md)** for guidel
 3. Follow the [Skills Development Guidelines](CONTRIBUTING.md#skills-development-guidelines)
 4. Commit with [conventional commits](CONTRIBUTING.md#commit-messages)
 5. Open a Pull Request
+
+Found a vulnerability? Report it privately: [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -461,7 +507,7 @@ If you find this project useful:
 
 <div align="center">
 
-**Nation of Elites v5.3.0** -- Claude Opus 5.6 + Sonnet 5.6 + Haiku 5.5 | 2 Agents | 35 Skills | Council of Experts | Claude Code + Cowork | Dynamic Workflows | /loop Recurring Tasks | Task Budgets | Adaptive Thinking | Official Plugins | Agent Teams | Semgrep SAST
+**Nation of Elites v5.3.0** -- 2 Gate Agents | 35 Skills | Coordinator and Briefed Workers | Council of Experts | Release Cycle with a Scope Lock | Claude Code + Cowork
 
 *[Yassine Boumiza](https://boumiza.com)*
 

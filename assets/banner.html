@@ -1,0 +1,169 @@
+<!doctype html>
+<!--
+  Source of assets/banner.jpg (README header; also fits GitHub's social preview, 2:1, under 1 MB).
+  It names no version, model or count on purpose: nothing in it goes stale at a release.
+  Render from the repository root (add --no-sandbox when running as root), then convert:
+    google-chrome --headless=new --hide-scrollbars --force-device-scale-factor=2 \
+      --window-size=1280,640 --virtual-time-budget=8000 \
+      --screenshot=/tmp/banner.png assets/banner.html
+    magick /tmp/banner.png -strip -sampling-factor 4:4:4 -quality 88 assets/banner.jpg
+  Fonts come from Google Fonts (Fraunces, Public Sans, IBM Plex Mono): render with network access.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nation of Elites banner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@500&family=Public+Sans:wght@400;500;600;700&display=block" rel="stylesheet">
+<style>
+  :root {
+    --cover: #12203A;
+    --cover-lit: #1D3156;
+    --foil-pale: #E4D3A0;
+    --paper: #EDF0F3;
+    --ink: #17233A;
+    --ink-soft: #5A6982;
+    --stamp-red: #B02A4E;
+    --stamp-teal: #17806F;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    position: relative;
+    font-family: "Public Sans", "Inter", sans-serif;
+    background:
+      radial-gradient(900px 620px at 24% 38%, var(--cover-lit) 0%, var(--cover) 62%, #0C172B 100%);
+  }
+  .grain { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5; mix-blend-mode: soft-light; pointer-events: none; }
+
+  /* cover */
+  .cover { position: absolute; left: 76px; top: 0; width: 560px; height: 640px; }
+  .emblem { position: absolute; left: 0; top: 62px; width: 84px; height: 84px; }
+  .foil {
+    background: linear-gradient(102deg, #B08A3A 0%, #F0DEA2 26%, #C6A24B 50%, #F6E9BB 72%, #A5802E 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  h1 {
+    position: absolute; left: -4px; top: 168px;
+    font-family: "Fraunces", serif; font-weight: 600; font-size: 116px; line-height: .93;
+    letter-spacing: -.022em; font-variation-settings: "opsz" 144;
+    padding-bottom: 12px;
+  }
+  .what {
+    position: absolute; left: 0; top: 414px;
+    font-size: 29px; font-weight: 500; letter-spacing: -.005em; color: var(--foil-pale);
+  }
+  .how {
+    position: absolute; left: 0; top: 478px; width: 520px;
+    font-size: 21px; line-height: 1.5; color: #A9B8D2;
+  }
+
+  /* the brief, as a stamped page */
+  .page {
+    position: absolute; left: 706px; top: -34px; width: 548px; height: 760px;
+    transform: rotate(3.2deg); transform-origin: 50% 40%;
+    background: var(--paper);
+    border-radius: 10px;
+    box-shadow: 0 2px 0 rgba(255,255,255,.5) inset, -18px 26px 60px rgba(3,8,20,.62), -2px 3px 8px rgba(3,8,20,.5);
+    overflow: hidden;
+  }
+  .guilloche { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .content { position: absolute; left: 46px; right: 42px; top: 70px; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; padding-bottom: 14px; border-bottom: 1.5px solid rgba(23,35,58,.55); }
+  .head .t { font-family: "Fraunces", serif; font-weight: 600; font-size: 46px; letter-spacing: -.015em; color: var(--ink); font-variation-settings: "opsz" 96; }
+  .head .to { font-size: 17px; color: var(--ink-soft); font-weight: 500; }
+  dl { margin-top: 20px; }
+  .row { display: grid; grid-template-columns: 96px 1fr; align-items: baseline; padding: 12px 0; border-bottom: 1px solid rgba(23,35,58,.14); }
+  dt { font-size: 17px; font-weight: 700; color: var(--ink-soft); }
+  dd { font-size: 22px; line-height: 1.3; color: var(--ink); font-weight: 500; }
+  dd code { font-family: "IBM Plex Mono", monospace; font-size: 20px; font-weight: 500; }
+
+  .stamp { position: absolute; mix-blend-mode: multiply; filter: url(#ink); }
+  .stamp.review {
+    left: 58px; top: 446px; transform: rotate(-7deg);
+    border: 4px solid var(--stamp-red); border-radius: 8px; padding: 5px;
+    color: var(--stamp-red);
+  }
+  .stamp.review .in { border: 1.5px solid var(--stamp-red); border-radius: 4px; padding: 7px 20px 9px; text-align: center; }
+  .stamp.review .big { font-size: 33px; font-weight: 700; letter-spacing: .12em; line-height: 1.1; }
+  .stamp.review .who { font-family: "IBM Plex Mono", monospace; font-size: 18px; font-weight: 500; margin-top: 2px; }
+  .stamp.audit { left: 318px; top: 414px; width: 164px; height: 164px; transform: rotate(12deg); }
+
+  .mrz {
+    position: absolute; left: 46px; top: 590px; white-space: pre;
+    font-family: "IBM Plex Mono", monospace; font-weight: 500; font-size: 19.5px; line-height: 1.5; letter-spacing: .1em;
+    color: rgba(23,35,58,.78);
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <filter id="ink" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="7" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -1.05 1.3" result="holes"/>
+      <feComposite in="SourceGraphic" in2="holes" operator="in" result="worn"/>
+      <feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="1" seed="3" result="w"/>
+      <feDisplacementMap in="worn" in2="w" scale="1.4"/>
+    </filter>
+    <filter id="leather">
+      <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="3" seed="11"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <linearGradient id="foilg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#B08A3A"/><stop offset=".3" stop-color="#F0DEA2"/>
+      <stop offset=".55" stop-color="#C6A24B"/><stop offset=".78" stop-color="#F6E9BB"/><stop offset="1" stop-color="#A5802E"/>
+    </linearGradient>
+    <pattern id="waves" width="64" height="18" patternUnits="userSpaceOnUse">
+      <path d="M0 9 Q16 0 32 9 T64 9" fill="none" stroke="#7E93B5" stroke-width=".7" opacity=".34"/>
+      <path d="M0 9 Q16 18 32 9 T64 9" fill="none" stroke="#B78AA0" stroke-width=".7" opacity=".26"/>
+    </pattern>
+  </defs>
+</svg>
+
+<svg class="grain"><rect width="100%" height="100%" filter="url(#leather)"/></svg>
+
+<div class="cover">
+  <!-- two gates, one inside the other -->
+  <svg class="emblem" viewBox="0 0 84 84" fill="none" stroke="url(#foilg)" stroke-linecap="round">
+    <circle cx="42" cy="42" r="39.5" stroke-width="2.4"/>
+    <path d="M18 64 V40 a24 24 0 0 1 48 0 V64" stroke-width="4.2"/>
+    <path d="M30 64 V42 a12 12 0 0 1 24 0 V64" stroke-width="4.2"/>
+    <path d="M12 64 H72" stroke-width="4.2"/>
+  </svg>
+  <h1 class="foil">Nation<br>of Elites</h1>
+  <p class="what">A skills-first toolkit for Claude Code</p>
+  <p class="how">One session coordinates. Built-in agents work from a brief. Two independent gates review before merge.</p>
+</div>
+
+<div class="page">
+  <svg class="guilloche"><rect width="100%" height="100%" fill="url(#waves)"/></svg>
+  <div class="content">
+    <div class="head"><span class="t">Brief</span><span class="to">to a built-in worker</span></div>
+    <dl>
+      <div class="row"><dt>Lens</dt><dd>Senior Django developer</dd></div>
+      <div class="row"><dt>Goal</dt><dd>POST /invoices returns 201</dd></div>
+      <div class="row"><dt>Scope</dt><dd><code>apps/billing/</code> only</dd></div>
+      <div class="row"><dt>Skills</dt><dd><code>django-patterns</code></dd></div>
+      <div class="row"><dt>Report</dt><dd>Short, with file paths</dd></div>
+    </dl>
+  </div>
+
+  <div class="stamp review"><div class="in"><div class="big">REVIEWED</div><div class="who">code-reviewer</div></div></div>
+
+  <svg class="stamp audit" viewBox="0 0 168 168" fill="none">
+    <circle cx="84" cy="84" r="80" stroke="#17806F" stroke-width="4"/>
+    <circle cx="84" cy="84" r="50" stroke="#17806F" stroke-width="2"/>
+    <path id="ring" d="M84 84 m-59 0 a59 59 0 1 1 118 0 a59 59 0 1 1 -118 0"/>
+    <text font-family="IBM Plex Mono, monospace" font-weight="500" font-size="15.5" letter-spacing="1.5" fill="#17806F">
+      <textPath href="#ring" startOffset="0">CYBER-SENTINEL ★ SECURITY AUDIT ★</textPath>
+    </text>
+    <text x="84" y="92" text-anchor="middle" font-family="Public Sans, sans-serif" font-weight="700" font-size="21" letter-spacing="2" fill="#17806F">AUDITED</text>
+  </svg>
+
+  <div class="mrz">P&lt;NOE&lt;COORDINATOR&lt;WORKERS&lt;&lt;GATES&lt;&lt;
+LENS&lt;GOAL&lt;SCOPE&lt;SKILLS&lt;REPORT&lt;&lt;&lt;&lt;&lt;</div>
+</div>
+</body>
+</html>

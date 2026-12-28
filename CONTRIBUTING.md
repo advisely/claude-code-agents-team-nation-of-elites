@@ -36,6 +36,8 @@ Before creating bug reports, please check existing issues. When you create a bug
 - **Operating system** and version
 - **Any error messages** or logs
 
+A vulnerability is not a bug report: report it privately as [SECURITY.md](SECURITY.md) says.
+
 ### Suggesting Enhancements
 
 Enhancement suggestions are welcome! Please include:
@@ -76,8 +78,8 @@ git remote add upstream https://github.com/advisely/claude-code-agents-team-nati
 # Install locally for testing
 bash scripts/deploy_agents.sh
 
-# Or install as plugin (Claude Code v2+)
-/plugin install /path/to/your/local/repo
+# Or load it as a plugin straight from your clone, without installing
+claude --plugin-dir /path/to/your/local/repo
 ```
 
 ### Keep Your Fork Updated
@@ -316,7 +318,9 @@ Before submitting:
 - [ ] Additional resources are clearly referenced
 - [ ] No security vulnerabilities in bundled code
 - [ ] Tested locally on a matching task
-- [ ] README updated if adding new skill category
+- [ ] `README.md` and `SKILLS.md` list the skill, and the skill count is updated wherever the check below names it
+- [ ] `bash scripts/gen-published-skills.sh` was run after the last edit under `skills/` and `scripts/published-skills.txt` is committed (CI fails when it is out of date)
+- [ ] `bash scripts/check-version-consistency.sh` prints `PASS`
 
 ## Testing Your Changes
 
@@ -326,9 +330,29 @@ Before submitting:
 # Deploy your changes locally
 bash scripts/deploy_agents.sh
 
-# Or for plugin testing
-/plugin install /path/to/your/local/repo
+# Or for plugin testing, load it straight from your clone
+claude --plugin-dir /path/to/your/local/repo
 ```
+
+### Automated Checks
+
+Run the ones your change touches before you open a pull request:
+
+```bash
+# Always: version and skill counts agree across README, CLAUDE.md and both manifests
+bash scripts/check-version-consistency.sh
+
+# After any edit under skills/: regenerate the fingerprints the deploy scripts use, then commit the file
+bash scripts/gen-published-skills.sh
+
+# After a change to a deploy script (several minutes; uses throwaway directories)
+bash scripts/test-deploy.sh          # Windows: scripts\test-deploy.ps1
+
+# After a change to the release-cycle lock or scripts/mutation-check.mjs
+npm ci --ignore-scripts && npm test
+```
+
+The `tests` workflow runs the same suites on Linux and Windows when a change to a script, a skill or a test is pushed to this repository. It does not start for a pull request from a fork, so run the checks yourself. macOS is not tested.
 
 ### Manual Testing
 
@@ -371,7 +395,7 @@ Before submitting:
 
 4. Select your fork and branch
 
-5. Fill out the PR template with:
+5. Describe the change in the pull request:
    - **Title**: Clear, descriptive summary
    - **Description**: What does this PR do?
    - **Motivation**: Why is this change needed?
@@ -380,7 +404,7 @@ Before submitting:
 
 ### PR Review Process
 
-1. **Automated Checks**: Basic validation runs automatically
+1. **Automated Checks**: run the ones in [Testing Your Changes](#testing-your-changes) yourself; the `tests` workflow starts on a push to this repository, not on a pull request from a fork, and runs again once your change is pushed here
 2. **Code Review**: Maintainer reviews your changes
 3. **Feedback**: Address any requested changes
 4. **Approval**: Once approved, PR will be merged

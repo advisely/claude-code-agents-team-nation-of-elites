@@ -140,7 +140,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Service layer pattern
   - Background jobs with Celery
 
-- **react-patterns** - React Composition API, hooks, performance optimization
+- **react-patterns** - React components, hooks, performance optimization
   - Component architecture patterns
   - Custom hooks (useFetch, useForm)
   - State management (Context + useReducer)
@@ -212,7 +212,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Cryptographic best practices
   - Security logging and monitoring
 
-- **semgrep-sast** - Semgrep SAST scanning and MCP plugin integration - NEW in v3.6.0
+- **semgrep-sast** - Semgrep SAST scanning and MCP plugin integration - since v3.6.0
   - Static analysis security testing via Semgrep CLI and MCP plugin
   - Default, OWASP, and secrets rule packs
   - Custom rule writing with pattern operators
@@ -220,7 +220,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - CI/CD integration templates (GitHub Actions)
   - Severity mapping to NoE quality gates
 
-- **pipeline-quality** - Universal quality gate pipeline - NEW in v3.6.0, consolidated in v4.0.0
+- **pipeline-quality** - Universal quality gate pipeline - since v3.6.0, consolidated in v4.0.0
   - Auto-detects project stack (Python, Node, Rust, Go, Ruby, PHP, Java)
   - 15-step gate: deterministic checks (0-9) — lint, type check, build, **four-part security gate** (now with a gitleaks secret scan), tests, **test case matrix**, local E2E (Playwright), dead code detection, dependency audit
   - Security gate: `security-guidance` readiness probe → Semgrep SAST → `/security-review`; records **NOT RUN** rather than passing a check that never executed
@@ -231,7 +231,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Invoked by `/feature-workflow`, `/pr-ready`, and both `pipeline-full-build-*` variants instead of inline checklists
   - Stack-adaptive for desktop (Electron+Python) and cloud (web/API) projects; standardized output report format. Invoke it in CI as **one opaque step** — re-listing its individual checks in a workflow file creates a second, lossy definition of the gate. See the `github-actions` skill for a fuller workflow that still calls this gate as a single step
 
-- **pipeline-full-build-desktop** - Desktop release chain (Electron + Python) - NEW in v3.16.0, standalone chain since v4.0.0
+- **pipeline-full-build-desktop** - Desktop release chain (Electron + Python) - since v3.16.0, standalone chain since v4.0.0
   - 16 steps (0-15): preflight → failsafe backup & retention proof → `/pipeline-quality` → version bump → commit → merge to main (gate re-run post-rebase) → push
   - **Step 7 local compilation**: TypeScript main + renderer, native module rebuild against the **Electron ABI** (not system Node), per-module load verification under the Electron runtime, frozen Python sidecar via PyInstaller
   - **Step 8 package + sign**: electron-builder per platform, then Windows signtool verification, macOS codesign + hardened runtime + notarization staple check, Linux GPG detached signature, signed SHA256SUMS
@@ -241,7 +241,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Adds Electron security gates to **Step 2** (alongside `/pipeline-quality`): blocks `nodeIntegration: true`, `contextIsolation: false`, `webSecurity: false`
   - Post-deploy verification is telemetry-based (crash-free sessions, update adoption) — desktop cannot be rolled back server-side
 
-- **pipeline-full-build-cloud** - Cloud release chain (web/API/container) - NEW in v3.16.0, standalone chain since v4.0.0
+- **pipeline-full-build-cloud** - Cloud release chain (web/API/container) - since v3.16.0, standalone chain since v4.0.0
   - 14 steps (0-13): preflight → failsafe backup & retention proof → `/pipeline-quality` → version bump → commit → merge to main (gate re-run post-rebase) → push
   - **Step 7 build**: reproducible build with `SOURCE_DATE_EPOCH`, trimmed Go/Rust release binaries, container image with provenance labels, credential-in-layer check, **SBOM** via syft, Trivy CVE gate (HIGH/CRITICAL, `--ignore-unfixed`), cosign image signing, staging validation (container smoke incl. SIGTERM handling, migration dry-run up/down/up against a **restored production schema** with lock inspection, Pact contract tests, k6 load thresholds)
   - **Step 8 deploy to production**: **VPS + `docker compose` over SSH** as the primary path — a deploy-time assertion that the compose file resolves `image: ${APP_IMAGE}:${APP_VERSION}` (a deploy that could not be reversed fails here, loudly, rather than silently at rollback time), an explicit `RSYNC_EXCLUDES` list guarding the `--delete` sync, a rollback target captured as both a version pin and an image ID, and a health gate before success. Kubernetes — with its canary and `kubectl rollout undo` — is documented as a secondary branch
@@ -294,7 +294,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Django testing with pytest-django
   - Coverage reporting
 
-#### Writing Quality (1 skill) - NEW in v3.8.1
+#### Writing Quality (1 skill) - since v3.8.1
 - **humanizer** - Remove signs of AI-generated writing from text
   - Based on Wikipedia's "Signs of AI writing" guide (29 patterns across 5 categories)
   - Content patterns: significance inflation, name-dropping, vague claims
@@ -313,7 +313,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Environment-diversity test case templates
   - CLAUDE.md template for project-level enforcement
 
-#### Workflow Automation (5 skills) - NEW in v3.2.0 (`council-of-experts` added in v4.3.0, `release-cycle` in v4.4.0)
+#### Workflow Automation (5 skills) - since v3.2.0 (`council-of-experts` added in v4.3.0, `release-cycle` in v4.4.0)
 - **feature-workflow** - Complete 7-phase development workflow
   - Plan → Implement → Test → Validate Edge Cases → Simplify → Review → Document
   - User confirmation at quality gates
@@ -334,15 +334,15 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Optional release creation with version bump
   - Invoke with `/pr-ready [--release minor]`
 
-- **council-of-experts** - Convene a panel of 3-5 lenses to audit, analyze and deliberate on one artifact (NEW in v4.3.0)
+- **council-of-experts** - Convene a panel of 3-5 lenses to audit, analyze and deliberate on one artifact (since v4.3.0)
   - Panels by artifact type: feature spec, bug fix, architecture/ADR, security change, API contract, data/ML, mobile, UI/UX, BD proposal, content, release plan
   - Independent parallel first opinions → one targeted cross-critique round on disputed items → ranked verdict with recorded dissent
   - Runs in the main session (not an agent) with three user checkpoints, so the user can steer; review is read-only
-  - Optional per-invocation `model: haiku` (Haiku 5.5) fact-gathering pre-read for large artifacts; panel seats keep their own models
+  - Optional per-invocation `model: haiku` fact-gathering pre-read for large artifacts; panel seats keep their own models
   - Replaces ad-hoc "council of experts" prompting; triggers on "council of experts", "panel of experts", "deliberate"
   - Invoke with `/council-of-experts [artifact or question]`
 
-- **release-cycle** - Run one release from the roadmap to production without scope drift (NEW in v4.4.0)
+- **release-cycle** - Run one release from the roadmap to production without scope drift (since v4.4.0)
   - Locks the release to open rows of the committed roadmap; done, frozen, deferred, and unlisted items are refused
   - A skill-scoped hook denies file edits outside the active item, and commits, pushes, tags, and deploys that contain out-of-scope files
   - Items run one at a time in priority order and close only with proof; other problems are reported, not fixed
@@ -355,7 +355,7 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Works in Bash, Git Bash, and PowerShell; needs Node 18+ and git. Tests: `node --test skills/release-cycle/scripts/scope.test.mjs`
   - Invoke with `/release-cycle [roadmap items or priorities]`
 
-#### Core Language Patterns (7 skills) - NEW in v3.2.0
+#### Core Language Patterns (7 skills) - since v3.2.0
 - **nodejs-patterns** - Node.js server-side JavaScript
   - Async patterns (Promise.all, Promise.allSettled)
   - Streams and pipelines
@@ -736,6 +736,11 @@ Before installing a skill:
 ### ✅ v5.2 (Released)
 - The known issues recorded up to v5.1 are closed: the lock reads approvals strictly, the deploy scripts are hardened and tested on Linux, macOS and Windows runners, and every workflow skill records what stays open in `KNOWN_ISSUES.md`
 
+### ✅ v5.3 (Released)
+- `release-cycle` refuses `done`, `finish`, tag and deploy until tests, simplify, review, security and mutation each have a recorded proof; only your typed `approve skip:` leaves a step out
+- A deploy stops before it replaces a skill you edited on that machine (exit code 5); `--keep-local-skills` or `--replace-local-skills` decides
+- macOS is no longer tested: CI runs on Linux and Windows
+
 ### Next
 - Work down [KNOWN_ISSUES.md](KNOWN_ISSUES.md) release by release
 - Agent Teams integration in skill workflows (experimental: `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`)
@@ -749,7 +754,7 @@ Before installing a skill:
 
 ## Resources
 
-- **Agent Skills Engineering Blog**: [Building Effective Agents](https://www.anthropic.com/engineering/equipping-agents-for-the-real-world-with-agent-skills)
+- **Agent Skills Engineering Blog**: [Equipping Agents for the Real World with Agent Skills](https://www.anthropic.com/engineering/equipping-agents-for-the-real-world-with-agent-skills)
 - **Anthropic Skills Repository**: [github.com/anthropics/skills](https://github.com/anthropics/skills)
 - **Nation of Elites Repository**: [github.com/advisely/claude-code-agents-team-nation-of-elites](https://github.com/advisely/claude-code-agents-team-nation-of-elites)
 - **Contributing Guide**: [CONTRIBUTING.md](CONTRIBUTING.md)
@@ -757,4 +762,4 @@ Before installing a skill:
 
 ---
 
-**Agent Skills v3.0** - Progressive Disclosure | Executable Code | Modular Expertise | Zero Context Overhead
+**Agent Skills** - Progressive Disclosure | Executable Code | Modular Expertise | Zero Context Overhead
