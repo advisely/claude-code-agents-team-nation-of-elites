@@ -1,7 +1,7 @@
 # v5.4.0: a REFACTOR.md in every project (KI-062)
 
-**Status:** proposed on 2026-12-28. The owner put the item into v5.4.0 the same day.
-The enforcement level (see *Approaches*) is not chosen yet; this document assumes level 2.
+**Status:** approved by the owner on 2026-12-28, with enforcement level 2 (see *Approaches*).
+Not built yet: the build runs under `/release-cycle`, which only the owner can start.
 
 ## Why
 
@@ -57,7 +57,7 @@ an app stays smooth, fast, light and free of defects, without one file repeating
    failure the owner has already paid for once.
 2. **Level 1 plus the lock: `finish` refuses until `REFACTOR.md` is a committed file whose
    content changed in the cycle.** Reuses the `KNOWN_ISSUES.md` check in `scope.mjs`.
-   Recommended. Estimate: about three hours, deploys included.
+   **Chosen by the owner.** Estimate: about three hours, deploys included.
 3. **Level 2 plus a script that lists unmapped files and stale rows.** Strongest; about
    half a day. Proposed for v5.5.0, with a row in `KNOWN_ISSUES.md`.
 
@@ -77,6 +77,24 @@ an app stays smooth, fast, light and free of defects, without one file repeating
 - `README.md`, `SKILLS.md`, `CLAUDE.md`, `docs/rules/release-process.md`,
   `docs/rules/skills-integration.md`, `CHANGELOG.md`, `plugin.json` 5.4.0,
   `scripts/published-skills.txt`. `KNOWN_ISSUES.md`: KI-062 and KI-060 deleted.
+
+## Done when
+
+1. `skills/release-cycle/refactor-template.md` exists with the sections, columns and cell
+   format above.
+2. `SKILL.md` tells the session to read the map when planning, create it in the first
+   cycle, update the rows an item touched from its recorded proofs, and refresh
+   "Where a pass is owed" before `finish`; only the coordinator writes the map.
+3. `finish` refuses while `REFACTOR.md` at the repository root is missing, is not a
+   regular file, has uncommitted changes, or is unchanged since the lock; it passes once
+   the file is committed with new content. The hook lets the file be written during a
+   cycle. Each case has a test that fails without the change. The rule for a cycle in
+   which every item was blocked is decided and tested.
+4. This repository's `REFACTOR.md` follows the template and holds no line ranges.
+5. `scripts/check-version-consistency.sh` prints `PASS`, `scripts/published-skills.txt`
+   is regenerated, and the `tests` workflow is green on the pushed commit.
+6. Every local deploy and smoke test is done before `finish`. The WSL deploy puts the new
+   lock in charge of the rest of the cycle, so it will ask for `REFACTOR.md` too.
 
 ## Not in v5.4.0
 
