@@ -1,7 +1,18 @@
 # v5.4.1: a REFACTOR.md in every project (KI-062)
 
 **Status:** approved by the owner on 2026-12-28, with enforcement level 2 (see *Approaches*). The owner then chose v5.4.1 as the release, together with KI-064 ([lock-without-node design](2026-12-28-lock-without-node-design.md)); there is no v5.4.0.
-Not built yet: the build runs under `/release-cycle`, which only the owner can start.
+Built on 2026-12-28 under `/release-cycle`.
+
+**Settled while building**
+
+- `finish` asks for the map when the cycle changed a file of an item. A cycle in which every item was blocked and none of their files changed has nothing to map; a blocked item that did change files owes it.
+- The map must have changed after the last such item was closed. Without that, the empty map a first cycle creates would already pass.
+- An item that is only a pass, and finds nothing to fix, is proven by its updated rows when its paths name `REFACTOR.md`.
+- `--nothing-open` does not lift it: that option is about open issues.
+- The map is asked for last, because it is filled from the proofs. Writing it is always in scope (with `docs/refactor/*.md`, for a map that was split) and makes no proof stale.
+- The map cannot be the roadmap. Every cycle may write it, so a cycle could otherwise add its own next task.
+- `REFACTOR.md` needs no `--shared` entry, for the same reason.
+- This repository's map has one more word, **Cases**: its older version kept a single "paths tested" column, which cannot be split into three without a new pass.
 
 ## Why
 

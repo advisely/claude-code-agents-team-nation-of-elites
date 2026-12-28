@@ -1,163 +1,148 @@
-# Refactor Map
+# Refactor map
 
-A map of the codebase and of what each part has been through: simplify, code
-review, security review, tests of the happy, non-happy and edge-case paths, and
-failure handling. It shows where a pass is still owed, so the work can be planned
-block by block and no part is assumed covered.
+What each part of this codebase has been through, and where a pass is still owed.
+The form comes from [`refactor-template.md`](skills/release-cycle/refactor-template.md);
+the `release-cycle` skill keeps it up to date.
+
+| File | Holds | Never holds |
+|------|-------|-------------|
+| [CLAUDE.md](CLAUDE.md) | Links to the two files below | Rows, findings, history |
+| [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | What is open: found and not fixed. The row goes when it is fixed | What was looked at |
+| `REFACTOR.md` | What was looked at, when, and what is owed | A defect's description: the cell names its `KI` ID |
 
 **Rules**
 
-- A cell changes only with proof: a review report, a test run, a commit. No proof, no "Full".
-- When a release closes, the rows it touched are updated with the date and the version.
-- This file says what was *looked at*. What was *found and left open* goes in
-  [KNOWN_ISSUES.md](KNOWN_ISSUES.md); what *shipped* goes in [CHANGELOG.md](CHANGELOG.md).
-- Nothing private goes here, and no unfixed vulnerability in exploitable detail.
+- A cell changes only from a proof the release cycle recorded, or another report or run you can point to. No proof, no **Full**.
+- Name a block by its file and functions, never by line numbers: those go stale with the next change.
+- When a block changes, its older **Full** cells get `changed since <version>`, unless the new pass covered the whole block again.
+- No secrets, nothing private, and no detail of an unfixed vulnerability. A security issue whose details are withheld is not named on a block.
+- Past about 50 KB, move each section to `docs/refactor/<section>.md` and keep the rules, a line per section and "Where a pass is owed" here.
 
-**Reading a cell**
+**Reading a cell:** `<scope>, <date>, <version>`. To keep the tables readable, this map writes the version only:
+v5.2.0 is 2026-12-26, v5.3.0 is 2026-12-27, v5.4.1 is 2026-12-28.
 
-| Cell | Meaning |
-|------|---------|
+| Scope | Meaning |
+|-------|---------|
 | **Full** | The whole block went through it |
-| **Changed lines** | Only the lines a release changed went through it; the rest of the block did not |
-| **By design** | The handling is written and partly tested, but no pass looked for gaps |
-| **None on record** | Nothing in this repository shows it was done |
-| n/a | Does not apply to this kind of file |
+| **Changed lines** | Only the lines a release changed went through it |
+| **Cases** | This map only: the suite has cases for the block, but no pass checked that this kind of path is covered |
+| **None on record** | Nothing shows it was done |
+| n/a | Does not apply to this kind of code |
 
-Last full update: **2026-12-26, v5.2.0**. Before v5.2.0 no release recorded which
-blocks its reviews covered, so earlier passes count as "None on record".
+**Columns:** Risk is High when the block can lose data or cross an account boundary, otherwise Normal.
+Failure handling means a pass that looked for swallowed errors and false success. Performance is n/a throughout:
+these are command-line tools and text. Each row names the main functions of its block, not every helper.
 
-Partial update: **2026-12-27, v5.3.0**. The rows marked v5.3.0 are new or were touched by it and are measured as they stand now. The line ranges of the other rows are those of v5.2.0: v5.3.0 moved them and did not measure them again (KI-060).
+Last update: **2026-12-28, v5.4.1**. Before v5.2.0 no release recorded what its reviews covered.
 
-## 1. `release-cycle` lock (`skills/release-cycle/scripts/scope.mjs`, 762 lines since v5.3.0)
+## 1. `release-cycle` lock (`skills/release-cycle/scripts/scope.mjs`)
 
-Tests: `scope.test.mjs`, 74 tests, and 6 property tests in `tests/lock/`, run on Linux and Windows (macOS until v5.2.0; taken out of CI in v5.3.0, KI-030).
+Tests: `scope.test.mjs` and the property tests in `tests/lock/`, on Linux and Windows.
 
-| Block | Lines | Touched in v5.2.0 | Simplify | Review | Security | Paths tested | Failure handling | Last pass |
-|-------|-------|-------------------|----------|--------|----------|--------------|------------------|-----------|
-| L1 State, roadmap reading, globs | 1-152 | 0 of 152 | None on record | None on record | None on record | Tested, not mutation-checked | By design (unreadable repo is refused) | none |
-| L2 Audit and uncommitted-work checks | 153-190 | 31 of 38 | Changed lines | Changed lines | Changed lines | Tested and mutation-checked | By design | 2026-12-26, v5.2.0 |
-| L3 Commands (lock, start, widen, done, block, status, audit, finish) | 191-319 | 9 of 129 | Changed lines | Changed lines | Changed lines | Tested, not mutation-checked | By design | 2026-12-26, v5.2.0 (9 lines) |
-| L4 Owner approvals (`approve scope:`, `unlock scope`) | 320-404 | 75 of 85 | Changed lines | Changed lines | Changed lines | Tested and mutation-checked (every list word) | By design (fails closed, tested) | 2026-12-26, v5.2.0 |
-| L5 Edit guard | 405-429 | 0 of 25 | None on record | None on record | None on record | Tested, not mutation-checked | By design | none |
-| L6 Bash guard (commit, push, tag, deploy) | 430-511 | 6 of 82 | Changed lines | Changed lines | Changed lines | Tested; mutation-checked for the changed lines | By design | 2026-12-26, v5.2.0 (6 lines) |
-| L7 Hook entry | 512-534 | 0 of 23 | None on record | None on record | None on record | Tested | By design (fails closed, tested) | none |
-| L8 Quality steps: proofs, freshness, what is still owed (new in v5.3.0) | 207-272, with `prove` and the checks in `done` and `finish` in 273-441 | all | Reviewed, 3 findings open (KI-058) | Full, with a design review by three lenses first; fixes read by the coordinator only | Full; fixes not re-reviewed (KI-058) | Tested (each new test fails on v5.2.0) and mutation-checked with Stryker on the decision lines (KI-042) | Fails closed, tested (an unreadable path is never "proven") | 2026-12-27, v5.3.0 |
-| L9 Owner skips, and the guard's reading of tags, releases, deploys and message text (v5.3.0 changes inside L4 and L6) | within 442-762 | changed lines only | Changed lines | Changed lines; 4 later findings open (KI-049) | Changed lines; KI-049, KI-050 open | Tested; not mutation-checked | Fails closed for approvals; lenient for look-only commands (KI-049) | 2026-12-27, v5.3.0 |
+| Block | Risk | Simplify | Review | Security | Tests: happy | Tests: non-happy | Tests: edge | Mutation | Failure handling | Performance |
+|-------|------|----------|--------|----------|--------------|------------------|-------------|----------|------------------|-------------|
+| **State, roadmap, paths**: `repoAt`, `load`, `save`, `beat`, `hookSilent`, `needHook`, `hookState`, `blobAt`, `recordGap`, `checkGlobs`, `readRoadmap`, `findItem`, `rowsPassedOver` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | None on record | n/a |
+| **Audit**: `audit`, `uncommittedInScope`, `hashOf`, `hashesOf` | Normal | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | Changed lines, v5.2.0 | None on record | n/a |
+| **Commands**: `lock`, `start`, `widen`, `prove`, `done`, `block`, `status`, `audit`, `finish` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | None on record | n/a |
+| **The owner's words**: `onPrompt`, `readApproval`, `readSkip`, `onSkip`, `onUnlock` | Normal | Changed lines, v5.3.0 | Changed lines, v5.3.0 | Changed lines, v5.3.0 | Cases | Cases | Cases | Changed lines, v5.2.0 | None on record | n/a |
+| **Edit guard**: `canonical`, `onEdit` | Normal | None on record | None on record | None on record | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Command guard**: `guardedSteps`, `commitsUnstaged`, `callsScriptOddly`, `onBash`, `onlyLooks`, `withoutHeredocs`, `withoutMessages`, `interpreted`, `pushesTag` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | None on record | n/a |
+| **Hook entry**: `hook`, and the hook lines in `SKILL.md` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1; KI-067 open | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | None on record | None on record | n/a |
+| **Quality steps**: `isWork`, `changedIn`, `unproven`, `verdict`, `stepVerdict`, `gateVerdict`, `gaps`, `unready`, `evidence` | Normal | Full, v5.3.0, changed since v5.4.1; KI-058 open | Full, v5.3.0, changed since v5.4.1; fixes not reviewed again (KI-058) | Full, v5.3.0, changed since v5.4.1; fixes not reviewed again (KI-058) | Cases | Cases | Cases | Changed lines, v5.3.0; KI-042 open | None on record | n/a |
 
-## 2. Bash deploy (`scripts/deploy_agents.sh`, 2371 lines since v5.3.0)
+## 2. Bash deploy (`scripts/deploy_agents.sh`)
 
-Tests: `scripts/test-deploy.sh`, 55 cases; 426 checks as root locally, 231 as a user
-and 422 as root on Linux, 214 and 402 on macOS. No line-coverage tool measures it.
+Tests: `scripts/test-deploy.sh`, as a user and as root on Linux.
 
-| Block | Lines | Touched in v5.2.0 | Simplify | Review | Security | Paths tested | Failure handling | Last pass |
-|-------|-------|-------------------|----------|--------|----------|--------------|------------------|-----------|
-| B1 Options, helpers, cleanup traps | 1-222 | 79 of 222 | Changed lines | Changed lines | Changed lines | Tested; no case for exit code 2 | By design (`set -euo pipefail`, traps) | 2026-12-26, v5.2.0 |
-| B2 Finding installs, choosing targets | 223-363 | 30 of 141 | Changed lines | Changed lines | Changed lines | Tested | By design | 2026-12-26, v5.2.0 |
-| B3 Cache path safety, clone and update | 364-559 | 81 of 196 | Changed lines | Changed lines; last fixes not reviewed | Changed lines; last fixes not reviewed | Tested | By design | 2026-12-26, v5.2.0 |
-| B4 Deploying agents and skills, manifest, backups | 560-841 | 21 of 282 | Changed lines | Changed lines | Changed lines | Tested | By design | 2026-12-26, v5.2.0 (21 lines) |
-| B5 Overlap check | 842-1114 | 42 of 273 | Changed lines | Changed lines | Changed lines | Tested | By design | 2026-12-26, v5.2.0 (42 lines) |
-| B6 After-deploy checks (plugins, versions, provider pins, CLAUDE.md, retired names) | 1115-1479 | 80 of 365 | Changed lines | Changed lines | Changed lines | Tested | By design | 2026-12-26, v5.2.0 |
-| B7 Path trust for root runs (links, ACLs, owners) | 1480-1769 | 190 of 290 | Changed lines | Changed lines | Changed lines | Tested; not on real BusyBox, ACLs or old git | By design | 2026-12-26, v5.2.0 |
-| B8 Root hand-over to another account | 1770-2020 | 161 of 251 | Changed lines; 2 findings deferred | Changed lines | Changed lines | Tested; some cases skip on macOS | By design (time and size limits) | 2026-12-26, v5.2.0 |
-| B9 Main flow, exit codes | 2021-2161 | 59 of 141 | Changed lines | Changed lines | Changed lines | Tested | By design (exit codes 0 to 4) | 2026-12-26, v5.2.0 |
-| B10 Locally edited skills: fingerprints, published list, the stop and its two flags (new in v5.3.0) | 636-761, and the checks in `deploy_skills`, `deploy_to_target`, the hand-over and `main` | all | Reviewed, 2 findings open (KI-058) | Full | Full (1 Medium fixed, 3 Low open: KI-055) | Tested as root on Linux (cases fail on v5.2.0); decision lines mutation-checked (KI-042); non-root in CI; never run on macOS (KI-030) | Fails closed without a hash tool, tested; exit code 5 | 2026-12-27, v5.3.0 |
+| Block | Risk | Simplify | Review | Security | Tests: happy | Tests: non-happy | Tests: edge | Mutation | Failure handling | Performance |
+|-------|------|----------|--------|----------|--------------|------------------|-------------|----------|------------------|-------------|
+| **Options, helpers, cleanup**: `has_ctrl`, `require`, `git`, `owner_of`, `uid_of`, `cleanup_temp`, `cleanup_temp_stage` | Normal | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Finding installs**: `discover_claude_homes`, `probe`, `is_real_install`, `report_homes`, `resolve_claude_dir`, `set_target_paths` | Normal | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Cache, clone and update**: `assert_safe_cache_path`, `backup_path`, `public_url`, `clone_or_update_repo` | High | Changed lines, v5.2.0 | Changed lines, v5.2.0; KI-025 open | Changed lines, v5.2.0; KI-025 open | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Deploying agents and skills**: `managed_agent_path`, `write_manifest`, `managed_skill_name`, `sanitize_target`, `deploy_agents`, `deploy_skills` | High | Changed lines, v5.2.0 | Changed lines, v5.2.0; KI-054 open | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Overlap check**: `check_overlaps`, `scan_plugin_dir`, `report_plugin`, `plugin_enabled_state`, `frontmatter_name` | Normal | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **After-deploy checks**: `check_claude_version`, `check_node_version`, `check_semgrep`, `check_provider_pins`, `validate_install`, `check_claude_md`, `check_retired_names` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1; KI-066 open | Changed lines, v5.4.1; KI-066 open | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | None on record | n/a |
+| **Path trust for root**: `physical_path`, `paths_through_links`, `acl_grants_write`, `open_to_others`, `foreign_component`, `controlling_user`, `may_run` | High | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Hand-over to another account**: `deploy_as_owner`, `stage_copy`, `strip_c1`, `close_extra_fds` | High | Changed lines, v5.2.0; KI-044 open | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Main flow**: `main`, `select_targets`, `deploy_to_target`, `note_failure` | Normal | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Locally edited skills**: `skill_print`, `skill_is_edited`, `find_local_edits`, `report_local_edits`, `write_skill_prints` | High | Full, v5.3.0; KI-058 open | Full, v5.3.0 | Full, v5.3.0 | Cases | Cases | Cases | Changed lines, v5.3.0; KI-042 open | None on record | n/a |
 
-## 3. PowerShell deploy (`scripts/deploy_agents.ps1`, 2107 lines since v5.3.0)
+## 3. PowerShell deploy (`scripts/deploy_agents.ps1`)
 
-Tests: `scripts/test-deploy.ps1`; 310 checks elevated on Windows PowerShell 5.1 and
-PowerShell 7 in CI, 275 without elevation locally (5.1 only). No line-coverage tool.
+Tests: `scripts/test-deploy.ps1`, elevated in CI (Windows PowerShell 5.1 and PowerShell 7), without elevation locally (5.1).
 
-| Block | Lines | Touched in v5.2.0 | Simplify | Review | Security | Paths tested | Failure handling | Last pass |
-|-------|-------|-------------------|----------|--------|----------|--------------|------------------|-----------|
-| P1 Parameters, finding installs, output | 1-223 | 45 of 223 | Changed lines | Changed lines | Changed lines | Tested | By design (`ErrorActionPreference Stop`) | 2026-12-26, v5.2.0 |
-| P2 Native calls and git safety | 224-370 | 70 of 147 | Changed lines | Changed lines | Changed lines | Tested | By design | 2026-12-26, v5.2.0 |
-| P3 Cache path, links, tree operations | 371-544 | 139 of 174 | Changed lines | Changed lines | Changed lines | Tested; links not followed when elevated | By design | 2026-12-26, v5.2.0 |
-| P4 Manifest, managed paths, run state | 545-671 | 59 of 127 | Changed lines | Changed lines | Changed lines | Tested | By design | 2026-12-26, v5.2.0 |
-| P5 Overlap check | 672-985 | 65 of 314 | Changed lines; 1 finding deferred | Changed lines | Changed lines | Tested | By design | 2026-12-26, v5.2.0 (65 lines) |
-| P6 CLAUDE.md, checkout and retired-name checks | 986-1089 | 104 of 104 | Full | Full | Full | Tested | By design | 2026-12-26, v5.2.0 |
-| P7 Elevated runs (private folder, permissions, environment) | 1090-1352 | 178 of 263 | Changed lines | Changed lines; last fixes not reviewed | Changed lines; last fixes not reviewed; 1 point open | Tested; the permission check has no test | By design | 2026-12-26, v5.2.0 |
-| P8 Deploy to one install | 1353-1631 | 31 of 279 | Changed lines | Changed lines | Changed lines | Tested | By design | 2026-12-26, v5.2.0 (31 lines) |
-| P9 Validation and main flow | 1632-1947 | 31 of 316 | Changed lines | Changed lines | Changed lines | Tested | By design (exit codes 0 to 4) | 2026-12-26, v5.2.0 (31 lines) |
-| P10 Locally edited skills: fingerprints, published list, the stop and its two switches (new in v5.3.0) | 631-738, and the checks in section 4 of the deploy and in the main flow | all | Reviewed | Full, by reading | Full, by reading | Tested on Windows PowerShell 5.1 without elevation (cases fail on v5.2.0); PowerShell 7 in CI; decision lines mutation-checked (KI-042); no elevated case (KI-056) | Exit code 5 | 2026-12-27, v5.3.0 |
+| Block | Risk | Simplify | Review | Security | Tests: happy | Tests: non-happy | Tests: edge | Mutation | Failure handling | Performance |
+|-------|------|----------|--------|----------|--------------|------------------|-------------|----------|------------------|-------------|
+| **Parameters, finding installs**: `Get-ClaudeHomes`, `Test-RealInstall`, `Show-ClaudeHomes`, `Resolve-ClaudeDir`, `Set-TargetPaths` | Normal | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Native calls, git safety**: `Invoke-Native`, `Get-SafeDirectoryArgs`, `Set-EmptyGitHome`, `Test-VersionOk`, `Test-GitRepo`, `Get-PublicUrl` | High | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Cache path, links, trees**: `Assert-SafeCachePath`, `Get-TreeItems`, `Remove-Tree`, `Copy-Tree`, `Remove-LinksInTheWay`, `Backup-Path` | High | Changed lines, v5.2.0 | Changed lines, v5.2.0; KI-034 open | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Manifest, managed paths**: `Write-Manifest`, `Read-Manifest`, `Test-ManagedPath`, `Test-InOwnProfile`, `Get-LinkOnTheWay` | High | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Overlap check**: `Invoke-OverlapCheck`, `Find-PluginOverlaps`, `Get-PluginEnabledState`, `Get-FrontmatterName`, `Test-SameTree` | Normal | Changed lines, v5.2.0; KI-044 open | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Checkout and retired names**: `Test-ClaudeMd`, `Test-ToolkitCheckout`, `Test-OwnInstall`, `Test-RetiredNames` | Normal | Full, v5.2.0 | Full, v5.2.0 | Full, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Elevated runs**: `Get-CacheDoubt`, `New-PrivateCache`, `Select-CacheDir`, `Set-RunVariable`, `Protect-ElevatedEnvironment` | High | Changed lines, v5.2.0 | Changed lines, v5.2.0; KI-025 open | Changed lines, v5.2.0; KI-025 open | Cases | Cases; KI-033 open | Cases | None on record | None on record | n/a |
+| **Deploy to one install**: `Invoke-DeployToTarget` | High | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Changed lines, v5.2.0 | Cases | Cases | Cases | None on record | None on record | n/a |
+| **Validation and main flow**: `Invoke-ValidateTarget` and the script body, with the Claude Code and Node checks | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1; KI-066 open | Changed lines, v5.4.1; KI-066 open | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | None on record | n/a |
+| **Locally edited skills**: `Get-SkillPrint`, `Find-LocalEdits`, `Show-LocalEdits`, `Write-SkillPrints` | High | Full, v5.3.0 | Full, v5.3.0, by reading | Full, v5.3.0, by reading | Cases | Cases; KI-056 open | Cases | Changed lines, v5.3.0; KI-042 open | None on record | n/a |
 
 ## 4. Tests, CI and check scripts
 
-| Block | Size | Simplify | Review | Security | Paths tested | Failure handling | Last pass |
-|-------|------|----------|--------|----------|--------------|------------------|-----------|
-| Lock tests (`scope.test.mjs`) | 867 lines, 74 tests | None on record | Changed lines | n/a | Checked by Stryker on the lock's proof decisions (v5.3.0) and by 32 hand mutations (v5.2.0) | n/a | 2026-12-27, v5.3.0 |
-| Lock property tests (`tests/lock/scope.property.test.mjs`) | 6 properties | Full (new file) | Full, two rounds | Full | Reviewed so that no property passes without checking anything | n/a | 2026-12-27, v5.3.0 |
-| `scripts/mutation-check.mjs` and its tests | 310 lines, 23 tests | Full (new file) | Full, two rounds | Full, two rounds | Tested; its verdict logic mutation-checked with Stryker (KI-042) | Exit codes 0, 1, 2; refuses root | 2026-12-27, v5.3.0 |
-| `scripts/gen-published-skills.sh` | 97 lines | Reviewed, 1 finding open (KI-058) | Full | Full | Tested through the Bash suite and CI (`--check`) | Refuses odd skill names and trees with links | 2026-12-27, v5.3.0 |
-| Bash suite (`test-deploy.sh`) | 1643 lines, 502 checks | Changed lines; 2 findings deferred | Changed lines | n/a | Its KI-047 cases were the test of a mutation check of the deploy (v5.3.0) | n/a | 2026-12-27, v5.3.0 |
-| PowerShell suite (`test-deploy.ps1`) | 1434 lines | Changed lines | Changed lines, by reading | n/a | Its KI-047 cases were the test of a mutation check of the deploy (v5.3.0), which showed that the suite ended green after an error that skipped its remaining cases (fixed); 6 cases skip under elevation | A case that stops the run now fails it | 2026-12-28, v5.3.0 |
-| CI workflow (`.github/workflows/tests.yml`) | 119 lines | Full (new file in v5.2.0) | Full; v5.3.0 changes reviewed | Full (pinned actions, no stored credentials) | Runs on every script, test and skill change; `npm test` and the PowerShell linter since v5.3.0 | Job time limits | 2026-12-27, v5.3.0 |
-| `check-version-consistency.sh` | 66 lines | None on record | None on record | None on record | No tests of its own | None on record | none (last changed v4.2.0) |
-| `verify-consolidation.sh` | 97 lines | None on record | None on record | None on record | No tests of its own | None on record | none (last changed v5.0.0) |
+| Block | Risk | Simplify | Review | Security | Tests: happy | Tests: non-happy | Tests: edge | Mutation | Failure handling | Performance |
+|-------|------|----------|--------|----------|--------------|------------------|-------------|----------|------------------|-------------|
+| **Lock tests** `scope.test.mjs` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1 | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| **Lock property tests** `tests/lock/scope.property.test.mjs` | Normal | Full, v5.3.0, changed since v5.4.1 | Full, v5.3.0, changed since v5.4.1 | Full, v5.3.0, changed since v5.4.1 | n/a | n/a | n/a | n/a | n/a | n/a |
+| **Mutation check** `scripts/mutation-check.mjs` | High | Full, v5.3.0 | Full, v5.3.0 | Full, v5.3.0; KI-057 open | Cases | Cases | Cases | Changed lines, v5.3.0; KI-042 open | None on record | n/a |
+| **Fingerprint list** `scripts/gen-published-skills.sh` | Normal | Full, v5.3.0; KI-058 open | Full, v5.3.0 | Full, v5.3.0 | Cases | Cases | None on record | None on record | None on record | n/a |
+| **Bash suite** `scripts/test-deploy.sh` | Normal | Changed lines, v5.4.1; KI-044 open | Changed lines, v5.4.1 | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| **PowerShell suite** `scripts/test-deploy.ps1` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1 | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| **CI** `.github/workflows/tests.yml` | Normal | Full, v5.2.0, changed since v5.3.0 | Changed lines, v5.3.0 | Changed lines, v5.3.0 | n/a | n/a | n/a | n/a | None on record | n/a |
+| **Version check** `scripts/check-version-consistency.sh` | Normal | None on record | None on record | None on record | None on record | None on record | None on record | None on record | None on record | n/a |
+| **Consolidation check** `scripts/verify-consolidation.sh` | Normal | None on record | None on record | None on record | None on record | None on record | None on record | None on record | None on record | n/a |
 
-## 5. Gate agents and skills (Markdown: instructions, not code)
+## 5. Gate agents, skills and guides (text)
 
-For these, "simplify" means trimmed and de-duplicated text, "review" means the
-content was checked for accuracy, "paths tested" means the procedure was run end to
-end, and "failure handling" means it says what to do when a step fails.
+Here "review" means checked for accuracy, and "tests" means the procedure was run. Mutation does not apply.
 
-| Block | Files | Simplify | Review | Security | Paths tested | Failure handling | Last content change |
-|-------|-------|----------|--------|----------|--------------|------------------|---------------------|
-| Gate agents (`code-reviewer`, `cyber-sentinel`) | 2 | None on record | None on record | None on record | Smoke-tested after each deploy; used for real in every review | None on record | v5.0.0 |
-| `release-cycle` (skill text) | 1 | None on record | Changed lines | Changed lines | Used for v5.0.0 to v5.3.0; since v5.3.0 the lock asks for proof of each quality step | Stop conditions written; the quality steps are enforced by the lock, the rest is not | v5.3.0 |
-| Pipelines (`pipeline-quality`, `pipeline-full-build-cloud`, `-desktop`) | 3 | None on record | Changed lines | Changed lines | The shell block of Step 4d run in throwaway repositories (8 cases, v5.3.0); no end-to-end run on record (KI-059) | "NOT RUN" rule written; none audited | v5.3.0 |
-| Small workflows (`pr-ready`, `quick-fix`, `feature-workflow`) | 3 | None on record | Changed lines | Changed lines | None on record | None on record | v5.2.0 |
-| `council-of-experts` | 3 | None on record | None on record | None on record | Used in earlier cycles; not recorded | None on record | v5.0.0 |
-| Audit skills (`security-audit`, `semgrep-sast`, `silent-failure-audit`) | 3 | None on record | None on record | None on record | None on record | n/a | v5.0.0 |
-| Pattern skills changed in v5.0.x (16: antd, crypto-defi, django, financial-trading, github-actions, go, java, kubernetes, laravel, nextjs, pytest, rails, react, tailwind, terraform, vue) | 16 | None on record | None on record | None on record | n/a | n/a | v5.0.0 / v5.0.1 |
-| Pattern skills not changed since v3 (8: express, fastapi, humanizer, nodejs, python, typescript, vite, zustand) | 8 | None on record | None on record | None on record | n/a | n/a | v3.2.0 / v3.8.1 |
-| Manifests (`plugin.json`, `marketplace.json`) | 2 | n/a | Version check at every release | n/a | n/a | n/a | v5.2.0 |
-| Rules and guides (`CLAUDE.md`, `docs/rules/`, `README.md`, `SKILLS.md`, `SECURITY.md`, `MIGRATION_GUIDE.md`) | 11 | CLAUDE.md kept under 15 KB | Changed lines. Docs sweep of 2026-12-28: one independent fact-check of the diff against the scripts and the old files; its findings were fixed, the fixes were not checked again | n/a | n/a | n/a | Docs sweep of 2026-12-28 (after v5.3.0, not a release) |
+| Block | Risk | Simplify | Review | Security | Tests: happy | Tests: non-happy | Tests: edge | Mutation | Failure handling | Performance |
+|-------|------|----------|--------|----------|--------------|------------------|-------------|----------|------------------|-------------|
+| **Gate agents** `code-reviewer`, `cyber-sentinel` | Normal | None on record | None on record | None on record | Cases | None on record | None on record | n/a | None on record | n/a |
+| **`release-cycle` text** `SKILL.md`, `refactor-template.md` | Normal | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Changed lines, v5.4.1 | Cases | None on record | None on record | n/a | None on record | n/a |
+| **Pipelines** `pipeline-quality`, `pipeline-full-build-cloud`, `pipeline-full-build-desktop` | High | None on record | Changed lines, v5.3.0 | Changed lines, v5.3.0 | Cases; KI-059 open | None on record | None on record | n/a | None on record | n/a |
+| **Small workflows** `pr-ready`, `quick-fix`, `feature-workflow` | Normal | None on record | Changed lines, v5.2.0 | Changed lines, v5.2.0 | None on record | None on record | None on record | n/a | None on record | n/a |
+| **`council-of-experts`** | Normal | None on record | None on record | None on record | None on record | None on record | None on record | n/a | None on record | n/a |
+| **Audit skills** `security-audit`, `semgrep-sast`, `silent-failure-audit` | Normal | None on record | None on record | None on record | None on record | None on record | None on record | n/a | n/a | n/a |
+| **Pattern skills last changed in v5.0.x** (16) | Normal | None on record | None on record | None on record | n/a | n/a | n/a | n/a | n/a | n/a |
+| **Pattern skills not changed since v3** (8: `express`, `fastapi`, `humanizer`, `nodejs`, `python`, `typescript`, `vite`, `zustand`) | Normal | None on record | None on record | None on record | n/a | n/a | n/a | n/a | n/a | n/a |
+| **Manifests** `plugin.json`, `marketplace.json` | Normal | n/a | Version check at every release | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| **Rules and guides** `CLAUDE.md`, `docs/rules/`, `README.md`, `SKILLS.md`, `SECURITY.md`, `MIGRATION_GUIDE.md` | Normal | None on record | Changed lines, v5.4.1; KI-061 open | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 
-One pass covered every tracked file on 2026-12-26 (v5.2.0): a search for secrets
-(gitleaks, Trivy) and for private names and addresses. It found none in the release.
+One search of every tracked file for secrets (gitleaks, Trivy) and private names ran on 2026-12-26 (v5.2.0) and found none.
 
-## 6. Where a pass is owed
+## Where a pass is owed
 
-1. **Whole-block passes.** Every review, security review and simplify pass on record
-   covered only changed lines. No block of the lock or of the two deploy scripts has had a
-   whole-block pass except P6. L1, L5 and L7 of the lock have had none at all.
-2. **Failure handling.** No block has had a pass that looks for silent failures, swallowed
-   errors or unplanned exits; the handling is by design only.
-3. **Measured path coverage.** The suites are large, but nothing measures which lines they
-   reach. Since v5.3.0 a mutation tool exists for the lock and for the deploy scripts, and
-   is run on the decision logic a release changes, not on whole files (KI-042).
-4. **Fixes made after the last review round** of v5.2.0 (B3, P7, lock L2 and L4, the
-   simplify changes) have had no independent review.
-5. **The two check scripts** every release relies on have no tests and no review on record.
-6. **Skills.** The pipelines and small workflows have never been run end to end on record,
-   and 8 pattern skills have not been looked at since v3.
-7. **Gate agents.** The two files every review depends on have had no review of their own
-   since v5.0.0.
+High risk first. A line is not a task until the owner puts it on the roadmap or approves it.
 
-## 7. Order of work (agreed with the owner on 2026-12-27)
+1. **Failure handling, everywhere.** No block has had a pass that looks for silent failures.
+   First the High blocks: path trust, hand-over and deploying (Bash); elevated runs, trees and deploy to one install (PowerShell).
+2. **Whole-block review and security review** of every High block except "Locally edited skills" and the mutation check.
+   The fixes that KI-025 lists (last round of v5.2.0, in both deploy scripts and the lock) have had no independent review.
+3. **The lock:** the edit guard has had no pass at all, and no block has a whole-block pass that still holds.
+4. **Mutation of the High blocks** of both deploy scripts: only the logic that v5.3.0 and v5.4.1 changed has had it.
+5. **Test completeness:** every "Cases" cell. No tool measures which lines the deploy suites reach.
+6. **The two check scripts** every release relies on have no tests and no review.
+7. **Text:** the pipelines and small workflows run end to end (KI-059); the gate agents; the 8 pattern skills not looked at since v3.
+
+## Order of work (agreed with the owner on 2026-12-27)
 
 Each step is its own release cycle. A step is done when its cells above are updated
 with proof. Models: `sonnet` writes fixes and tests; `opus` does the review, security
-and failure-handling passes; `council-of-experts` for the design in step 1 and for any
-disputed finding.
+and failure-handling passes; `council-of-experts` for any disputed finding.
+v5.4.1 came in between with KI-064 and KI-062, by the owner's decision of 2026-12-28.
 
-**Owner's addition of 2026-12-28:** the next release is v5.4.1 (there is no v5.4.0) and takes two items first: KI-064 (the lock must not be silently off when Node is missing), then KI-062 (`release-cycle` creates and keeps a `REFACTOR.md` in every project). The steps below keep their order after it.
-
-1. **Done on 2026-12-27 (v5.3.0; KI-045, KI-046, KI-047):** the lock enforces the quality
-   steps and only the owner can approve skipping one; the owner's pipeline sections go
-   into the toolkit; the deploy stops before replacing a locally edited skill. First,
-   so that every later step runs under enforcement. The same release pulled the
-   audit tools of steps 2 and 5 forward (Stryker, fast-check, a mutation check for the
-   deploy scripts, a PowerShell linter): those steps no longer have to add them.
-2. **The lock, whole file:** full review, security review and failure-handling pass
-   (L1, L5 and L7 have had none), and a mutation tool in place of the hand check.
-3. **Failure-handling pass of both deploy scripts,** the root and elevated blocks first
-   (B7, B8, P7).
-4. **Whole-block review and security review** of the deploy blocks v5.2.0 mostly left
-   untouched (B4, B5, B6, P5, P8, P9), and of the fixes made after its last review
-   round (KI-025).
-5. **Measured coverage:** line coverage and a mutation tool in the gate for the lock
-   and both deploy suites.
-6. **The two check scripts and the two gate agents:** tests and a review of their own.
-7. **Skills:** the pipelines and small workflows run end to end; the six deferred
-   simplify findings (KI-044); the 8 pattern skills not looked at since v3.
+1. **Done on 2026-12-27 (v5.3.0):** the lock enforces the quality steps, the owner's pipeline
+   sections, the stop before a locally edited skill is replaced, and the audit tools.
+2. **The lock, whole file:** owed 3, with its share of owed 1 and 2 and the mutation tool in place of the hand check.
+3. **Failure handling of both deploy scripts:** owed 1, the root and elevated blocks first.
+4. **Whole-block reviews of the deploy scripts:** owed 2, starting with the blocks v5.2.0 mostly left untouched.
+5. **Measured coverage and mutation in the gate** for the lock and both deploy suites: owed 4 and 5.
+6. **The check scripts and the gate agents:** owed 6, and the gate agents of owed 7.
+7. **Skills:** the rest of owed 7, and the six deferred simplify findings (KI-044).

@@ -11,7 +11,7 @@ Take work from concept to production with skills loaded on demand and roles writ
 [![Agents](https://img.shields.io/badge/agents-2-blueviolet?style=for-the-badge&logo=robot&logoColor=white)](docs/rules/delegation.md)
 [![Skills](https://img.shields.io/badge/skills-35-green?style=for-the-badge&logo=bookopen&logoColor=white)](SKILLS.md)
 [![License](https://img.shields.io/badge/license-MIT-orange?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE.md)
-[![Version](https://img.shields.io/badge/version-5.3.0-red?style=for-the-badge&logo=semanticrelease&logoColor=white)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-5.4.1-red?style=for-the-badge&logo=semanticrelease&logoColor=white)](CHANGELOG.md)
 [![Models](https://img.shields.io/badge/models-opus_|_sonnet_|_haiku-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](#models)
 [![Tests](https://img.shields.io/github/actions/workflow/status/advisely/claude-code-agents-team-nation-of-elites/tests.yml?branch=main&style=for-the-badge&label=tests)](https://github.com/advisely/claude-code-agents-team-nation-of-elites/actions/workflows/tests.yml)
 
@@ -68,7 +68,7 @@ Full rules: [docs/rules/delegation.md](docs/rules/delegation.md).
 | **Full build pipelines** | `pipeline-full-build-cloud` (web/API on a VPS or container platform) and `pipeline-full-build-desktop` (installable desktop apps): backup, quality gate, build, release, deploy or publish, verification, rollback target |
 | **Pattern skills** | Framework, language, infrastructure and domain knowledge (Django, React, Next.js, Go, Terraform, Kubernetes and more), loaded only when the task calls for them |
 | **Deploy scripts** | Bash and PowerShell installers that touch only what they installed: never your projects, settings, commands, plugins or credentials. They back up what they remove and any same-named file they did not install, stop before overwriting a skill you edited, and end with an overlap check |
-| **A record of what is open** | In your project, `release-cycle` keeps a `KNOWN_ISSUES.md` and does not finish a cycle until what stays open is written there. For the toolkit itself, [KNOWN_ISSUES.md](KNOWN_ISSUES.md) lists what no release has fixed yet and [REFACTOR.md](REFACTOR.md) shows which blocks have been through simplify, review, security review and path tests; no skill creates a `REFACTOR.md` in your project |
+| **Two records in your project** | `release-cycle` keeps `KNOWN_ISSUES.md` (what is open) and `REFACTOR.md` (which blocks of the code have been through simplify, review, security review, tests and mutation, when, and where a pass is still owed). A cycle does not finish until both are up to date. The toolkit keeps the same two for itself: [KNOWN_ISSUES.md](KNOWN_ISSUES.md) and [REFACTOR.md](REFACTOR.md) |
 
 ---
 
@@ -507,7 +507,7 @@ If you find this project useful:
 
 <div align="center">
 
-**Nation of Elites v5.3.0** -- 2 Gate Agents | 35 Skills | Coordinator and Briefed Workers | Council of Experts | Release Cycle with a Scope Lock | Claude Code + Cowork
+**Nation of Elites v5.4.1** -- 2 Gate Agents | 35 Skills | Coordinator and Briefed Workers | Council of Experts | Release Cycle with a Scope Lock | Claude Code + Cowork
 
 *[Yassine Boumiza](https://boumiza.com)*
 
