@@ -141,6 +141,8 @@ with proof. Models: `sonnet` writes fixes and tests; `opus` does the review, sec
 and failure-handling passes; `council-of-experts` for the design in step 1 and for any
 disputed finding.
 
+**Owner's addition of 2026-12-28:** v5.4.0 takes KI-062 first (`release-cycle` creates and keeps a `REFACTOR.md` in every project). The steps below keep their order after it.
+
 1. **Done on 2026-12-27 (v5.3.0; KI-045, KI-046, KI-047):** the lock enforces the quality
    steps and only the owner can approve skipping one; the owner's pipeline sections go
    into the toolkit; the deploy stops before replacing a locally edited skill. First,
