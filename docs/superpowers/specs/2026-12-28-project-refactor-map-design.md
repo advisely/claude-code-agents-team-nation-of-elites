@@ -1,6 +1,6 @@
-# v5.4.0: a REFACTOR.md in every project (KI-062)
+# v5.4.1: a REFACTOR.md in every project (KI-062)
 
-**Status:** approved by the owner on 2026-12-28, with enforcement level 2 (see *Approaches*).
+**Status:** approved by the owner on 2026-12-28, with enforcement level 2 (see *Approaches*). The owner then chose v5.4.1 as the release, together with KI-064 ([lock-without-node design](2026-12-28-lock-without-node-design.md)); there is no v5.4.0.
 Not built yet: the build runs under `/release-cycle`, which only the owner can start.
 
 ## Why
@@ -61,7 +61,7 @@ an app stays smooth, fast, light and free of defects, without one file repeating
 3. **Level 2 plus a script that lists unmapped files and stale rows.** Strongest; about
    half a day. Proposed for v5.5.0, with a row in `KNOWN_ISSUES.md`.
 
-## What v5.4.0 changes (level 2)
+## What v5.4.1 changes (level 2)
 
 - `skills/release-cycle/refactor-template.md`: the template above.
 - `skills/release-cycle/SKILL.md`: read the map when planning; create it in the first
@@ -75,7 +75,7 @@ an app stays smooth, fast, light and free of defects, without one file repeating
 - This repository's `REFACTOR.md` moves to the template (function names in place of line
   ranges, which closes KI-060).
 - `README.md`, `SKILLS.md`, `CLAUDE.md`, `docs/rules/release-process.md`,
-  `docs/rules/skills-integration.md`, `CHANGELOG.md`, `plugin.json` 5.4.0,
+  `docs/rules/skills-integration.md`, `CHANGELOG.md`, `plugin.json` 5.4.1,
   `scripts/published-skills.txt`. `KNOWN_ISSUES.md`: KI-062 and KI-060 deleted.
 
 ## Done when
@@ -96,7 +96,7 @@ an app stays smooth, fast, light and free of defects, without one file repeating
 6. Every local deploy and smoke test is done before `finish`. The WSL deploy puts the new
    lock in charge of the rest of the cycle, so it will ask for `REFACTOR.md` too.
 
-## Not in v5.4.0
+## Not in v5.4.1
 
 - The checking script (level 3).
 - The other workflow skills (`pipeline-quality`, `pr-ready`, `feature-workflow`,

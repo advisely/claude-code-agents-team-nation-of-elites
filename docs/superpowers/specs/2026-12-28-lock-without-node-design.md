@@ -1,0 +1,61 @@
+# v5.4.1: the scope lock must not be silently off (KI-064)
+
+**Status:** the owner put this into v5.4.1 on 2026-12-28, together with KI-062, and asked
+for all of it. Not built yet: the build runs under `/release-cycle`.
+
+## Why
+
+Both hooks of `release-cycle` start with a bare `node`. When `node` is not on the PATH
+that Claude Code started with, the hook command ends with "node: command not found"
+(exit 127). Claude Code reads that as a hook error, not as a refusal, so nothing is
+blocked. A real cycle on Windows ran about 2.5 hours that way: Node had been installed
+after the window was opened. `status` and `lock` printed "HOOK NOT RUNNING" and went on,
+and so did the session. Reproduced with the v5.3.0 hook command and a PATH without Node.
+
+The owner's standing rule is that a quality step is never left out silently. A lock that
+is off without anyone deciding so breaks that rule for every step at once.
+
+## What changes
+
+1. **The hook commands in `SKILL.md`.** When `node` is not found: the tool-call hook
+   refuses the call with one plain line (Node is not on this window's PATH; install it and
+   restart Claude Code); the prompt hook does not block the owner's message and tells the
+   session that the lock is off and that it must stop and say so.
+2. **`scope.mjs`.** `lock` refuses to start a cycle while the hook is not running. The
+   "HOOK NOT RUNNING" message names both causes (the skill was not started with
+   `/release-cycle`; Node is not on the PATH of this window) and what to do for each.
+3. **Both deploy scripts** warn, without failing, when Node 18 or later is not on the
+   PATH: `release-cycle` needs it before Claude Code starts.
+4. **Docs.** Node is listed as a requirement of `release-cycle` in `README.md`,
+   `SKILLS.md` and the skill text, with "restart Claude Code after installing it".
+5. **Tests.** The exact hook commands from `SKILL.md` run with a PATH without Node and
+   must refuse (tool calls) or warn (prompts); with Node they pass harmless input. `lock`
+   with a silent hook is refused. Each new test fails on the v5.3.0 files.
+
+## To settle while building
+
+- **No trap.** With Node missing, `unlock scope` cannot work, because the same hook reads
+  it. The refusal must say how to get out (restart Claude Code; a new session is not under
+  the lock), and the skill text must say how the owner ends a stuck cycle by hand.
+- **Which shell runs the hook.** The wrapper must work where Claude Code runs hooks
+  through Git Bash on Windows and through `sh`/`bash` elsewhere; test both.
+- **`prove`, `done` and `finish` with a silent hook:** refuse, or warn as today. A refusal
+  must not leave a cycle that cannot be closed.
+
+## Done when
+
+1. The five changes above are in, and their tests fail on v5.3.0 and pass on the change.
+2. A cycle started in a window without Node cannot edit, commit, push, tag or deploy,
+   and the owner is told why in one line.
+3. The deploy suites and the lock suite pass on Linux and Windows; mutation covers the
+   decision logic changed in `scope.mjs` and in both deploy scripts.
+4. `KNOWN_ISSUES.md`: KI-064 deleted.
+
+## Order in the cycle
+
+KI-064 first, then KI-062: the `finish` check that KI-062 adds is worth nothing while
+the lock can be off.
+
+## Estimate
+
+About two hours for this item, about five for the release with KI-062, deploys included.
