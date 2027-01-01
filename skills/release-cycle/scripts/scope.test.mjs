@@ -1164,7 +1164,8 @@ test('no review agent or review skill starts before the result was shown; buildi
   const reviews = [() => f.agent({ subagent_type: 'code-reviewer', description: 'Look at the fee' }), () => f.agent({ subagent_type: 'cyber-sentinel', description: 'x' }), () => f.agent({ subagent_type: 'general-purpose', description: 'Review the fee' }),
     () => f.agent({ description: 'Security audit of the fee' }), () => f.agent({ description: 'Re-review fixes' }, { agent_id: 'sub1' }), () => f.skill('code-review'), () => f.skill('code-review:code-review'), () => f.skill('simplify'), () => f.skill('security-review')];
   for (const review of reviews) assert.match(review() ?? '', /no review before CART-SHIP has shown its result/, String(review));
-  for (const description of ['Fix the review findings', 'Build the fee', 'Write tests for the audit log']) assert.equal(f.agent({ subagent_type: 'general-purpose', description }), null, description);
+  for (const description of ['Combined review of the fee', 'Run combined review of the fee', 'Run one combined review', 'Test and review the fee', 'Security pass on the diff', 'Code quality review', 'Simplify the diff', 'Recheck the fixes']) assert.match(f.agent({ description }) ?? '', /no review before/, description);
+  for (const description of ['Fix the review findings', 'Build the fee', 'Write tests for the audit log', 'Install audit tools for the gate', 'Set up AUDIT-TOOLS', 'Audit tools for the gate', 'Create product review form', 'Explore review page components', 'Run the tests', 'Write the product review']) assert.equal(f.agent({ subagent_type: 'general-purpose', description }), null, description);
   assert.equal(f.skill('react-patterns'), null);
   f.say('approve skip: CART-SHIP result');
   assert.equal(f.agent({ description: 'Review the fee' }), null, 'the owner skipped the result');
@@ -1172,7 +1173,8 @@ test('no review agent or review skill starts before the result was shown; buildi
 test('an item gets two reviews; the owner can allow one more at a time', () => {
   const f = started(); work(f); ok(prove(f, 'CART-SHIP', 'result'));
   const review = () => f.agent({ description: 'Review the fee' });
-  assert.equal(review(), null); assert.equal(f.skill('code-review'), null);
+  assert.equal(f.skill('code-review'), null, 'a skill is counted by the reviewers it starts');
+  assert.equal(review(), null); assert.equal(review(), null);
   for (const again of [review, review, () => f.skill('simplify')]) assert.match(again(), /has used its 2 reviews[^]*approve more: CART-SHIP reviews/);
   assert.match(f.run('status').text, /2 of 2 reviews/);
   assert.match(f.say('approve scope: CART-SHIP'), /approved the IDs/); assert.match(review(), /has used its 2 reviews/, 'letting an item in allows no review');
@@ -1188,7 +1190,7 @@ test('reviews started in the same moment do not slip past the limit, and the nex
   const passed = (await Promise.all(Array.from({ length: 6 }, () => new Promise((resolve) => {
     const child = execFile('node', [SCRIPT, 'hook'], { cwd: f.dir }, (_, out) => resolve(out === '')); child.stdin.end(input);
   })))).filter(Boolean).length;
-  assert.ok(passed <= 2, `${passed} reviews passed`);
+  assert.equal(passed, 2);
   proveSteps(f, 'CART-SHIP', OWED.slice(1)); ok(done(f));
   ok(f.run('start', 'SEARCH-CASE', '--paths', 'src/s.js')); work(f, 'src/s.js'); ok(prove(f, 'SEARCH-CASE', 'result'));
   assert.equal(f.agent({ description: 'Review the search' }), null);
@@ -1278,4 +1280,47 @@ test('the count of reviews cannot be edited', () => {
   const f = started();
   assert.match(f.bash('rm .git/release-scope-reviews.log'), /do not touch the lock files/);
   assert.match(f.edit('release-scope-reviews.log'), /cannot be edited/);
+});
+test('rounds follow the work: a worktree, a rebase, odd folder names and bookkeeping', () => {
+  const f = fixture(); f.put('docs/road.md', ROADMAP); f.put('app/[slug]/a.js', '1'); f.git('add', '-A'); f.git('commit', '-qm', 'more');
+  f.beat(); ok(f.run('lock', '--roadmap', 'docs/road.md', '--item', 'CART-SHIP=fee')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,docs/**,app/[slug]/**'));
+  for (const n of [1, 2, 3]) work(f, 'docs/road.md', `${ROADMAP}${n}\n`);
+  assert.match(f.run('status').text, /0 of 3 rounds/, 'board updates are not rounds');
+  const tree = join(f.dir, 'tmp/tree'); f.git('worktree', 'add', '-q', '-b', 'feat', tree);
+  const inTree = (n) => { writeFileSync(join(tree, 'app/[slug]/a.js'), `${n}\n`); execFileSync('git', ['commit', '-qam', 'work'], { cwd: tree }); };
+  const edit = () => f.hook({ cwd: tree, tool_name: 'Edit', tool_input: { file_path: join(tree, 'src/cart.js') } });
+  for (const n of [1, 2, 3]) { assert.equal(edit(), null); inTree(n); }
+  assert.match(edit(), /has had 3 commits/);
+  assert.match(f.say('approve more: CART-SHIP rounds'), /3 more rounds/); assert.equal(edit(), null, 'said in the main folder, counted in the worktree');
+  work(f, 'src/format.js', 'elsewhere\n'); execFileSync('git', ['rebase', '-q', 'main'], { cwd: tree, stdio: 'ignore' });
+  assert.equal(edit(), null);
+});
+test('skipping the result lets a stalled item go on', () => {
+  const f = started(); for (const n of [1, 2, 3]) work(f, 'src/cart.js', `${n}\n`);
+  assert.match(f.edit('src/cart.js'), /not shown yet/);
+  f.say('approve skip: CART-SHIP result'); assert.equal(f.edit('src/cart.js'), null);
+});
+test('the gate has its own reviews, and a review counts for the item its description names', () => {
+  const f = fixture(); ok(f.lock('CART-SHIP=fee', 'SEARCH-CASE=case')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js'));
+  proven(f, 'CART-SHIP', { file: 'src/cart.js', gate: false }); ok(f.run('start', 'SEARCH-CASE', '--paths', 'src/s.js')); work(f, 'src/s.js');
+  assert.match(f.agent({ description: 'Review the search' }), /before SEARCH-CASE has shown/);
+  assert.equal(f.agent({ description: 'Review CART-SHIP again' }), null);
+  assert.match(f.say('approve more: gate reviews'), /NOTHING more/, 'items are open');
+  ok(prove(f, 'SEARCH-CASE', 'result')); for (const n of [1, 2]) assert.equal(f.agent({ description: 'Review the search' }), null, n);
+  assert.match(f.agent({ description: 'Review the search' }), /SEARCH-CASE has used/);
+  proveSteps(f, 'SEARCH-CASE', OWED.slice(1)); ok(done(f, 'SEARCH-CASE'));
+  for (const n of [1, 2]) assert.equal(f.agent({ subagent_type: 'code-reviewer', description: 'Final look' }), null, n);
+  assert.match(f.agent({ description: 'Final review' }), /gate has used its 2 reviews/);
+  assert.match(f.say('approve more: gate reviews'), /the owner allows gate one more review/);
+  assert.equal(f.agent({ description: 'Final review' }), null); assert.match(f.agent({ description: 'Final review' }), /gate has used/);
+});
+test('a change after a squash merge is stale, not on another branch', () => {
+  const f = fixture(); f.git('checkout', '-qb', 'feature'); ok(f.lock('CART-SHIP=fee')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,test/**'));
+  work(f, 'test/a.js'); proven(f, 'CART-SHIP', { file: 'src/cart.js', gate: false });
+  f.git('checkout', '-q', 'main'); work(f, 'test/other.js', 'another session\n');
+  assert.match(f.run('status').text, /ANOTHER BRANCH/, 'also when main has moved in the same folder');
+  f.git('rm', '-q', 'test/other.js'); f.git('commit', '-qm', 'gone'); f.git('merge', '-q', '--squash', 'feature'); f.git('commit', '-qm', 'squashed');
+  assert.match(stepsOf(f), /review ok/);
+  work(f, 'src/cart.js', 'later\n');
+  assert.match(stepsOf(f), /review STALE \(1 file\)/); assert.doesNotMatch(f.run('status').text, /BRANCH/);
 });

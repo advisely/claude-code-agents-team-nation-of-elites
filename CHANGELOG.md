@@ -5,6 +5,47 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.4.2] - A Lock on the Goal, Not Only on the Files (2026-12-31)
+
+The scope lock checked which files were touched, not whether the work still served the
+goal. Two long sessions drifted without leaving it: one built and polished a part for
+every app of an approved plan before any of it gave a visible result, the other grew a
+documentation item into rewriting a parser, one reasonable widening at a time.
+
+### Added
+- **Every item names one result a person can see** (`lock --result "ID=..."`) and shows it
+  once on real data (`prove <ID> result`). Until then the lock refuses review agents,
+  review skills and the simplify, review, security and mutation proofs. The skill asks
+  for one path first: work for several apps is several items.
+- **An item that stands still stops.** After three commits to its files without the
+  result, and after three more once it was shown, edits are refused until the owner
+  speaks. Commits always stay possible, so no work is stranded.
+- **Two reviews per item:** one combined review of the changed lines and one recheck.
+  Once every item is closed, the gate has two of its own.
+- `approve more: <ID> rounds`, `reviews` or `files`: the owner raises one limit, once.
+
+### Fixed
+- **`approve scope: <ID>` no longer switches the widening limit off.** The message that let
+  an item in also removed its limit of three widenings for the rest of the cycle.
+- **A finished item's files close** when it is done, and open again for the gate. They used
+  to stay editable during every later item.
+- **`status` no longer calls proofs stale when the folder is on another branch.** It names
+  the branch that holds them. Tags, deploys and `finish` are still refused there.
+- **No hook alarm in a normal terminal,** where the hook can never be seen.
+
+### Changed
+- `release-cycle` asks for one combined review in place of separate simplify, review and
+  security passes over the same lines. A real bug outside the item's own lines goes to
+  `KNOWN_ISSUES.md`, also when a review finds it.
+- An item locked by an older version names no result and gets none of the new limits
+  except the widening limit and the closed files, so updating does not strand a cycle.
+
+### Changed files
+- `skills/release-cycle/`: `SKILL.md`, `scripts/scope.mjs`, `scripts/scope.test.mjs`
+- `tests/lock/scope.property.test.mjs`, `scripts/published-skills.txt`
+- `README.md`, `SKILLS.md`, `docs/rules/skills-integration.md`, `REFACTOR.md`,
+  `KNOWN_ISSUES.md`, `CHANGELOG.md`, `.claude-plugin/plugin.json`
+
 ## [5.4.1] - Refactor Map and a Lock That Is Never Silently Off (2026-12-28)
 
 There is no v5.4.0.

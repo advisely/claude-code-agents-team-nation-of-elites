@@ -750,6 +750,7 @@ Before installing a skill:
 - `release-cycle` creates and keeps a `REFACTOR.md` in your project, and does not finish a cycle that changed code until it is updated
 - Mutation tests are asked for only when you fix something from `KNOWN_ISSUES.md` or `REFACTOR.md`, not for every feature
 - The scope lock is never silently off: without Node every edit and command is refused, and the deploy scripts warn
+- Every item shows a result you can see before any review, and stops when it stands still; `approve more:` raises one limit, once (v5.4.2)
 
 ### Next
 - Work down [KNOWN_ISSUES.md](KNOWN_ISSUES.md) release by release

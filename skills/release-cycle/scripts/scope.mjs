@@ -271,15 +271,29 @@ function changedBy(repo, state, item) {
 /** Closes an item. The map as it is now cannot yet hold the proofs of what the item changed, so finish asks for a newer one. */
 function close(repo, state, item, fields) {
   if (Object.keys(changedIn(repo, state, item.paths ?? [])).length) item.mapAt = blobAt(repo, 'HEAD', MAP);
-  Object.assign(item, fields, { from: git(repo.root, 'rev-parse', 'HEAD') }); // what the gate finds gets its own rounds
+  Object.assign(item, fields, { from: roundsFrom(repo, state) }); // what the gate finds gets its own rounds
   save(repo, state);
 }
 
 // ---- standing still ----
-/** Commits on this branch that changed the item's files since it was started, its result was first shown, it was closed, or the owner allowed more. A merge counts once. */
+/**
+ * From when rounds are counted. Time and not a commit, because the work may be on another branch or in a worktree, and
+ * a rebase keeps the time a commit was written. "seen" settles the commits of this same second.
+ */
+function roundsFrom(repo, state) {
+  const at = Math.floor(Date.now() / 1000);
+  const rows = lines(git(repo.root, 'log', '--branches', 'HEAD', '--not', state.base, '--format=%H %at')).map((row) => row.split(' '));
+  return { at, seen: rows.filter(([, written]) => Number(written) >= at).map(([id]) => id) };
+}
+/** Commits on this branch, written since then, that changed the item's own files. A merge counts once. */
 function rounds(repo, state, item) {
-  const paths = (item.paths ?? []).filter((g) => isWork(state, g)).map((g) => `:(glob)${g}`);
-  return item.from && paths.length ? Number(git(repo.root, 'rev-list', '--count', '--first-parent', `${item.from}..HEAD`, '--', ...paths)) : 0;
+  if (!item.from) return 0;
+  const log = git(repo.root, 'log', '--first-parent', '-m', '--name-only', '--no-renames', '--format=%x00%H %at', `${state.base}..HEAD`);
+  return log.split('\0').slice(1).filter((entry) => {
+    const [head, ...files] = lines(entry);
+    const [id, written] = head.split(' ');
+    return Number(written) >= item.from.at && !item.from.seen.includes(id) && files.some((f) => isWork(state, f) && matches(f, item.paths ?? []));
+  }).length;
 }
 /** Why an item may not be edited further without the owner, or ''. */
 function stalled(repo, state, item) {
@@ -289,16 +303,23 @@ function stalled(repo, state, item) {
   const ask = `Stop and tell the owner where it stands. To go on, they send: approve more: ${item.id} rounds`;
   return resultMissing(item)
     ? `${item.id} has had ${count} commits and its result was not shown yet: "${item.result}". If it works now, show it on real data and record it with: scope.mjs prove ${item.id} result --proof "...". If not: ${ask}`
-    : `${item.id} has had ${count} commits since its result was shown or it was closed. Close what is done and give what is left a row in ${ISSUES}. ${ask}`;
+    : `${item.id} has had ${count} commits since its result was shown or skipped, or since it was closed. Close what is done and give what is left a row in ${ISSUES}. ${ask}`;
 }
-const reviewKey = (state, item) => `${state.lockedAt} ${item.id}`;
-function reviewsUsed(repo, state, item) {
+/** One line of the log for each review: the cycle, whose review it is, and a token of its own. */
+const reviewKey = (state, owner) => `${state.lockedAt} ${owner.id}\t`;
+function reviewLines(repo, state, owner) {
   let log = '';
   try { log = readFileSync(join(repo.common, REVIEWS), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  return lines(log).filter((line) => line === reviewKey(state, item)).length - (item.reviewsFrom ?? 0);
+  return lines(log).filter((line) => line.startsWith(reviewKey(state, owner)));
 }
-/** The item that work outside a named file belongs to: the active one, else the last one that was started. */
-const currentItem = (state) => state.items.find((i) => i.status === 'active') ?? state.items.filter((i) => i.paths).at(-1);
+const reviewsUsed = (repo, state, owner) => reviewLines(repo, state, owner).length - (owner.reviewsFrom ?? 0);
+/** Whose review it is: the item its description names, else the active one; once every item is closed, the gate's. */
+function reviewOwner(state, description = '') {
+  const named = state.items.find((i) => i.paths && new RegExp(`(?<![\\w-])${escapeRe(i.id)}(?![\\w-])`, 'i').test(description));
+  if (named) return named;
+  if (stillOpen(state).length) return state.items.find((i) => i.status === 'active') ?? state.items.filter((i) => i.paths).at(-1);
+  return state.items.some((i) => i.result) ? (state.gateReviews ??= { id: 'gate', result: 'the gate', status: 'blocked' }) : undefined;
+}
 /**
  * The files whose present content none of the records has seen: the changed ones, and those of the own record that are
  * no longer changes here (reverted, or another branch is checked out).
@@ -315,11 +336,13 @@ function provenOn(repo, head) {
   try { git(repo.root, 'merge-base', '--is-ancestor', head, 'HEAD'); return ''; } catch { /* not in the history of this branch */ }
   try { return lines(git(repo.root, 'for-each-ref', '--contains', head, '--format=%(refname:short)', 'refs/heads'))[0] ?? ''; } catch { return ''; }
 }
-function verdict(repo, record, unseen, stales) {
+/** Some of the proven work is no change here at all, so this is not a later edit of it. */
+const workIsElsewhere = (own, now) => Object.keys(own).some((f) => !Object.hasOwn(now, f));
+function verdict(repo, record, unseen, stales, elsewhere) {
   if (!record) return { word: 'MISSING', files: [] };
   if (record.skippedByOwner) return { word: 'SKIPPED BY OWNER', files: [] };
   const files = unseen();
-  return { word: stales && files.length ? 'STALE' : 'ok', files, branch: files.length ? provenOn(repo, record.head) : '' };
+  return { word: stales && files.length ? 'STALE' : 'ok', files, branch: files.length && elsewhere() ? provenOn(repo, record.head) : '' };
 }
 /**
  * Another item's proof of the same step covers a shared file, so two items do not make each other stale. The proof of a
@@ -327,7 +350,7 @@ function verdict(repo, record, unseen, stales) {
  */
 function stepVerdict(repo, state, item, step, now) {
   const { [MAP]: mark, ...own } = item.steps?.[step]?.files ?? {};
-  const found = verdict(repo, item.steps?.[step], () => unproven(repo, now, state.items.map((i) => i.steps?.[step]?.files), own), STALES.includes(step));
+  const found = verdict(repo, item.steps?.[step], () => unproven(repo, now, state.items.map((i) => i.steps?.[step]?.files), own), STALES.includes(step), () => workIsElsewhere(own, now));
   return mark === PASS && found.files.length ? { word: 'MISSING', files: [] } : found;
 }
 function gateVerdict(repo, state, shared) {
@@ -335,7 +358,7 @@ function gateVerdict(repo, state, shared) {
   return verdict(repo, state.gate, () => [...new Set([
     ...over(itemGlobs(state), state.gate.files),
     ...(shared ? over(state.shared ?? [], state.gate.shared) : []),
-  ])], true);
+  ])], true, () => workIsElsewhere(state.gate.files ?? {}, changedIn(repo, state, itemGlobs(state))));
 }
 const count = (files) => `${files.length} file${files.length === 1 ? '' : 's'}`;
 const shown = ({ word, files, branch }) => (branch ? `NOT ON THIS BRANCH (proven on ${branch})` : word === 'STALE' ? `STALE (${count(files)})` : files.length ? `ok (${count(files)} changed since)` : word);
@@ -455,7 +478,7 @@ const commands = {
     const before = state.items.slice(0, state.items.indexOf(item)).filter((i) => !['done', 'blocked'].includes(i.status));
     if (before.length) refuse(`Finish ${before[0].id} first (${before[0].status}). Items run in priority order.`);
     item.paths = checkGlobs(repo, o.paths ?? []);
-    Object.assign(item, { status: 'active', mapFrom: blobAt(repo, 'HEAD', MAP), from: git(repo.root, 'rev-parse', 'HEAD') });
+    Object.assign(item, { status: 'active', mapFrom: blobAt(repo, 'HEAD', MAP), from: roundsFrom(repo, state) });
     save(repo, state);
     return describe(repo, state);
   },
@@ -501,7 +524,7 @@ const commands = {
       const twin = STEPS.find((other) => other !== step && item.steps?.[other]?.proof?.toLowerCase() === proof.toLowerCase());
       if (twin) refuse(`This is the same proof as ${twin}. Say what the ${step} step itself ran and showed.`);
       const red = step === 'tests' ? { red: evidence(o.red, '--red (the test seen failing without the change)', `${item.id} ${step}`) } : {};
-      if (step === 'result' && !item.steps?.result) item.from = git(repo.root, 'rev-parse', 'HEAD'); // only the first showing starts new rounds
+      if (step === 'result' && !item.steps?.result?.proof) item.from = roundsFrom(repo, state); // only the first showing starts new rounds
       (item.steps ??= {})[step] = { proof, ...red, ...at(), files };
     }
     save(repo, state);
@@ -572,7 +595,8 @@ function readPicks(verb, known, prompt, state) {
     const words = piece.trim().split(/\s+/);
     const step = words.pop().toLowerCase();
     if (step === 'gate') return words.length || verb !== 'skip' ? null : { step };
-    const item = state.items.find((i) => i.id.toLowerCase() === words.join(' ').toLowerCase());
+    const id = words.join(' ').toLowerCase();
+    const item = state.items.find((i) => i.id.toLowerCase() === id) ?? (id === 'gate' && step === 'reviews' && !stillOpen(state).length ? reviewOwner(state) : undefined);
     return item && known.includes(step) ? { item, step } : null;
   });
   return picks.every(Boolean) ? picks : null;
@@ -584,14 +608,17 @@ function onSkip(repo, state, prompt, session) {
     return told(`NOTHING was skipped${state.phase === 'active' ? '' : ': no scope is active'}. The exact form, alone on one line: approve skip: <ID> <step>, <ID> <step> (steps: ${STEPS.join(', ')}; "gate" alone for the gate). Tell the owner this reading in your reply.`);
   }
   const record = { skippedByOwner: true, at: new Date().toISOString(), line: prompt.trim(), session };
-  for (const { item, step } of picks) { if (item) (item.steps ??= {})[step] = record; else state.gate = record; }
+  for (const { item, step } of picks) {
+    if (item) (item.steps ??= {})[step] = record; else state.gate = record;
+    if (step === 'result') item.from = roundsFrom(repo, state);
+  }
   save(repo, state);
   return told(`skipped by the owner: ${picks.map(({ item, step }) => (item ? `${item.id} ${step}` : step)).join(', ')}. Tell the owner this reading in your reply.`);
 }
 /** What the owner can allow more of. Each message allows one more portion, so letting an item in never lifts a limit for good. */
 const MORE = {
   files: (repo, state, item) => { item.moreFiles = Math.max(item.moreFiles ?? 0, (item.widened ?? []).length - MAX_WIDEN) + 1; },
-  rounds: (repo, state, item) => { item.from = git(repo.root, 'rev-parse', 'HEAD'); },
+  rounds: (repo, state, item) => { item.from = roundsFrom(repo, state); },
   reviews: (repo, state, item) => { const used = reviewsUsed(repo, state, item); item.reviewsFrom = (item.reviewsFrom ?? 0) + Math.max(used - MAX_REVIEWS, 0) + 1; },
 };
 const MORE_SAID = { files: 'one more widening', rounds: `${MAX_ROUNDS} more rounds`, reviews: 'one more review' };
@@ -879,31 +906,36 @@ function onBash(command, cwd, session, fromSubagent) {
   return null;
 }
 const REVIEW_AGENT = /review|sentinel|simplif/i;
-const REVIEW_TASK = /\b(re-?)?(review|audit|simplif(y|ication)|critique)\b/i;
-/** "Fix the review findings" is building, not reviewing. */
-const BUILD_TASK = /^\W*(fix|apply|address|implement|write|add|build|update|test|run|correct|resolve)\b/i;
+/** The review word leads ("Run one combined review of ..."), or ends the description ("Code quality review"). "Create the product review form" does neither. */
+const REVIEW_TASK = /^\W*((run|do|start|launch|test and|a|an|the|one|first|second|final|full|short|quick|combined|independent|security|code|opus)\s+)*(((re-?)?(review|audit)|simplify|simplification|critique|recheck)\b(?![- ]tools)|(?<=security\s+)(pass|check)\b)/i;
+const ENDS_IN_REVIEW = /\b(review|audit)\W*$/i;
+const BUILD_TASK = /^\W*(fix|apply|address|implement|write|add|build|create|update|install|set up|explore|find)\b/i;
 const REVIEW_SKILL = /(^|:)(code-review|review|simplify|security-review|security-audit)$/i;
 const startsReview = (tool, t) => (tool === 'Skill' ? REVIEW_SKILL.test(t.skill ?? '')
-  : REVIEW_AGENT.test(t.subagent_type ?? '') || (REVIEW_TASK.test(t.description ?? '') && !BUILD_TASK.test(t.description ?? '')));
+  : REVIEW_AGENT.test(t.subagent_type ?? '') || REVIEW_TASK.test(t.description ?? '') || (ENDS_IN_REVIEW.test(t.description ?? '') && !BUILD_TASK.test(t.description ?? '')));
 /** Reviews cost the most, so they wait for a result worth reviewing, and there are only so many of them for an item. */
-function onReview(cwd, session) {
+function onReview(tool, t, cwd, session) {
   const repo = repoAt(cwd);
   const state = repo && load(repo, session);
-  const item = state?.phase === 'active' && currentItem(state);
-  if (!item?.result) return null;
-  if (resultMissing(item)) return deny(`no review before ${item.id} has shown its result: "${item.result}". Show it once on real data and record it: scope.mjs prove ${item.id} result --proof "..."`);
-  const over = () => reviewsUsed(repo, state, item) - MAX_REVIEWS;
-  if (over() < 0) {
-    appendFileSync(join(repo.common, REVIEWS), `${reviewKey(state, item)}\n`); // counted again after: another one may start in the same moment
-    if (over() <= 0) return null;
+  const owner = state?.phase === 'active' && reviewOwner(state, t.description);
+  if (!owner?.result) return null;
+  const notOne = tool === 'Skill' ? '' : ' If this agent builds or searches and does not review, say that in its description.';
+  if (resultMissing(owner)) return deny(`no review before ${owner.id} has shown its result: "${owner.result}". Show it once on real data and record it: scope.mjs prove ${owner.id} result --proof "...".${notOne}`);
+  // A skill is not counted itself: the reviewers it starts are. Of reviews that start in the same moment the first lines in the log win.
+  const mine = `${reviewKey(state, owner)}${randomUUID()}`;
+  let place = reviewsUsed(repo, state, owner);
+  if (place < MAX_REVIEWS && tool !== 'Skill') {
+    appendFileSync(join(repo.common, REVIEWS), `${mine}\n`);
+    place = reviewLines(repo, state, owner).indexOf(mine) - (owner.reviewsFrom ?? 0);
   }
-  return deny(`${item.id} has used its ${MAX_REVIEWS} reviews: one combined review and one recheck. Check the last fixes with tests, and give what is left a row in ${ISSUES}. For one more the owner sends: approve more: ${item.id} reviews`);
+  if (place < MAX_REVIEWS) return null;
+  return deny(`${owner.id} has used its ${MAX_REVIEWS} reviews: one combined review and one recheck. Check the last fixes with tests, and give what is left a row in ${ISSUES}. For one more the owner sends: approve more: ${owner.id} reviews.${notOne}`);
 }
 function hook(input) {
   if (input.hook_event_name === 'UserPromptSubmit') { const repo = repoAt(input.cwd); return repo && onPrompt(repo, input.prompt ?? '', input.session_id); }
   const t = input.tool_input ?? {};
   if (['Bash', 'PowerShell', 'Monitor'].includes(input.tool_name)) return onBash(t.command ?? '', input.cwd, input.session_id, Boolean(input.agent_id));
-  if (['Agent', 'Task', 'Skill'].includes(input.tool_name)) return startsReview(input.tool_name, t) ? onReview(input.cwd, input.session_id) : null;
+  if (['Agent', 'Task', 'Skill'].includes(input.tool_name)) return startsReview(input.tool_name, t) ? onReview(input.tool_name, t, input.cwd, input.session_id) : null;
   const file = t.file_path ?? t.notebook_path;
   return file ? onEdit(resolve(input.cwd, file), input.session_id) : null;
 }
