@@ -19,7 +19,7 @@ the `release-cycle` skill keeps it up to date.
 - Past about 50 KB, move each section to `docs/refactor/<section>.md` and keep the rules, a line per section and "Where a pass is owed" here.
 
 **Reading a cell:** `<scope>, <date>, <version>`. To keep the tables readable, this map writes the version only:
-v5.2.0 is 2026-12-26, v5.3.0 is 2026-12-27, v5.4.1 is 2026-12-28, v5.4.2 is 2026-12-31.
+v5.2.0 is 2026-12-26, v5.3.0 is 2026-12-27, v5.4.1 is 2026-12-28, v5.4.2 is 2027-01-01.
 
 | Scope | Meaning |
 |-------|---------|
@@ -33,7 +33,7 @@ v5.2.0 is 2026-12-26, v5.3.0 is 2026-12-27, v5.4.1 is 2026-12-28, v5.4.2 is 2026
 Failure handling means a pass that looked for swallowed errors and false success. Performance is n/a throughout:
 these are command-line tools and text. Each row names the main functions of its block, not every helper.
 
-Last update: **2026-12-31, v5.4.2**. Before v5.2.0 no release recorded what its reviews covered.
+Last update: **2027-01-01, v5.4.2**. Before v5.2.0 no release recorded what its reviews covered.
 
 ## 1. `release-cycle` lock (`skills/release-cycle/scripts/scope.mjs`)
 

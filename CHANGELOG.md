@@ -5,7 +5,7 @@ All notable changes to the Nation of Elites multi-agent system will be documente
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [5.4.2] - A Lock on the Goal, Not Only on the Files (2026-12-31)
+## [5.4.2] - A Lock on the Goal, Not Only on the Files (2027-01-01)
 
 The scope lock checked which files were touched, not whether the work still served the
 goal. Two long sessions drifted without leaving it: one built and polished a part for
