@@ -316,8 +316,7 @@ const reviewsUsed = (repo, state, owner) => reviewLines(repo, state, owner).leng
 /** Whose review it is: the item its description names, else the active one; once every item is closed, the gate's. */
 function reviewOwner(state, description = '') {
   const named = state.items.find((i) => i.paths && new RegExp(`(?<![\\w-])${escapeRe(i.id)}(?![\\w-])`, 'i').test(description));
-  if (named) return named;
-  if (stillOpen(state).length) return state.items.find((i) => i.status === 'active') ?? state.items.filter((i) => i.paths).at(-1);
+  if (stillOpen(state).length) return named ?? state.items.find((i) => i.status === 'active') ?? state.items.filter((i) => i.paths).at(-1);
   return state.items.some((i) => i.result) ? (state.gateReviews ??= { id: 'gate', result: 'the gate', status: 'blocked' }) : undefined;
 }
 /**
@@ -907,12 +906,16 @@ function onBash(command, cwd, session, fromSubagent) {
 }
 const REVIEW_AGENT = /review|sentinel|simplif/i;
 /** The review word leads ("Run one combined review of ..."), or ends the description ("Code quality review"). "Create the product review form" does neither. */
-const REVIEW_TASK = /^\W*((run|do|start|launch|test and|a|an|the|one|first|second|final|full|short|quick|combined|independent|security|code|opus)\s+)*(((re-?)?(review|audit)|simplify|simplification|critique|recheck)\b(?![- ]tools)|(?<=security\s+)(pass|check)\b)/i;
-const ENDS_IN_REVIEW = /\b(review|audit)\W*$/i;
-const BUILD_TASK = /^\W*(fix|apply|address|implement|write|add|build|create|update|install|set up|explore|find)\b/i;
+const REVIEW_TASK = /^\W*((run|do|start|launch|test and|a|an|the|one|first|second|final|full|short|quick|combined|independent|pre|merge|security|code|opus)[\s-]+)*(((re-?)?(review|audit)|simplify|simplification|critique|re-?check)\b(?![- ]tools)|(?<=security\s+)(pass|check)\b)/i;
+const ENDS_IN_REVIEW = /\b(review|audit)(\W*$|\s+(of|on)\b)/i;
+const BUILD_TASK = /^\W*(fix|apply|address|implement|write|add|build|create|update|install|set up|explore|find|correct|resolve|handle)\b/i;
 const REVIEW_SKILL = /(^|:)(code-review|review|simplify|security-review|security-audit)$/i;
-const startsReview = (tool, t) => (tool === 'Skill' ? REVIEW_SKILL.test(t.skill ?? '')
-  : REVIEW_AGENT.test(t.subagent_type ?? '') || REVIEW_TASK.test(t.description ?? '') || (ENDS_IN_REVIEW.test(t.description ?? '') && !BUILD_TASK.test(t.description ?? '')));
+/** An ID in front ("CART-SHIP: review of ...") says whose work it is, not what is done. */
+const taskOf = (description = '') => description.replace(/^\W*[A-Z][\w.]*[-\d][\w.-]*\s*[:,-]?\s*(?=\S)/, '');
+function startsReview(tool, t) {
+  if (tool === 'Skill') return REVIEW_SKILL.test(t.skill ?? '');
+  return REVIEW_AGENT.test(t.subagent_type ?? '') || [t.description ?? '', taskOf(t.description)].some((task) => REVIEW_TASK.test(task)) || (ENDS_IN_REVIEW.test(t.description ?? '') && !BUILD_TASK.test(taskOf(t.description)));
+}
 /** Reviews cost the most, so they wait for a result worth reviewing, and there are only so many of them for an item. */
 function onReview(tool, t, cwd, session) {
   const repo = repoAt(cwd);

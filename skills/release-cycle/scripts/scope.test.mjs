@@ -1164,8 +1164,8 @@ test('no review agent or review skill starts before the result was shown; buildi
   const reviews = [() => f.agent({ subagent_type: 'code-reviewer', description: 'Look at the fee' }), () => f.agent({ subagent_type: 'cyber-sentinel', description: 'x' }), () => f.agent({ subagent_type: 'general-purpose', description: 'Review the fee' }),
     () => f.agent({ description: 'Security audit of the fee' }), () => f.agent({ description: 'Re-review fixes' }, { agent_id: 'sub1' }), () => f.skill('code-review'), () => f.skill('code-review:code-review'), () => f.skill('simplify'), () => f.skill('security-review')];
   for (const review of reviews) assert.match(review() ?? '', /no review before CART-SHIP has shown its result/, String(review));
-  for (const description of ['Combined review of the fee', 'Run combined review of the fee', 'Run one combined review', 'Test and review the fee', 'Security pass on the diff', 'Code quality review', 'Simplify the diff', 'Recheck the fixes']) assert.match(f.agent({ description }) ?? '', /no review before/, description);
-  for (const description of ['Fix the review findings', 'Build the fee', 'Write tests for the audit log', 'Install audit tools for the gate', 'Set up AUDIT-TOOLS', 'Audit tools for the gate', 'Create product review form', 'Explore review page components', 'Run the tests', 'Write the product review']) assert.equal(f.agent({ subagent_type: 'general-purpose', description }), null, description);
+  for (const description of ['Combined review of the fee', 'Run combined review of the fee', 'Run one combined review', 'Test and review the fee', 'Security pass on the diff', 'Code quality review', 'Simplify the diff', 'Recheck the fixes', 'CART-SHIP: combined review of the diff', 'CART-SHIP review of changed lines', 'Correctness review of the cart diff', 'Pre-merge review of cart', 'Code-review the diff', 'Re-check CART-SHIP fixes', 'Re-review CART-SHIP']) assert.match(f.agent({ description }) ?? '', /no review before/, description);
+  for (const description of ['Fix the review findings', 'Build the fee', 'Write tests for the audit log', 'Install audit tools for the gate', 'Set up AUDIT-TOOLS', 'Audit tools for the gate', 'Create product review form', 'Explore review page components', 'Run the tests', 'Write the product review', 'Correct the bugs from the review', 'CART-SHIP: fix the findings of the review', 'CART-SHIP: build the fee', 'Check the types', 'Add a review of the cart page']) assert.equal(f.agent({ subagent_type: 'general-purpose', description }), null, description);
   assert.equal(f.skill('react-patterns'), null);
   f.say('approve skip: CART-SHIP result');
   assert.equal(f.agent({ description: 'Review the fee' }), null, 'the owner skipped the result');
@@ -1310,7 +1310,7 @@ test('the gate has its own reviews, and a review counts for the item its descrip
   assert.match(f.agent({ description: 'Review the search' }), /SEARCH-CASE has used/);
   proveSteps(f, 'SEARCH-CASE', OWED.slice(1)); ok(done(f, 'SEARCH-CASE'));
   for (const n of [1, 2]) assert.equal(f.agent({ subagent_type: 'code-reviewer', description: 'Final look' }), null, n);
-  assert.match(f.agent({ description: 'Final review' }), /gate has used its 2 reviews/);
+  assert.match(f.agent({ description: 'Gate review of SEARCH-CASE' }), /gate has used its 2 reviews/, 'once all is closed it is the gate, also when an item is named');
   assert.match(f.say('approve more: gate reviews'), /the owner allows gate one more review/);
   assert.equal(f.agent({ description: 'Final review' }), null); assert.match(f.agent({ description: 'Final review' }), /gate has used/);
 });
