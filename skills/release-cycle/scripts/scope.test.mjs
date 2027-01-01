@@ -1281,7 +1281,7 @@ test('the count of reviews cannot be edited', () => {
   assert.match(f.bash('rm .git/release-scope-reviews.log'), /do not touch the lock files/);
   assert.match(f.edit('release-scope-reviews.log'), /cannot be edited/);
 });
-test('rounds follow the work: a worktree, a rebase, odd folder names and bookkeeping', () => {
+test('rounds follow the work: a worktree, a rebase, odd folder names and bookkeeping', async () => {
   const f = fixture(); f.put('docs/road.md', ROADMAP); f.put('app/[slug]/a.js', '1'); f.git('add', '-A'); f.git('commit', '-qm', 'more');
   f.beat(); ok(f.run('lock', '--roadmap', 'docs/road.md', '--item', 'CART-SHIP=fee')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,docs/**,app/[slug]/**'));
   for (const n of [1, 2, 3]) work(f, 'docs/road.md', `${ROADMAP}${n}\n`);
@@ -1291,6 +1291,7 @@ test('rounds follow the work: a worktree, a rebase, odd folder names and bookkee
   const edit = () => f.hook({ cwd: tree, tool_name: 'Edit', tool_input: { file_path: join(tree, 'src/cart.js') } });
   for (const n of [1, 2, 3]) { assert.equal(edit(), null); inTree(n); }
   assert.match(edit(), /has had 3 commits/);
+  await new Promise((next) => setTimeout(next, 1100)); // git keeps whole seconds, and a rebase gives the commits of this one new IDs
   assert.match(f.say('approve more: CART-SHIP rounds'), /3 more rounds/); assert.equal(edit(), null, 'said in the main folder, counted in the worktree');
   work(f, 'src/format.js', 'elsewhere\n'); execFileSync('git', ['rebase', '-q', 'main'], { cwd: tree, stdio: 'ignore' });
   assert.equal(edit(), null);
