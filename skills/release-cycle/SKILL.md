@@ -24,7 +24,7 @@ allowed-tools:
   - PowerShell(node "${CLAUDE_SKILL_DIR}/scripts/scope.mjs" finish)
 hooks:
   PreToolUse:
-    - matcher: "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent"
+    - matcher: "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent|Skill"
       hooks:
         - type: command
           onFailure: block
@@ -41,7 +41,7 @@ hooks:
 
 Run one release cycle for this project. The owner's priorities for this cycle: $ARGUMENTS
 
-**Goal:** ship the next open roadmap items so each target user can find and use them, with no regression on anything QA has already reported.
+**Goal:** ship the next open roadmap items so each target user can find and use them, with no regression on anything QA has already reported. Progress is a result a person can see, not steps finished, files written or reviews passed.
 
 The project's CLAUDE.md, release checklist and scripts win over this skill; tell the owner about any conflict. If a step does not apply, say so; the proven steps (section 2) are different, and only the owner can skip one. If a needed script or check is missing, report the gap.
 
@@ -52,12 +52,13 @@ The project's CLAUDE.md, release checklist and scripts win over this skill; tell
 1. Run `SCOPE status`. If a scope is active, resume it. Do not start a new one. If it prints `HOOK NOT RUNNING`, stop and give the owner that message; `lock` and `start` refuse until the hook runs. If instead every edit and command is refused, the message says what is missing. For `node`, tell the owner to install Node 18 or later if it is missing, then restart Claude Code: a window keeps the PATH it started with. `/clear` or a new session also ends the refusals; `unlock scope` cannot work until the hook runs. Never get around a missing `node` by calling it through a full path.
 2. Read the roadmap's open rows and the project's `KNOWN_ISSUES.md`, if it has one. A known issue enters the scope like any other item: as a roadmap row, or with the owner's `approve scope: <its ID>`; the file itself cannot be the roadmap. The lock reads only `KNOWN_ISSUES.md` at the repo root: if the project keeps such a list elsewhere, tell the owner. Tell the owner which known issues touch the items you lock, and which High ones are left out and why. Read `REFACTOR.md` too, if there is one: it maps what each block of the code has been through. Tell the owner which passes are owed on the High-risk blocks the items touch. Order: the owner's priorities above, then the project's own priority order. If it has none: unfinished work, QA defects, foundations and their fixes, then improvements. Close a milestone before opening another.
 3. Lock them in that order:
-   `SCOPE lock --roadmap <file> --item "ID=what ships" --shared "CHANGELOG.md,package.json"`
+   `SCOPE lock --roadmap <file> --item "ID=what ships" --result "ID=what a person sees when it works" --shared "CHANGELOG.md,package.json"`
+   - Every item names one result, on one path, that can be shown on real data: "a wall sent from app A arrives in app B with the right type", not "tables for the apps". Work for several apps or paths is several items, the owner's first one first. An approved plan is no reason to build it all before one path works.
    - It accepts only open rows from the committed roadmap, and refuses done, frozen and deferred ones.
    - If the gate lacks an audit tool that applies (section 4), lock `AUDIT-TOOLS=which tools` as its own item. It needs no roadmap row.
    - Passing over an earlier open row needs `--skip "ID=reason"`.
    - `--shared` is for release files every item touches: changelog, version files, help and docs. Add `CLAUDE.md` when it does not yet link to both `KNOWN_ISSUES.md` and `REFACTOR.md`.
-4. Send the owner the lock output, the acceptance criteria per item, what is out of scope, and a rough ETA. Continue without waiting unless a decision is missing.
+4. Send the owner the lock output, the result per item in one sentence they can check themselves, what is out of scope, and a rough ETA. Continue without waiting unless a decision is missing.
 5. If the project has no `REFACTOR.md`, create it now from `${CLAUDE_SKILL_DIR}/refactor-template.md`: an `Explore` agent (`haiku`, read-only) lists the sections, the blocks with their files and functions, and the High-risk ones; you check the list against the code and write the file. Every cell starts at "None on record". Commit it.
    - If a `REFACTOR.md` or a `docs/refactor/` exists but is not this map (a plan, for example), change nothing in it and ask the owner: the lock lets every cycle write these files and does not count them as work.
    - In a public repo, tell the owner before the first push that the map shows which High-risk blocks have had no security review.
@@ -68,27 +69,37 @@ If nothing is open, have the council propose three ranked items, then stop. A pr
 
 - `SCOPE start <ID> --paths "src/x.ts,src/feature/**"`: names the files the item needs. The next item starts only when this one is done or blocked.
 - `SCOPE done <ID> --proof "..."` or `SCOPE block <ID> --why "..."`.
-- `SCOPE widen <ID> --paths "..." --why "..."`: only when the item cannot ship without that file. Each widening goes in the final report.
+- `SCOPE widen <ID> --paths "..." --why "..."`: only when the item cannot show its result without that file, never for a review finding in code the item did not change. Three per item; each goes in the final report.
+- A finished item's files close when it is done, and open again for the gate once every item is closed.
 - `done` means built, reviewed, tested and merged. The roadmap says shipped only after the production check, or after the merge if the project has nothing to deploy.
 - Put the locked item and its paths in every subagent brief, with this line: "Change nothing else. Report other problems instead of fixing them. Do not commit, push, tag or deploy." When it returns, run `SCOPE audit` and read its diff.
 
-**Proofs.** These steps need recorded proof: `tests`, `simplify`, `review` and `security` for each item, `mutation` for some, and `gate` once for the cycle.
+**One path first.** Build the shortest path to the result, run it once on real data (the real model, file or account, not a made-up one), and record it: `SCOPE prove <ID> result --proof "what ran on which data and what was seen"`. Until then the lock refuses review agents, review skills and the `simplify`, `review`, `security` and `mutation` proofs. Do not polish and do not start another app or path before it.
+
+**Standing still.** The lock counts, and then stops you until the owner speaks:
+
+- Rounds: three commits to the item's files (the first build and two fix rounds) from the start to the result, and three more from the result to the close. Commit once per round. After the third, edits are refused, commits are not.
+- Reviews: two per item, one combined review and one recheck of its fixes. Put the item's ID in the reviewer's description. Once every item is closed, the gate has two of its own (`approve more: gate reviews`). Messaging a reviewer that already runs is a review too, even where the lock cannot see it.
+
+When it stops you, tell the owner in a few lines: the result, whether it was shown, what is missing and what it has cost. Do not work around it with Bash edits, amended commits or a reviewer described as a builder. An item locked before v5.4.2 has no result and no such limits.
+
+**Proofs.** These steps need recorded proof: `result`, `tests`, `simplify`, `review` and `security` for each item, `mutation` for some, and `gate` once for the cycle.
 
 - `SCOPE prove <ID> <step> --proof "what ran and what it showed"`, and `SCOPE prove gate --proof "..."` once every item is done or blocked and the work is committed.
 - `tests` also takes `--red "..."`: the regression test seen failing without the change, or for a new feature the new test seen failing before the code.
 - Only the coordinator runs `prove`, `done` and `block`, from the main worktree, after reading what the subagent produced.
-- Prove a step after the work exists. A later change makes `review`, `security` and `gate` stale for the changed files, so prove them again. The other steps only show "changed since".
+- Prove a step after the work exists. A later change makes `review`, `security` and `gate` stale for the changed files, so prove them again: for a small fix read the changed lines yourself and say so, without a new reviewer. The other steps only show "changed since". `NOT ON THIS BRANCH` in the status is not stale: look on the branch it names before you repeat anything.
 - **Mutation tests run only when the owner asked to fix something from `KNOWN_ISSUES.md` or `REFACTOR.md`**: an item whose ID has a row in `KNOWN_ISSUES.md` when the scope is locked, or a pass that names `REFACTOR.md` in its `--paths`. For every other item do not run them, do not ask about them and add no known issue for them: `SCOPE status` says `mutation not needed`, and the Mutation cell in `REFACTOR.md` ("None on record" or "changed since") is the waiting list for a later pass.
 - `done` needs every step the item owes. A blocked item needs them too, unless none of its files changed.
 - After `done`, update the rows of the blocks the item changed in `REFACTOR.md`, from the proofs you recorded: scope, date, version, and the `KI` ID of anything left open. A pass over the diff is "Changed lines"; it is "Full" only when the diff holds the whole block. Only the coordinator writes this file; it is always in scope and makes no proof stale. The privacy rules of section 8 step 4 hold for it too, and a security row whose details are withheld is never named on a block: that would show where the weakness is.
 - An item that is only a pass over existing code (a review that may find nothing) names `REFACTOR.md` in its `--paths`. If nothing needs a fix, update and commit the rows first: they are then the work its proofs cover.
 - The lock cannot check that a proof is true. It stops a step being left out by drift, or after an honest "not run". It does not stop a deploy over SSH or compose, `make`, a deploy that CI starts on a push, or a bare `git push origin v1.2.3`.
 
-**Anything else you notice goes under "Other work noticed" in the final report and gets a row in `KNOWN_ISSUES.md` at close (section 8). It stays unfixed.** That includes a bug in a nearby file, a TODO, a stale dependency, a cosmetic flaw, and a reviewer's finding outside the diff. The one exception: a defect this cycle caused, or one that stops a locked item from working, belongs to that item.
+**Anything else you notice goes under "Other work noticed" in the final report and gets a row in `KNOWN_ISSUES.md` at close (section 8). It stays unfixed.** That includes a bug in a nearby file, a TODO, a stale dependency, a cosmetic flaw, and a reviewer's finding outside the diff. The one exception: a defect this cycle's own lines caused, or one without whose fix the item's result cannot be shown. "It is a real bug" and "the docs promise it" are not exceptions.
 
 Stage, commit, merge and push in separate commands, so the lock can check each step.
 
-When the lock refuses something, the answer is to leave that work alone, not to find another route. Only the owner can change the scope, by sending `approve scope: <ID>` or `unlock scope`, or skip a step, by sending `approve skip: <ID> <step>` (several separated by commas; `gate` alone for the gate) as the whole message.
+When the lock refuses something, the answer is to leave that work alone, not to find another route. Only the owner can change the scope, by sending `approve scope: <ID>` or `unlock scope`, skip a step, by sending `approve skip: <ID> <step>` (`gate` alone for the gate), or raise a limit once, by sending `approve more: <ID> files` (one more widening), `<ID> rounds` (three more) or `<ID> reviews` (one more). Each is the whole message; several are separated by commas.
 
 An approval is read strictly, and the lock tells you how it read the message: repeat that reading to the owner, so a wrong one is caught at once. The sure form is one ID per comma, alone, on one line (`approve scope: V-1, V-2`); only the first line is read. Words after an ID and ` - `, `:` or `(` are the owner talking and end the list; the ID counts only when those words plainly go on (`V-2 - also ...`, `V-2 - yes`). The whole message is set aside, earlier IDs included, by a refusing or doubting word (`except`, `not`, `but`, `if`, ...), a question, a sentence about an ID, free text beside an ID, or a later part that begins by backing out (`V-2 - yes, but not yet`). A free-text title is approved only as that exact text; put it in double quotes when it holds a refusing word or stands beside an ID.
 
@@ -109,10 +120,10 @@ Before heavy work or a deploy, check for other sessions on this project or machi
 
 ## 4. Build and verify, in this order
 
-1. Implement with happy, non-happy and edge-case tests. Prove each regression test fails without the fix.
+1. Build the one path to the item's result, show it on real data and prove `result` (section 2). Then complete it with happy, non-happy and edge-case tests. Prove each regression test fails without the fix.
 2. Leave no new technical debt. Fix existing debt only in the lines the item changes; list the rest.
 3. Update project docs, help and support pages, and AI chat content.
-4. Run simplify, code review and security-guidance on the diff, using agents that did not write it. Fix, then re-review. Two rounds maximum. If agents are not allowed, review it yourself, report "no independent review", and ask the owner for `approve skip: <ID> review`.
+4. Run one combined review on the changed lines only: one agent that did not write them reports simplifications, defects and security findings in three parts, one part for each proof. Two reviewers on the same diff find the same things twice, and a skill that starts several (`simplify`, `code-review`) does not fit the limit. Fix what the item's own lines caused; the rest gets a row in `KNOWN_ISSUES.md`. Then one recheck of the fixes, not of the whole diff. Where the change touches sign-in, permissions, secrets, payments or deletion, use the second review for `cyber-sentinel` instead, and recheck the fixes yourself with tests. If agents are not allowed, review it yourself, report "no independent review", and ask the owner for `approve skip: <ID> review`.
 5. Only for an item that owes `mutation` (section 2): run mutation tests on the changed decision logic, in a separate worktree.
 6. Test UI changes in a real browser as each affected role, on phone, tablet and desktop, in every supported language. Recheck earlier QA findings on every screen touched.
 7. Review PACKAGES.md, package.json and deployment scripts. Fix what this release made outdated.

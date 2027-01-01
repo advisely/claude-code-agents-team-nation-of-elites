@@ -113,7 +113,7 @@ describe('scope lock properties', { concurrency: true }, () => {
 
   test('the edit guard allows every path inside the locked globs and denies every path outside them', async () => {
     const f = fixture();
-    f.run('lock', '--roadmap', 'roadmap.md', '--item', 'CART-SHIP=fee');
+    f.run('lock', '--roadmap', 'roadmap.md', '--item', 'CART-SHIP=fee', '--result', 'CART-SHIP=a shopper sees the shipping fee');
     f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,test/**,lib/*.js,docs/**/*.md');
     // The same globs, written a second way, plus the two files that are always open to a cycle.
     const inside = (parts) => {

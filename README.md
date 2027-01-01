@@ -11,7 +11,7 @@ Take work from concept to production with skills loaded on demand and roles writ
 [![Agents](https://img.shields.io/badge/agents-2-blueviolet?style=for-the-badge&logo=robot&logoColor=white)](docs/rules/delegation.md)
 [![Skills](https://img.shields.io/badge/skills-35-green?style=for-the-badge&logo=bookopen&logoColor=white)](SKILLS.md)
 [![License](https://img.shields.io/badge/license-MIT-orange?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE.md)
-[![Version](https://img.shields.io/badge/version-5.4.1-red?style=for-the-badge&logo=semanticrelease&logoColor=white)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-5.4.2-red?style=for-the-badge&logo=semanticrelease&logoColor=white)](CHANGELOG.md)
 [![Models](https://img.shields.io/badge/models-opus_|_sonnet_|_haiku-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](#models)
 [![Tests](https://img.shields.io/github/actions/workflow/status/advisely/claude-code-agents-team-nation-of-elites/tests.yml?branch=main&style=for-the-badge&label=tests)](https://github.com/advisely/claude-code-agents-team-nation-of-elites/actions/workflows/tests.yml)
 
@@ -63,7 +63,7 @@ Full rules: [docs/rules/delegation.md](docs/rules/delegation.md).
 |:---|:---|
 | **Two gate agents** | `code-reviewer` gives a severity-rated review of a diff; `cyber-sentinel` audits a change, component or dependency set. Both report and do not patch, and both remember the project's conventions and past findings |
 | **`pipeline-quality`** | The single pre-merge gate: lint, types, build, a four-part security gate, tests, a happy / non-happy / edge case matrix, dead code, dependency audit, then a simplify pass and a severity-rated review. It records **NOT RUN** for a check that never executed, and stops before git |
-| **`release-cycle`** | One release from the roadmap to production under a scope lock. A hook refuses edits, commits, pushes, tags and deploys outside the locked items, and the lock does not let a cycle finish until tests, simplify, review and security each have recorded proof (and mutation, for fixes from `KNOWN_ISSUES.md` and passes over `REFACTOR.md`). Only your typed approval changes the scope or skips a step |
+| **`release-cycle`** | One release from the roadmap to production under a scope lock. A hook refuses edits, commits, pushes, tags and deploys outside the locked items, and the lock makes every item name a result you can see and show it once on real data before any review, stops an item that stands still, and does not let a cycle finish until that result, tests, simplify, review and security each have recorded proof (and mutation, for fixes from `KNOWN_ISSUES.md` and passes over `REFACTOR.md`). Only your typed approval changes the scope or skips a step |
 | **`council-of-experts`** | A panel of 3-5 expert lenses on a spec, fix, architecture or release plan: independent first opinions, one cross-critique round, a ranked verdict |
 | **Full build pipelines** | `pipeline-full-build-cloud` (web/API on a VPS or container platform) and `pipeline-full-build-desktop` (installable desktop apps): backup, quality gate, build, release, deploy or publish, verification, rollback target |
 | **Pattern skills** | Framework, language, infrastructure and domain knowledge (Django, React, Next.js, Go, Terraform, Kubernetes and more), loaded only when the task calls for them |
@@ -507,7 +507,7 @@ If you find this project useful:
 
 <div align="center">
 
-**Nation of Elites v5.4.1** -- 2 Gate Agents | 35 Skills | Coordinator and Briefed Workers | Council of Experts | Release Cycle with a Scope Lock | Claude Code + Cowork
+**Nation of Elites v5.4.2** -- 2 Gate Agents | 35 Skills | Coordinator and Briefed Workers | Council of Experts | Release Cycle with a Scope Lock | Claude Code + Cowork
 
 *[Yassine Boumiza](https://boumiza.com)*
 
