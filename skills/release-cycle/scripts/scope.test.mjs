@@ -1,6 +1,6 @@
 // Run: node --test scope.test.mjs   (SCOPE_TEST_SHARD=0/4 runs every fourth test, so four processes can share the work)
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -28,6 +28,7 @@ let count = 0;
 const test = (...args) => (count++ % shards === shard ? nodeTest(...args) : undefined);
 const made = [];
 after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true, maxRetries: 3 })));
+const resultsFor = (args) => args.filter((_, n) => args[n - 1] === '--item').flatMap((item) => { const id = item.split('=')[0].trim(); return ['--result', `${id}=a shopper sees the outcome of ${id}`]; });
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'scope-'));
   made.push(dir);
@@ -38,9 +39,10 @@ function fixture() {
   git('add', '-A'); git('commit', '-qm', 'init');
   /** The mark the hook leaves when it sees a call of the lock script. A time long ago makes the hook look silent. */
   const beat = (at = Date.now()) => writeFileSync(join(dir, '.git/release-scope-hook.json'), JSON.stringify({ main: at }));
-  const bare = (...a) => { const r = spawnSync('node', [SCRIPT, ...a], { cwd: dir, encoding: 'utf8' }); return { ok: r.status === 0, text: r.stdout + r.stderr }; };
+  const bare = (...a) => { const r = spawnSync('node', [SCRIPT, ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, CLAUDECODE: '1' } }); return { ok: r.status === 0, text: r.stdout + r.stderr }; };
   // lock and start refuse without a hook, so the fixture stands in for one. `bare` runs a command as it is.
-  const run = (...a) => { if (['lock', 'start'].includes(a[0])) beat(); return bare(...a); };
+  // Every item needs a result, so `run` names one for each that has none.
+  const run = (...a) => { if (['lock', 'start'].includes(a[0])) beat(); return bare(...a, ...(a[0] === 'lock' && !a.includes('--result') ? resultsFor(a) : [])); };
   const hook = (input) => {
     const r = spawnSync('node', [SCRIPT, 'hook'], { cwd: dir, encoding: 'utf8', input: JSON.stringify({ cwd: dir, session_id: 's1', hook_event_name: 'PreToolUse', ...input }) });
     const out = r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : {};
@@ -48,14 +50,15 @@ function fixture() {
   };
   return { dir, git, put, run, bare, hook, beat, silence: () => beat(1),
     edit: (f, extra) => hook({ tool_name: 'Edit', tool_input: { file_path: isAbsolute(f) ? f : join(dir, f) }, ...extra }),
+    agent: (tool_input, extra) => hook({ tool_name: 'Agent', tool_input, ...extra }), skill: (skill) => hook({ tool_name: 'Skill', tool_input: { skill } }),
     bash: (command) => hook({ tool_name: 'Bash', tool_input: { command } }),
     say: (prompt, extra) => hook({ hook_event_name: 'UserPromptSubmit', prompt, ...extra }),
     lock: (...items) => run('lock', '--roadmap', 'roadmap.md', ...items.flatMap((i) => ['--item', i])) };
 }
 const started = () => { const f = fixture(); assert.ok(f.lock('CART-SHIP=fee').ok); assert.ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,test/**').ok); return f; };
-const STEPS = ['tests', 'simplify', 'review', 'security', 'mutation'];
+const STEPS = ['result', 'tests', 'simplify', 'review', 'security', 'mutation'];
 /** What an ordinary item owes: mutation is for items from KNOWN_ISSUES.md and passes over REFACTOR.md. */
-const OWED = STEPS.slice(0, 4);
+const OWED = STEPS.slice(0, 5);
 const ok = (r) => assert.ok(r.ok, r.text);
 const work = (f, file = 'src/cart.js', text = 'changed\n') => { f.put(file, text); f.git('add', file); f.git('commit', '-qm', 'work', '--', file); };
 const prove = (f, id, step) => f.run('prove', id, step, '--proof', `${step} passed on ${id}`, ...(step === 'tests' ? ['--red', 'cart test failed without the change'] : []));
@@ -201,8 +204,9 @@ test('widening needs a reason, is recorded, and runs out', () => {
   assert.match(f.run('widen', 'CART-SHIP', '--paths', '**', '--why', 'because I need everything').text, /too broad/);
   for (const n of [1, 2, 3]) assert.match(f.run('widen', 'CART-SHIP', '--paths', `src/${n}.js`, '--why', 'the fee is rendered by this file').text, /WIDENED/);
   assert.match(f.run('widen', 'CART-SHIP', '--paths', 'src/4.js', '--why', 'the fee is rendered by this file').text, /already widened 3 times/);
-  f.say('approve scope: CART-SHIP');
+  f.say('approve more: CART-SHIP files');
   assert.ok(f.run('widen', 'CART-SHIP', '--paths', 'src/4.js', '--why', 'the fee is rendered by this file').ok);
+  assert.match(f.run('widen', 'CART-SHIP', '--paths', 'src/5.js', '--why', 'the fee is rendered by this file').text, /already widened 4 times/);
 });
 test('only the owner can add an unlisted item, and notifications are not the owner', () => {
   const f = fixture();
@@ -352,7 +356,7 @@ test('the hook is registered for every tool it checks', async () => {
   const { readFileSync } = await import('node:fs');
   const skill = readFileSync(join(dirname(SCRIPT), '..', 'SKILL.md'), 'utf8');
   const matcher = /PreToolUse:\s*\n\s*- matcher: "([^"]+)"/.exec(skill)[1].split('|');
-  for (const tool of ['Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell', 'Monitor']) assert.ok(matcher.includes(tool), tool);
+  for (const tool of ['Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell', 'Monitor', 'Agent', 'Skill']) assert.ok(matcher.includes(tool), tool);
   const f = fixture();
   assert.match(f.hook({ tool_name: 'Monitor', tool_input: { command: 'git add . && git commit -m x' } }), /no scope is locked/);
 });
@@ -501,7 +505,7 @@ test('a pass that finds nothing to fix is proven by the updated map, when the it
   mapped(later, 'one\n'); proven(later, 'CART-SHIP', { file: null, map: false }); mapped(later, 'two\n');
   assert.doesNotMatch(later.run('status').text, /STALE|changed since/, 'a later row makes nothing stale');
   work(later, 'src/cart.js', 'a fix after all\n');
-  const owed = STEPS.map((step) => `CART-SHIP: ${step} MISSING`).join('; ');
+  const owed = STEPS.slice(1).map((step) => `CART-SHIP: ${step} MISSING`).join('; ');
   assert.match(later.run('finish', '--nothing-open').text, new RegExp(owed), 'proofs of a pass do not cover code changed after it');
   // An item that had code to prove is not a pass once that code is missing from the tree.
   const lost = fixture(); ok(lost.lock('CART-SHIP=fix')); ok(lost.run('start', 'CART-SHIP', '--paths', 'src/cart.js,REFACTOR.md')); const before = lost.git('rev-parse', 'HEAD').trim();
@@ -587,7 +591,7 @@ test('status says whether the hook is really on', () => {
   f.hook({ tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'a1' });
   assert.match(f.run('status').text, /checked too/);
 });
-const LOCK = ['lock', '--roadmap', 'roadmap.md', '--item', 'CART-SHIP=fee'];
+const LOCK = ['lock', '--roadmap', 'roadmap.md', '--item', 'CART-SHIP=fee', '--result', 'CART-SHIP=a shopper sees the shipping fee'];
 test('lock refuses while the hook is not running, and names both causes', () => {
   for (const silent of [false, true]) { // never seen, and seen long ago
     const f = fixture();
@@ -683,7 +687,7 @@ test('the tool-call hook of the skill blocks when it cannot run; the prompt hook
   const [tool, prompt] = [hookBlock('PreToolUse', 'UserPromptSubmit'), hookBlock('UserPromptSubmit')];
   assert.match(tool, /- type: command\n\s+onFailure: block\n/);
   assert.doesNotMatch(prompt, /onFailure/); // a blocked prompt would shut the owner out of their own session
-  assert.match(tool, /matcher: "Edit\|Write\|NotebookEdit\|Bash\|PowerShell\|Monitor\|Agent"/);
+  assert.match(tool, /matcher: "Edit\|Write\|NotebookEdit\|Bash\|PowerShell\|Monitor\|Agent\|Skill"/);
   assert.equal(hookCommand(tool), hookCommand(prompt));
 });
 test('without node the hook command fails to start, which is the failure that onFailure blocks on', { skip: process.platform === 'win32' && 'needs /bin/sh' }, () => {
@@ -732,7 +736,7 @@ test('done names exactly the steps still missing, until all are proven', () => {
     ok(prove(f, 'CART-SHIP', step));
   });
   ok(done(f));
-  assert.match(f.run('status').text, /steps: tests ok \| simplify ok \| review ok \| security ok \| mutation not needed\n[^]*gate: MISSING/);
+  assert.match(f.run('status').text, /steps: result ok \| tests ok \| simplify ok \| review ok \| security ok \| mutation not needed\n[^]*gate: MISSING/);
 });
 test('mutation is owed only by an item from KNOWN_ISSUES.md and by a pass over REFACTOR.md', () => {
   const issues = '| ID | Issue |\n| --- | --- |\n| KI-001 | the fee is rounded, see CART-SHIP |\n| **ki-002** | tax |\nKI-003 | Security | Low | withheld |\n| [KI-004](https://example.com/a) | link |\n';
@@ -779,7 +783,7 @@ test('a deploy-named test script needs no proofs, but stays in scope', () => {
   denied(f, scripts, /src\/format\.js/);
 });
 test('the owner can skip a step, and the skip is shown with the owner\'s line', () => {
-  const f = started(); work(f); proveSteps(f, 'CART-SHIP', STEPS.slice(0, 4));
+  const f = started(); work(f); proveSteps(f, 'CART-SHIP', OWED);
   assert.match(f.say('approve skip: CART-SHIP mutation'), /skipped by the owner: CART-SHIP mutation\. Tell the owner this reading/);
   ok(done(f)); proveGate(f);
   const shown = /mutation SKIPPED BY OWNER[^]*approve skip: CART-SHIP mutation/;
@@ -825,7 +829,7 @@ test('the gate and a step are refused where there is nothing to prove them for',
   assert.match(gate(open), /not committed[^]*src\/cart\.js/);
 });
 test('every way to tag or deploy names the missing step', () => {
-  const f = started(); work(f); proveSteps(f, 'CART-SHIP', ['tests', 'simplify', 'review', 'mutation']);
+  const f = started(); work(f); proveSteps(f, 'CART-SHIP', ['result', 'tests', 'simplify', 'review', 'mutation']);
   ok(f.run('block', 'CART-SHIP', '--why', 'the audit tool is down')); proveGate(f);
   denied(f, ['git tag v1', 'git tag -a v1 -m x', 'gh release create v1', 'gh release new v1', 'sudo -H gh release create v1', 'env GH_TOKEN=x gh release create v1',
     './deploy-cloud.sh', 'pnpm deploy', 'npm run release', 'npm publish', 'node scripts/deploy.mjs', 'python3 tools/deploy.py', 'npx tsx scripts/deploy.ts', 'deno run -A scripts/deploy.ts',
@@ -857,7 +861,7 @@ test('blocking an item with changes does not drop its proofs', () => {
 });
 test('a skip opens only the step and item it names', () => {
   const f = fixture(); ok(f.lock('CART-SHIP=fee', 'SEARCH-CASE=case')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js')); work(f);
-  proveSteps(f, 'CART-SHIP', ['tests', 'simplify']);
+  proveSteps(f, 'CART-SHIP', ['result', 'tests', 'simplify']);
   assert.deepEqual(missing(done(f).text), ['review', 'security'], 'no approval');
   assert.match(f.say('approve scope: CART-SHIP'), /approved the IDs/);
   assert.deepEqual(missing(done(f).text), ['review', 'security'], 'a scope approval skips nothing');
@@ -872,7 +876,7 @@ test('a skip opens only the step and item it names', () => {
 });
 test('each step can be skipped by name, several at once, and the gate alone', () => {
   const f = started(); work(f);
-  assert.match(f.say(`approve skip: ${STEPS.map((s) => `CART-SHIP ${s}`).join(', ')}, gate`), /skipped by the owner: CART-SHIP tests, [^]*CART-SHIP mutation, gate\./);
+  assert.match(f.say(`approve skip: ${STEPS.map((s) => `CART-SHIP ${s}`).join(', ')}, gate`), /skipped by the owner: CART-SHIP result, CART-SHIP tests, [^]*CART-SHIP mutation, gate\./);
   ok(done(f)); allowed(f, SHIPS);
 });
 test('a skip line that is not exact approves nothing, and says so', () => {
@@ -893,7 +897,7 @@ test('only the owner\'s own first line skips a step', () => {
   assert.match(f.say('approve skip: CART-SHIP mutation'), /skipped by the owner/);
 });
 test('a proof has to be real text', () => {
-  const f = started(); work(f);
+  const f = started(); work(f); ok(prove(f, 'CART-SHIP', 'result'));
   const say = (step, ...rest) => f.run('prove', 'CART-SHIP', step, ...rest);
   assert.match(say('review').text, /at least 15 characters/);
   assert.match(say('review', '--proof', 'abcdefghijklmn').text, /at least 15 characters/);
@@ -911,7 +915,7 @@ test('a proof has to be real text', () => {
 });
 test('a skipped step is an open item', () => {
   for (const skipped of ['CART-SHIP mutation', 'gate']) {
-    const f = started(); work(f); proveSteps(f, 'CART-SHIP', STEPS.slice(0, 4));
+    const f = started(); work(f); proveSteps(f, 'CART-SHIP', OWED);
     if (skipped === 'gate') { proveSteps(f, 'CART-SHIP', ['mutation']); ok(done(f)); }
     assert.match(f.say(`approve skip: ${skipped}`), /skipped by the owner/);
     if (skipped !== 'gate') { ok(done(f)); proveGate(f); }
@@ -941,10 +945,12 @@ test('a state from the previous version counts as nothing proven', () => {
   const f = fixture(); const base = f.git('rev-parse', 'HEAD').trim(); work(f);
   writeFileSync(join(f.dir, '.git/release-scope.json'), JSON.stringify({ phase: 'active', approved: [], lockedAt: new Date().toISOString(), base, roadmaps: ['roadmap.md'], shared: [], dirtyAtLock: [],
     items: [{ id: 'CART-SHIP', title: 'fee', status: 'done', proof: 'tests pass', paths: ['src/cart.js'] }] }));
-  const all = new RegExp(`${OWED.map((s) => `CART-SHIP: ${s} MISSING`).join('; ')}; gate MISSING`);
+  const old = OWED.slice(1); // it never named a result, so it owes none
+  const all = new RegExp(`not proven: ${old.map((s) => `CART-SHIP: ${s} MISSING`).join('; ')}; gate MISSING`);
   denied(f, SHIPS, all);
-  assert.deepEqual(missing(f.run('finish', '--nothing-open').text), OWED);
-  proveSteps(f); proveGate(f); mapped(f);
+  assert.deepEqual(missing(f.run('finish', '--nothing-open').text), old);
+  for (const description of ['Review the fee', 'Review it again', 'Review it once more']) assert.equal(f.agent({ description }), null, description);
+  proveSteps(f, 'CART-SHIP', STEPS.slice(1)); proveGate(f); mapped(f);
   ok(f.run('finish', '--nothing-open'));
 });
 test('bookkeeping commits, the proven content and old dirt leave proofs fresh', () => {
@@ -997,7 +1003,7 @@ test('only a script named as a test is let through without proofs', () => {
 });
 test('a skip stays fresh for its cycle only, a proof replaces it, and unlock lists what is unproven', () => {
   const f = started(); work(f);
-  f.say('approve skip: CART-SHIP review, gate'); work(f, 'src/cart.js', 'later\n');
+  ok(prove(f, 'CART-SHIP', 'result')); f.say('approve skip: CART-SHIP review, gate'); work(f, 'src/cart.js', 'later\n');
   assert.match(f.run('status').text, /review SKIPPED BY OWNER[^]*gate: SKIPPED BY OWNER/);
   ok(prove(f, 'CART-SHIP', 'review'));
   assert.match(stepsOf(f), /review ok/);
@@ -1132,4 +1138,144 @@ test('gh release with options before create is still a release', () => {
   const f = started();
   denied(f, ['gh release -R owner/repo create v1', 'gh release --repo owner/repo new v1'], /not proven/);
   allowed(f, ['gh release -R owner/repo list', 'gh release view v1', 'gh release list']);
+});
+
+// ---- the goal of an item ----
+const RESULT = 'CART-SHIP=a wall sent from app A arrives in app B';
+const WHY = ['--why', 'the fee is rendered by this file'];
+test('an item is locked only with a result a person can see', () => {
+  const f = fixture(); f.beat();
+  const lock = (...results) => { f.beat(); return f.bare('lock', '--roadmap', 'roadmap.md', '--item', 'CART-SHIP=build tables for the apps', ...results.flatMap((r) => ['--result', r])); };
+  for (const bad of [[], ['CART-SHIP='], ['CART-SHIP=it works now'], ['CART-SHIP=Build tables for the apps'], ['SEARCH-CASE=a shopper finds the item']]) assert.match(lock(...bad).text, /REFUSED: Name one result a person can see for CART-SHIP/, String(bad));
+  assert.match(lock(RESULT, 'OTHER-1=a shopper finds the item').text, /OTHER-1, which is not an item of this lock/);
+  assert.match(f.run('status').text, /No scope is locked/);
+  assert.match(lock(RESULT).text, /result to show: a wall sent from app A arrives in app B/);
+});
+test('no review, simplify, security or mutation proof before the result was shown; tests can be proven', () => {
+  const f = started(); work(f);
+  for (const step of ['simplify', 'review', 'security', 'mutation']) assert.match(prove(f, 'CART-SHIP', step).text, /REFUSED: CART-SHIP has not shown its result yet: "a shopper sees[^]*prove CART-SHIP result/, step);
+  ok(prove(f, 'CART-SHIP', 'tests'));
+  assert.match(f.run('prove', 'CART-SHIP', 'result', '--proof', 'not run: no model here').text, /approve skip: CART-SHIP result/);
+  ok(prove(f, 'CART-SHIP', 'result'));
+  for (const step of ['simplify', 'review', 'security', 'mutation']) ok(prove(f, 'CART-SHIP', step));
+});
+test('no review agent or review skill starts before the result was shown; building and searching go on', () => {
+  const f = started(); work(f);
+  const reviews = [() => f.agent({ subagent_type: 'code-reviewer', description: 'Look at the fee' }), () => f.agent({ subagent_type: 'cyber-sentinel', description: 'x' }), () => f.agent({ subagent_type: 'general-purpose', description: 'Review the fee' }),
+    () => f.agent({ description: 'Security audit of the fee' }), () => f.agent({ description: 'Re-review fixes' }, { agent_id: 'sub1' }), () => f.skill('code-review'), () => f.skill('code-review:code-review'), () => f.skill('simplify'), () => f.skill('security-review')];
+  for (const review of reviews) assert.match(review() ?? '', /no review before CART-SHIP has shown its result/, String(review));
+  for (const description of ['Fix the review findings', 'Build the fee', 'Write tests for the audit log']) assert.equal(f.agent({ subagent_type: 'general-purpose', description }), null, description);
+  assert.equal(f.skill('react-patterns'), null);
+  f.say('approve skip: CART-SHIP result');
+  assert.equal(f.agent({ description: 'Review the fee' }), null, 'the owner skipped the result');
+});
+test('an item gets two reviews; the owner can allow one more at a time', () => {
+  const f = started(); work(f); ok(prove(f, 'CART-SHIP', 'result'));
+  const review = () => f.agent({ description: 'Review the fee' });
+  assert.equal(review(), null); assert.equal(f.skill('code-review'), null);
+  for (const again of [review, review, () => f.skill('simplify')]) assert.match(again(), /has used its 2 reviews[^]*approve more: CART-SHIP reviews/);
+  assert.match(f.run('status').text, /2 of 2 reviews/);
+  assert.match(f.say('approve scope: CART-SHIP'), /approved the IDs/); assert.match(review(), /has used its 2 reviews/, 'letting an item in allows no review');
+  assert.match(f.say('approve more: CART-SHIP reviews'), /the owner allows CART-SHIP one more review/);
+  assert.equal(review(), null); assert.match(review(), /has used its 2 reviews/);
+  const early = started(); work(early); ok(prove(early, 'CART-SHIP', 'result')); early.say('approve more: CART-SHIP reviews');
+  for (const n of [1, 2, 3]) assert.equal(early.agent({ description: 'Review the fee' }), null, n);
+  assert.match(early.agent({ description: 'Review the fee' }), /has used its 2 reviews/);
+});
+test('reviews started in the same moment do not slip past the limit, and the next item has its own', async () => {
+  const f = fixture(); ok(f.lock('CART-SHIP=fee', 'SEARCH-CASE=case')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js')); work(f); ok(prove(f, 'CART-SHIP', 'result'));
+  const input = JSON.stringify({ cwd: f.dir, session_id: 's1', hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { description: 'Review the fee' } });
+  const passed = (await Promise.all(Array.from({ length: 6 }, () => new Promise((resolve) => {
+    const child = execFile('node', [SCRIPT, 'hook'], { cwd: f.dir }, (_, out) => resolve(out === '')); child.stdin.end(input);
+  })))).filter(Boolean).length;
+  assert.ok(passed <= 2, `${passed} reviews passed`);
+  proveSteps(f, 'CART-SHIP', OWED.slice(1)); ok(done(f));
+  ok(f.run('start', 'SEARCH-CASE', '--paths', 'src/s.js')); work(f, 'src/s.js'); ok(prove(f, 'SEARCH-CASE', 'result'));
+  assert.equal(f.agent({ description: 'Review the search' }), null);
+});
+test('an item that stands still stops: three commits without the result, and three after it', () => {
+  const f = started();
+  for (const n of [1, 2, 3]) { assert.equal(f.edit('src/cart.js'), null, `before commit ${n}`); work(f, 'src/cart.js', `tables for app ${n}\n`); }
+  assert.match(f.edit('src/cart.js'), /CART-SHIP has had 3 commits and its result was not shown yet: "a shopper sees[^]*approve more: CART-SHIP rounds/);
+  for (const file of ['roadmap.md', 'KNOWN_ISSUES.md', 'REFACTOR.md']) assert.equal(f.edit(file), null, file);
+  f.put('src/cart.js', 'unsaved\n'); f.git('add', '-A'); assert.equal(f.bash('git commit -m wip'), null, 'work can always be saved');
+  f.git('commit', '-qm', 'wip');
+  assert.match(f.say('approve more: CART-SHIP rounds'), /CART-SHIP 3 more rounds/);
+  assert.equal(f.edit('src/cart.js'), null);
+  work(f, 'src/cart.js', 'works\n'); ok(prove(f, 'CART-SHIP', 'result'));
+  assert.match(f.run('status').text, /0 of 3 rounds/);
+  for (const n of [1, 2, 3]) { assert.equal(f.edit('src/cart.js'), null); work(f, 'src/cart.js', `polish ${n}\n`); }
+  ok(f.run('prove', 'CART-SHIP', 'result', '--proof', 'the result was shown once again'));
+  assert.match(f.edit('src/cart.js'), /3 commits since its result was shown/, 'showing it again starts no new rounds');
+});
+test('commits to other files, and a merged branch, do not use up the rounds', () => {
+  const f = fixture(); ok(f.run('lock', '--roadmap', 'roadmap.md', '--item', 'CART-SHIP=fee', '--shared', 'CHANGELOG.md')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,test/**'));
+  for (const n of [1, 2, 3, 4]) work(f, 'CHANGELOG.md', `${n}\n`);
+  f.git('checkout', '-qb', 'side'); for (const n of [1, 2, 3, 4]) work(f, 'test/a.js', `${n}\n`); f.git('checkout', '-q', 'main'); f.git('merge', '-q', '--no-ff', '-m', 'merge', 'side');
+  assert.match(f.run('status').text, /1 of 3 rounds/);
+  assert.equal(f.edit('src/cart.js'), null);
+});
+test('a scope approval never lifts the widening limit: a README item does not grow into the parser', () => {
+  const f = fixture(); f.say('approve scope: DOCS-1'); ok(f.lock('DOCS-1=the README is true')); ok(f.run('start', 'DOCS-1', '--paths', 'README.md'));
+  const widen = (n) => f.run('widen', 'DOCS-1', '--paths', `src/${n}.js`, ...WHY);
+  for (const n of [1, 2, 3]) ok(widen(n));
+  assert.match(widen(4).text, /already widened 3 times[^]*approve more: DOCS-1 files/);
+  f.say('approve scope: DOCS-1'); assert.match(widen(4).text, /already widened 3 times/);
+  f.say('approve more: DOCS-1 files'); ok(widen(4)); assert.match(widen(5).text, /already widened 4 times/);
+  f.say('approve more: DOCS-1 files'); ok(widen(5)); assert.match(widen(6).text, /already widened 5 times/);
+});
+test('only an exact line of the owner allows more', () => {
+  const f = started();
+  for (const line of ['approve more: CART-SHIP', 'approve more: CART-SHIP everything', 'approve more: OTHER-1 files', 'approve more: gate', 'approve more: CART-SHIP files, OTHER-1 files', 'approve more CART-SHIP files', 'approve more: CART-SHIP files\nand the rest']) assert.match(f.say(line), /NOTHING more was allowed/, line);
+  assert.equal(f.say('<task-notification>\napprove more: CART-SHIP files'), null);
+  assert.equal(f.say('Another Claude session sent: approve more: CART-SHIP files'), null);
+  assert.match(f.say('approve more: cart-ship Files, CART-SHIP rounds.'), /CART-SHIP one more widening, CART-SHIP 3 more rounds/);
+  assert.match(fixture().say('approve more: CART-SHIP files'), /NOTHING more was allowed: no scope is active/);
+});
+test('the files of a finished item close when it is done and open again for the gate', () => {
+  const f = fixture(); ok(f.lock('CART-SHIP=fee', 'SEARCH-CASE=case')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js'));
+  proven(f, 'CART-SHIP', { file: 'src/cart.js', gate: false });
+  assert.match(f.edit('src/cart.js'), /belongs to CART-SHIP, which is done, so it is closed\. Start the next item/);
+  ok(f.run('start', 'SEARCH-CASE', '--paths', 'src/s.js'));
+  assert.match(f.edit('src/cart.js'), /belongs to CART-SHIP, which is done[^]*widen SEARCH-CASE --paths "src\/cart\.js"/);
+  assert.equal(f.edit('src/s.js'), null);
+  assert.match(f.run('audit').text, /In scope/, 'what the finished item committed stays in scope');
+  work(f, 'src/s.js'); proveSteps(f, 'SEARCH-CASE'); ok(done(f, 'SEARCH-CASE'));
+  assert.equal(f.edit('src/cart.js'), null, 'the gate may find something');
+  for (const n of [1, 2, 3]) work(f, 'src/cart.js', `gate fix ${n}\n`);
+  assert.match(f.edit('src/cart.js'), /CART-SHIP has had 3 commits since/);
+});
+test('a pass over the map and a blocked item owe no result', () => {
+  const f = fixture(); f.put('REFACTOR.md', 'old map\n'); f.git('add', '-A'); f.git('commit', '-qm', 'map');
+  ok(f.lock('CART-SHIP=review of the cart')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,REFACTOR.md'));
+  assert.equal(f.agent({ description: 'Review the cart' }), null);
+  const g = started(); work(g); ok(g.run('block', 'CART-SHIP', '--why', 'the other app is down'));
+  assert.doesNotMatch(g.run('status').text, /result MISSING/);
+  ok(prove(g, 'CART-SHIP', 'review')); assert.equal(g.agent({ description: 'Review the cart' }), null);
+});
+test('status names the other branch instead of calling its proofs stale', () => {
+  const f = fixture(); f.git('checkout', '-qb', 'feature'); ok(f.lock('CART-SHIP=fee')); ok(f.run('start', 'CART-SHIP', '--paths', 'src/cart.js,test/**'));
+  proven(f, 'CART-SHIP', { file: 'src/cart.js' });
+  f.git('checkout', '-q', 'main');
+  const there = f.run('status').text;
+  assert.match(there, /ANOTHER BRANCH: the work of CART-SHIP was proven on feature/);
+  assert.match(there, /review NOT ON THIS BRANCH \(proven on feature\)[^]*gate: NOT ON THIS BRANCH/);
+  assert.doesNotMatch(there, /STALE|changed since/);
+  assert.match(f.bash('git tag v1'), /review STALE \(proven on feature, which is not merged here/, 'it still stops a tag');
+  f.git('merge', '-q', '--ff-only', 'feature');
+  assert.doesNotMatch(f.run('status').text, /BRANCH|STALE/);
+  work(f, 'src/cart.js', 'later\n');
+  assert.match(f.run('status').text, /review STALE \(1 file\)/); assert.doesNotMatch(f.run('status').text, /BRANCH/);
+});
+test('a normal terminal gets no hook alarm; Claude Code does', () => {
+  const f = started(); f.silence();
+  const env = { ...process.env }; delete env.CLAUDECODE;
+  const text = spawnSync('node', [SCRIPT, 'status'], { cwd: f.dir, encoding: 'utf8', env }).stdout;
+  assert.match(text, /normal in a terminal of your own/); assert.doesNotMatch(text, /HOOK NOT RUNNING/);
+  assert.match(f.run('status').text, /HOOK NOT RUNNING/);
+});
+test('the count of reviews cannot be edited', () => {
+  const f = started();
+  assert.match(f.bash('rm .git/release-scope-reviews.log'), /do not touch the lock files/);
+  assert.match(f.edit('release-scope-reviews.log'), /cannot be edited/);
 });

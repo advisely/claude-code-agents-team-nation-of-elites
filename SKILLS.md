@@ -352,6 +352,8 @@ Claude Code, Cowork and the Claude apps already provide these on most setups, so
   - Refuses `done`, `finish`, tag and deploy until tests, simplify, review and security have a recorded proof for each item (mutation too, where it is asked for), and the gate for the cycle; only your typed `approve skip: <ID> <step>` leaves one out (v5.3.0)
   - Creates and keeps a `REFACTOR.md` in your project: a map of the code by section and block, with what each block has been through and when. A cycle that changed code does not finish until the map is updated (v5.4.1)
   - Asks for mutation tests only for items from `KNOWN_ISSUES.md` and passes over `REFACTOR.md`, not for every feature (v5.4.1)
+  - Every item names one result a person can see, shown once on real data before any review. After three commits without it (and three after it), after two reviews or three widenings, the item stops until you type `approve more: <ID> rounds`, `reviews` or `files` (v5.4.2)
+  - Closes the files of a finished item, and names the other branch instead of calling its proofs stale (v5.4.2)
   - Refuses to start while its hook is not running, and refuses every edit and command when the hook cannot run (v5.4.1)
   - Covers model routing by alias, build and verify order, audit tools, cleanup, status tables, and stop conditions
   - Starting it authorizes commit, merge, push, deploy, and tag for the locked items once the gate passes; edit section 4 to change that

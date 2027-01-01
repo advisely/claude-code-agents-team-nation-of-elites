@@ -4,7 +4,7 @@
 // commit, push, tag or deploy.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,16 +21,30 @@ const shellPath = (p) => (WINDOWS ? p.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : p
 const SELF_DIR = dirname(real(fileURLToPath(import.meta.url)));
 const STATE = 'release-scope.json';
 const HEARTBEAT = 'release-scope-hook.json';
+/** One line for each review agent or review skill that was started. Appended, because several can start in the same moment. */
+const REVIEWS = 'release-scope-reviews.log';
 const MAX_WIDEN = 3;
+/** The first build and two fix rounds, counted in commits: from the start to the result, and again from the result to the close. */
+const MAX_ROUNDS = 3;
+/** One combined review of an item and one recheck of its fixes. */
+const MAX_REVIEWS = 2;
 /** Always allowed without a roadmap row: the owner's standing order to add missing audit tools to the gate. */
 const STANDING = ['AUDIT-TOOLS'];
 const CLOSED_HEADING = /\b(frozen|gated|deferred|archived?|delivered|done|shipped|completed|parked|rejected|unfixed)\b/i;
 const CLOSED_STATUS = /^\W*(done|shipped|delivered|completed|closed|frozen|gated|deferred|parked|stopped|rejected|cancell?ed)\b/i;
 /** The quality steps each item proves; "gate" is the one the whole cycle proves. */
-const STEPS = ['tests', 'simplify', 'review', 'security', 'mutation'];
+const STEPS = ['result', 'tests', 'simplify', 'review', 'security', 'mutation'];
+/** What waits until the result was shown once. Tests do not: they are part of getting there. */
+const AFTER_RESULT = ['simplify', 'review', 'security', 'mutation'];
+/**
+ * The result a person can see, named when the item is locked. A pass over REFACTOR.md has none to show, a blocked item
+ * could not reach it, and an item locked by an older version never named one.
+ */
+const owesResult = (item) => Boolean(item.result && item.status !== 'blocked' && !item.paths?.includes(MAP));
+const resultMissing = (item) => owesResult(item) && !item.steps?.result;
 /** Mutation tests take long, so only an item from KNOWN_ISSUES.md or a pass over REFACTOR.md owes them. A run made anyway is kept. */
 const owesMutation = (item) => Boolean(item.known || item.paths?.includes(MAP) || item.steps?.mutation);
-const stepsOf = (item) => STEPS.filter((step) => step !== 'mutation' || owesMutation(item));
+const stepsOf = (item) => STEPS.filter((step) => (step === 'mutation' ? owesMutation(item) : step !== 'result' || owesResult(item)));
 /** Only these block again when a file changes after the proof. */
 const STALES = ['review', 'security'];
 const NOT_RUN = /^(not\s+run|not\s+applicable|n\/a|na|skipped|deferred|unavailable|none|todo|tbd)(?!\w)/i;
@@ -78,9 +92,10 @@ const HOOK_OFF = 'HOOK NOT RUNNING: out-of-scope edits will not be blocked. Tell
 const hookSilent = (repo) => { const { main, subagent } = heartbeat(repo); return ![main, subagent].some((at) => { const age = Date.now() - at; return age >= 0 && age <= 60_000; }); };
 /** Work begins only under a hook that was seen in the last minute. What closes or inspects a cycle stays free, so no cycle is left that cannot be ended. */
 const needHook = (repo, what) => { if (hookSilent(repo)) refuse(`${what} ${HOOK_OFF}`); };
+const HOOK_UNSEEN = 'The hook was not seen in the last minute. That is normal in a terminal of your own. Inside Claude Code it means that the lock guards nothing: type /release-cycle there.';
 function hookState(repo, state) {
   const { subagent = 0 } = heartbeat(repo);
-  if (hookSilent(repo)) return HOOK_OFF;
+  if (hookSilent(repo)) return process.env.CLAUDECODE ? HOOK_OFF : HOOK_UNSEEN;
   return `Hook running. Subagent edits: ${subagent > Date.parse(state.lockedAt ?? 0) ? 'checked too' : 'not seen by the hook yet, so check their diff with "audit"'}.`;
 }
 
@@ -104,6 +119,12 @@ const MAP = 'REFACTOR.md';
 /** Always in scope, so that they can be written under any lock. */
 const BOOKS = [ISSUES, MAP, 'docs/refactor/*.md'];
 const allowedGlobs = (state) => [...BOOKS, ...(state.roadmaps ?? []), ...(state.shared ?? []), ...(state.items ?? []).flatMap((i) => i.paths ?? [])];
+/** What may be edited now: a finished item's files close when the next one starts, and open again for the gate once every item is closed. */
+function editableGlobs(state) {
+  const active = state.items.find((i) => i.status === 'active');
+  const open = active ? [active] : stillOpen(state).length ? [] : state.items;
+  return [...BOOKS, ...(state.roadmaps ?? []), ...(state.shared ?? []), ...open.flatMap((i) => i.paths ?? [])];
+}
 /** The blob id of a file at the repo root in a commit, when it is a regular file there; otherwise ''. */
 function blobAt(repo, rev, file) {
   let row = '';
@@ -250,9 +271,34 @@ function changedBy(repo, state, item) {
 /** Closes an item. The map as it is now cannot yet hold the proofs of what the item changed, so finish asks for a newer one. */
 function close(repo, state, item, fields) {
   if (Object.keys(changedIn(repo, state, item.paths ?? [])).length) item.mapAt = blobAt(repo, 'HEAD', MAP);
-  Object.assign(item, fields);
+  Object.assign(item, fields, { from: git(repo.root, 'rev-parse', 'HEAD') }); // what the gate finds gets its own rounds
   save(repo, state);
 }
+
+// ---- standing still ----
+/** Commits on this branch that changed the item's files since it was started, its result was first shown, it was closed, or the owner allowed more. A merge counts once. */
+function rounds(repo, state, item) {
+  const paths = (item.paths ?? []).filter((g) => isWork(state, g)).map((g) => `:(glob)${g}`);
+  return item.from && paths.length ? Number(git(repo.root, 'rev-list', '--count', '--first-parent', `${item.from}..HEAD`, '--', ...paths)) : 0;
+}
+/** Why an item may not be edited further without the owner, or ''. */
+function stalled(repo, state, item) {
+  if (!owesResult(item)) return '';
+  const count = rounds(repo, state, item);
+  if (count < MAX_ROUNDS) return '';
+  const ask = `Stop and tell the owner where it stands. To go on, they send: approve more: ${item.id} rounds`;
+  return resultMissing(item)
+    ? `${item.id} has had ${count} commits and its result was not shown yet: "${item.result}". If it works now, show it on real data and record it with: scope.mjs prove ${item.id} result --proof "...". If not: ${ask}`
+    : `${item.id} has had ${count} commits since its result was shown or it was closed. Close what is done and give what is left a row in ${ISSUES}. ${ask}`;
+}
+const reviewKey = (state, item) => `${state.lockedAt} ${item.id}`;
+function reviewsUsed(repo, state, item) {
+  let log = '';
+  try { log = readFileSync(join(repo.common, REVIEWS), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  return lines(log).filter((line) => line === reviewKey(state, item)).length - (item.reviewsFrom ?? 0);
+}
+/** The item that work outside a named file belongs to: the active one, else the last one that was started. */
+const currentItem = (state) => state.items.find((i) => i.status === 'active') ?? state.items.filter((i) => i.paths).at(-1);
 /**
  * The files whose present content none of the records has seen: the changed ones, and those of the own record that are
  * no longer changes here (reverted, or another branch is checked out).
@@ -263,11 +309,17 @@ function unproven(repo, now, records, own = {}) {
 }
 const skipLine = (picks) => `approve skip: ${[...picks, 'gate'].join(', ')}`;
 const NOT_HERE = 'Switch to the branch that holds the work (or merge it) and prove again. If the change was taken out on purpose, ask the owner to send';
-function verdict(record, unseen, stales) {
+/** The branch that holds a proven commit when this one does not, or ''. Then the proof is not stale: the folder is on another branch. */
+function provenOn(repo, head) {
+  if (!head) return '';
+  try { git(repo.root, 'merge-base', '--is-ancestor', head, 'HEAD'); return ''; } catch { /* not in the history of this branch */ }
+  try { return lines(git(repo.root, 'for-each-ref', '--contains', head, '--format=%(refname:short)', 'refs/heads'))[0] ?? ''; } catch { return ''; }
+}
+function verdict(repo, record, unseen, stales) {
   if (!record) return { word: 'MISSING', files: [] };
   if (record.skippedByOwner) return { word: 'SKIPPED BY OWNER', files: [] };
   const files = unseen();
-  return { word: stales && files.length ? 'STALE' : 'ok', files };
+  return { word: stales && files.length ? 'STALE' : 'ok', files, branch: files.length ? provenOn(repo, record.head) : '' };
 }
 /**
  * Another item's proof of the same step covers a shared file, so two items do not make each other stale. The proof of a
@@ -275,19 +327,20 @@ function verdict(record, unseen, stales) {
  */
 function stepVerdict(repo, state, item, step, now) {
   const { [MAP]: mark, ...own } = item.steps?.[step]?.files ?? {};
-  const found = verdict(item.steps?.[step], () => unproven(repo, now, state.items.map((i) => i.steps?.[step]?.files), own), STALES.includes(step));
+  const found = verdict(repo, item.steps?.[step], () => unproven(repo, now, state.items.map((i) => i.steps?.[step]?.files), own), STALES.includes(step));
   return mark === PASS && found.files.length ? { word: 'MISSING', files: [] } : found;
 }
 function gateVerdict(repo, state, shared) {
   const over = (globs, files) => unproven(repo, changedIn(repo, state, globs), [files], files);
-  return verdict(state.gate, () => [...new Set([
+  return verdict(repo, state.gate, () => [...new Set([
     ...over(itemGlobs(state), state.gate.files),
     ...(shared ? over(state.shared ?? [], state.gate.shared) : []),
   ])], true);
 }
 const count = (files) => `${files.length} file${files.length === 1 ? '' : 's'}`;
-const shown = ({ word, files }) => (word === 'STALE' ? `STALE (${count(files)})` : files.length ? `ok (${count(files)} changed since)` : word);
-const gapLine = (name, { word, files }) => (word === 'MISSING' ? `${name} MISSING` : word === 'STALE' ? `${name} STALE (changed since the proof: ${files.join(', ')})` : '');
+const shown = ({ word, files, branch }) => (branch ? `NOT ON THIS BRANCH (proven on ${branch})` : word === 'STALE' ? `STALE (${count(files)})` : files.length ? `ok (${count(files)} changed since)` : word);
+const gapLine = (name, { word, files, branch }) => (word === 'MISSING' ? `${name} MISSING` : word !== 'STALE' ? ''
+  : `${name} STALE (${branch ? `proven on ${branch}, which is not merged here, so switch to it or merge it before you repeat the step` : 'changed since the proof'}: ${files.join(', ')})`);
 /** Every proof still owed. Every check asks here. */
 function gaps(repo, state, { gate = false, shared = false, items = state.items } = {}) {
   const found = items.flatMap((item) => {
@@ -315,7 +368,7 @@ function evidence(values, flag, skip) {
   if (text.length < 15 || text.startsWith('--')) refuse(`${flag} needs at least 15 characters saying what ran and what it showed.`);
   return text;
 }
-const fixHint ='Undo or unstage them, or, only if the item cannot ship without them, run: scope.mjs widen <ID> --paths "..." --why "...". Anything else goes in "Other work noticed" in the final report.';
+const fixHint = 'Undo or unstage them, or, only if the item cannot ship without them, run: scope.mjs widen <ID> --paths "..." --why "...". Anything else goes in "Other work noticed" in the final report.';
 
 // ---- commands ----
 function options(argv) {
@@ -338,13 +391,17 @@ function itemOf(state, id) {
 const ownerLine = (step, r) => (r?.skippedByOwner ? `  SKIPPED BY OWNER: ${step}, by the line "${r.line}"` : '');
 function stepLines(repo, state, item) {
   const now = item.paths && changedBy(repo, state, item);
-  return [now ? `  steps: ${stepsOf(item).map((step) => `${step} ${shown(stepVerdict(repo, state, item, step, now))}`).join(' | ')}${owesMutation(item) ? '' : ' | mutation not needed'}` : '', ...STEPS.map((step) => ownerLine(step, item.steps?.[step]))];
+  const verdicts = now ? stepsOf(item).map((step) => [step, stepVerdict(repo, state, item, step, now)]) : [];
+  const branch = verdicts.find(([, v]) => v.branch)?.[1].branch;
+  return [now ? `  steps: ${verdicts.map(([step, v]) => `${step} ${shown(v)}`).join(' | ')}${owesMutation(item) ? '' : ' | mutation not needed'}` : '',
+    branch ? `  ANOTHER BRANCH: the work of ${item.id} was proven on ${branch}, and this folder is not on it. Run status there before you repeat a step.` : '', ...STEPS.map((step) => ownerLine(step, item.steps?.[step]))];
 }
 function describe(repo, state) {
   const said = state.approved?.length ? `the owner's approvals in chat: ${state.approved.join(', ')}` : '';
   if (state.phase === 'none') return ['No scope is locked.', said].filter(Boolean).join('\n');
   const rows = state.items.map((i) => [
     `${i.id} | ${i.status} | ${i.title || '-'} | ${i.source}`,
+    i.result ? `  result to show: ${i.result}` : '', i.paths && i.result ? `  used: ${owesResult(i) ? `${rounds(repo, state, i)} of ${MAX_ROUNDS} rounds, ` : ''}${reviewsUsed(repo, state, i)} of ${MAX_REVIEWS} reviews` : '',
     i.paths ? `  files: ${i.paths.join(', ')}` : '', ...(i.widened ?? []).map((w) => `  WIDENED: ${w.paths.join(', ')} because ${w.why}`),
     i.proof ? `  proof: ${i.proof}` : '', i.reason ? `  blocked: ${i.reason}` : '', ...stepLines(repo, state, i),
   ].filter(Boolean).join('\n'));
@@ -378,12 +435,17 @@ const commands = {
     const silent = skipped.filter((s) => !s.reason);
     if (silent.length) refuse(`These open rows come first:\n${silent.map((s) => `  ${s.id} (${s.where})`).join('\n')}\nPick them, or give a reason for each: --skip "ID=reason"`);
     const known = knownIds(repo);
-    for (const item of items) item.known = known.includes(item.id.toLowerCase());
+    const results = new Map((o.result ?? []).map(pair));
+    const vague = items.filter((i) => { const said = results.get(i.id) ?? ''; return said.length < 15 || said.toLowerCase() === i.title.toLowerCase(); }).map((i) => i.id);
+    if (vague.length) refuse(`Name one result a person can see for ${vague.join(', ')}, in at least 15 characters and not the title again: --result "ID=a wall sent from app A arrives in app B with the right type"`);
+    const unknown = [...results.keys()].filter((id) => !ids.includes(id));
+    if (unknown.length) refuse(`--result names ${unknown.join(', ')}, which is not an item of this lock.`);
+    for (const item of items) Object.assign(item, { known: known.includes(item.id.toLowerCase()), result: results.get(item.id) });
     const next = { ...state, phase: 'active', lockedAt: new Date().toISOString(), base: git(repo.root, 'rev-parse', 'HEAD'), roadmaps, items, skipped, gate: null,
       shared: o.shared ? checkGlobs(repo, o.shared) : [],
       dirtyAtLock: [...lines(git(repo.root, 'diff', '--name-only', '--no-renames', 'HEAD')),...lines(git(repo.root, 'ls-files', '--others', '--exclude-standard'))] };
     next.dirtyHashes = hashesOf(repo, next.dirtyAtLock);
-    if (!o.dryRun) save(repo, next);
+    if (!o.dryRun) { rmSync(join(repo.common, REVIEWS), { force: true }); save(repo, next); }
     return `${o.dryRun ? 'DRY RUN, nothing saved\n' : ''}${describe(repo, next)}\n${hookState(repo, next)}`;
   },
   start(repo, state, o) {
@@ -393,7 +455,7 @@ const commands = {
     const before = state.items.slice(0, state.items.indexOf(item)).filter((i) => !['done', 'blocked'].includes(i.status));
     if (before.length) refuse(`Finish ${before[0].id} first (${before[0].status}). Items run in priority order.`);
     item.paths = checkGlobs(repo, o.paths ?? []);
-    Object.assign(item, { status: 'active', mapFrom: blobAt(repo, 'HEAD', MAP) });
+    Object.assign(item, { status: 'active', mapFrom: blobAt(repo, 'HEAD', MAP), from: git(repo.root, 'rev-parse', 'HEAD') });
     save(repo, state);
     return describe(repo, state);
   },
@@ -403,7 +465,7 @@ const commands = {
     const why = o.why?.[0]?.trim();
     if (!why || why.length < 15) refuse(`Say why ${item.id} cannot ship without these files: --why "..."`);
     const used = (item.widened ?? []).length;
-    if (used >= MAX_WIDEN && !state.approved.includes(item.id.toLowerCase())) refuse(`${item.id} was already widened ${used} times. Ask the owner to send: approve scope: ${item.id}`);
+    if (used >= MAX_WIDEN + (item.moreFiles ?? 0)) refuse(`${item.id} was already widened ${used} times. Tell the owner which files and why. For one more widening they send: approve more: ${item.id} files`);
     const paths = checkGlobs(repo, o.paths ?? []);
     (item.widened ??= []).push({ paths, why });
     item.paths.push(...paths);
@@ -434,10 +496,12 @@ const commands = {
         refuse(item.status === 'blocked' ? `${item.id} is blocked with no changes, so there is nothing to prove.`
           : `There is nothing to prove: nothing has changed in this item's files yet. Do the work first, or ask the owner to send: approve skip: ${item.id} ${step}`);
       }
+      if (AFTER_RESULT.includes(step) && resultMissing(item)) refuse(`${item.id} has not shown its result yet: "${item.result}". Show it once on real data and record it first: scope.mjs prove ${item.id} result --proof "..."`);
       const proof = evidence(o.proof, '--proof', `${item.id} ${step}`);
       const twin = STEPS.find((other) => other !== step && item.steps?.[other]?.proof?.toLowerCase() === proof.toLowerCase());
       if (twin) refuse(`This is the same proof as ${twin}. Say what the ${step} step itself ran and showed.`);
       const red = step === 'tests' ? { red: evidence(o.red, '--red (the test seen failing without the change)', `${item.id} ${step}`) } : {};
+      if (step === 'result' && !item.steps?.result) item.from = git(repo.root, 'rev-parse', 'HEAD'); // only the first showing starts new rounds
       (item.steps ??= {})[step] = { proof, ...red, ...at(), files };
     }
     save(repo, state);
@@ -500,22 +564,22 @@ const notReady = (state) => state.phase === 'finished'
   : 'no scope is locked for this repo. Pick the items and run scope.mjs lock before changing anything.';
 
 const told = (text) => ({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: `Scope lock: ${text}` } });
-/** The steps an "approve skip:" message names, or null when any part of it is not exact. */
-function readSkip(prompt, state) {
-  const said = /^approve skip:[ \t]*([^\r\n]+)$/i.exec(prompt.trim());
+/** The "<ID> <word>" pairs an "approve skip:" or "approve more:" message names, or null when any part of it is not exact. */
+function readPicks(verb, known, prompt, state) {
+  const said = new RegExp(`^approve ${verb}:[ \\t]*([^\\r\\n]+)$`, 'i').exec(prompt.trim());
   if (!said) return null;
   const picks = said[1].replace(/\.$/, '').split(',').map((piece) => {
     const words = piece.trim().split(/\s+/);
     const step = words.pop().toLowerCase();
-    if (step === 'gate') return words.length ? null : { step };
+    if (step === 'gate') return words.length || verb !== 'skip' ? null : { step };
     const item = state.items.find((i) => i.id.toLowerCase() === words.join(' ').toLowerCase());
-    return item && STEPS.includes(step) ? { item, step } : null;
+    return item && known.includes(step) ? { item, step } : null;
   });
   return picks.every(Boolean) ? picks : null;
 }
 /** Only the owner's own message reaches this, so there is no command that skips a step. */
 function onSkip(repo, state, prompt, session) {
-  const picks = state.phase === 'active' && readSkip(prompt, state);
+  const picks = state.phase === 'active' && readPicks('skip', STEPS, prompt, state);
   if (!picks) {
     return told(`NOTHING was skipped${state.phase === 'active' ? '' : ': no scope is active'}. The exact form, alone on one line: approve skip: <ID> <step>, <ID> <step> (steps: ${STEPS.join(', ')}; "gate" alone for the gate). Tell the owner this reading in your reply.`);
   }
@@ -523,6 +587,20 @@ function onSkip(repo, state, prompt, session) {
   for (const { item, step } of picks) { if (item) (item.steps ??= {})[step] = record; else state.gate = record; }
   save(repo, state);
   return told(`skipped by the owner: ${picks.map(({ item, step }) => (item ? `${item.id} ${step}` : step)).join(', ')}. Tell the owner this reading in your reply.`);
+}
+/** What the owner can allow more of. Each message allows one more portion, so letting an item in never lifts a limit for good. */
+const MORE = {
+  files: (repo, state, item) => { item.moreFiles = Math.max(item.moreFiles ?? 0, (item.widened ?? []).length - MAX_WIDEN) + 1; },
+  rounds: (repo, state, item) => { item.from = git(repo.root, 'rev-parse', 'HEAD'); },
+  reviews: (repo, state, item) => { const used = reviewsUsed(repo, state, item); item.reviewsFrom = (item.reviewsFrom ?? 0) + Math.max(used - MAX_REVIEWS, 0) + 1; },
+};
+const MORE_SAID = { files: 'one more widening', rounds: `${MAX_ROUNDS} more rounds`, reviews: 'one more review' };
+function onMore(repo, state, prompt) {
+  const picks = state.phase === 'active' && readPicks('more', Object.keys(MORE), prompt, state);
+  if (!picks) return told(`NOTHING more was allowed${state.phase === 'active' ? '' : ': no scope is active'}. The exact form, alone on one line: approve more: <ID> files (or rounds, or reviews). Tell the owner this reading in your reply.`);
+  for (const { item, step } of picks) MORE[step](repo, state, item);
+  save(repo, state);
+  return told(`the owner allows ${picks.map(({ item, step }) => `${item.id} ${MORE_SAID[step]}`).join(', ')}. Tell the owner this reading in your reply.`);
 }
 function onUnlock(repo, state, session) {
   save(repo, { phase: 'unlocked', approved: [], session }); // first, so that nothing below can keep the lock on
@@ -537,6 +615,7 @@ function onPrompt(repo, prompt, session) {
   if (/^\s*unlock scope\b/i.test(prompt)) return onUnlock(repo, state, session);
   if (state.phase === 'finished') { rmSync(statePath(repo), { force: true }); state = { ...NONE }; }
   if (/^\s*approve skip\b/i.test(prompt)) return onSkip(repo, state, prompt, session);
+  if (/^\s*approve more\b/i.test(prompt)) return onMore(repo, state, prompt);
   const said = /^\s*approve scope:?\s+([^\n]+)((?:\n[^\n]*)*)/i.exec(prompt);
   if (!said) return null;
   const { ids, titles, refused, unread } = readApproval(said[1], lines(said[2]).map((line) => line.trim()).filter(Boolean));
@@ -627,7 +706,7 @@ function canonical(file) {
 function onEdit(typed, session) {
   const file = canonical(typed);
   if (!file) return deny(`${typed} is a symlink to a file that does not exist. Edit the real path.`);
-  if ([STATE, HEARTBEAT].includes(basename(file)) || below(SELF_DIR, file) !== null) return deny('the lock and its script cannot be edited during a cycle.');
+  if ([STATE, HEARTBEAT, REVIEWS].includes(basename(file)) || below(SELF_DIR, file) !== null) return deny('the lock and its script cannot be edited during a cycle.');
   if (file.split(/[\\/]/).includes('.git')) return deny('files inside .git cannot be edited during a cycle.');
   const repo = repoAt(dirname(file));
   if (!repo) return null;
@@ -637,8 +716,14 @@ function onEdit(typed, session) {
   const state = load(repo, session);
   if (state.phase === 'unlocked') return null;
   if (state.phase !== 'active') return deny(notReady(state));
-  if (matches(rel, allowedGlobs(state))) return null;
   const now = state.items.find((i) => i.status === 'active');
+  if (matches(rel, editableGlobs(state))) {
+    if (!isWork(state, rel) || matches(rel, state.shared ?? [])) return null;
+    const still = stalled(repo, state, now ?? state.items.findLast((i) => matches(rel, i.paths ?? [])));
+    return still ? deny(still) : null;
+  }
+  const closed = state.items.find((i) => i !== now && matches(rel, i.paths ?? []));
+  if (closed) return deny(`${rel} belongs to ${closed.id}, which is ${closed.status}, so it is closed. ${now ? `Only if ${now.id} cannot show its result without it, run: scope.mjs widen ${now.id} --paths "${rel}" --why "...". Anything else` : 'Start the next item. What you noticed here'} gets a row in ${ISSUES}.`);
   return deny(now ? `${rel} is not part of ${now.id}. ${fixHint}` : `${rel} is outside the scope and no item is started. Run: scope.mjs start <ID> --paths "..."`);
 }
 const DEPLOY_SCRIPT = /(^|[\\/])[\w.-]*deploy[\w.-]*\.(sh|mjs|js|ts|py|ps1|cmd|bat)$/i;
@@ -766,7 +851,7 @@ function callsScriptOddly(command) {
 }
 function onBash(command, cwd, session, fromSubagent) {
   if (callsScriptOddly(command)) return deny(`a command that names scope.mjs must run it with one of: ${Object.keys(commands).join(', ')}. Only Claude Code itself may call the hook; scope changes come from the owner's own message.`);
-  if (command.includes(STATE) || command.includes(HEARTBEAT)) return deny('do not touch the lock files. Use the scope.mjs commands.');
+  if ([STATE, HEARTBEAT, REVIEWS].some((name) => command.includes(name))) return deny('do not touch the lock files. Use the scope.mjs commands.');
   if (fromSubagent && RECORDS.test(unquoted(command))) return deny('only the coordinator records prove, done and block. Report what you ran and what it showed; the coordinator records it.');
   const seen = { staged: false, changed: false, lockAt: fromSubagent || command.includes('scope.mjs') ? [cwd] : [] };
   const steps = guardedSteps(command, cwd, seen);
@@ -793,10 +878,32 @@ function onBash(command, cwd, session, fromSubagent) {
   }
   return null;
 }
+const REVIEW_AGENT = /review|sentinel|simplif/i;
+const REVIEW_TASK = /\b(re-?)?(review|audit|simplif(y|ication)|critique)\b/i;
+/** "Fix the review findings" is building, not reviewing. */
+const BUILD_TASK = /^\W*(fix|apply|address|implement|write|add|build|update|test|run|correct|resolve)\b/i;
+const REVIEW_SKILL = /(^|:)(code-review|review|simplify|security-review|security-audit)$/i;
+const startsReview = (tool, t) => (tool === 'Skill' ? REVIEW_SKILL.test(t.skill ?? '')
+  : REVIEW_AGENT.test(t.subagent_type ?? '') || (REVIEW_TASK.test(t.description ?? '') && !BUILD_TASK.test(t.description ?? '')));
+/** Reviews cost the most, so they wait for a result worth reviewing, and there are only so many of them for an item. */
+function onReview(cwd, session) {
+  const repo = repoAt(cwd);
+  const state = repo && load(repo, session);
+  const item = state?.phase === 'active' && currentItem(state);
+  if (!item?.result) return null;
+  if (resultMissing(item)) return deny(`no review before ${item.id} has shown its result: "${item.result}". Show it once on real data and record it: scope.mjs prove ${item.id} result --proof "..."`);
+  const over = () => reviewsUsed(repo, state, item) - MAX_REVIEWS;
+  if (over() < 0) {
+    appendFileSync(join(repo.common, REVIEWS), `${reviewKey(state, item)}\n`); // counted again after: another one may start in the same moment
+    if (over() <= 0) return null;
+  }
+  return deny(`${item.id} has used its ${MAX_REVIEWS} reviews: one combined review and one recheck. Check the last fixes with tests, and give what is left a row in ${ISSUES}. For one more the owner sends: approve more: ${item.id} reviews`);
+}
 function hook(input) {
   if (input.hook_event_name === 'UserPromptSubmit') { const repo = repoAt(input.cwd); return repo && onPrompt(repo, input.prompt ?? '', input.session_id); }
   const t = input.tool_input ?? {};
   if (['Bash', 'PowerShell', 'Monitor'].includes(input.tool_name)) return onBash(t.command ?? '', input.cwd, input.session_id, Boolean(input.agent_id));
+  if (['Agent', 'Task', 'Skill'].includes(input.tool_name)) return startsReview(input.tool_name, t) ? onReview(input.cwd, input.session_id) : null;
   const file = t.file_path ?? t.notebook_path;
   return file ? onEdit(resolve(input.cwd, file), input.session_id) : null;
 }
